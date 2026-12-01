@@ -12,7 +12,7 @@ Every code contribution, architecture decision, and feature design must uphold t
 2. **No social features** — No friends, followers, feeds, book clubs, or shared reviews. This is a personal tool. The user is the sole audience for their data.
 3. **User data ownership** — The user owns 100% of their data in portable, open formats. Full export at any time. No vendor lock-in.
 4. **Import as a superpower** — Importing from Goodreads, Calibre, and StoryGraph must be frictionless, idempotent, and lossless. Import quality is a first-impression feature.
-5. **iPhone + Mac first** — The native SwiftUI app for iPhone and macOS is the primary interface (re-baselined in [ADR-017](docs/adr/017-iphone-mac-first-product-direction.md)). Rust stays the core; Swift holds only UI and platform glue. The CLI, web dashboard, OPDS, Windows desktop, sync relay, file management, and watchOS are dormant until revived.
+5. **iPhone + Mac first** — The native SwiftUI app for iPhone and macOS is the primary interface (re-baselined in [ADR-017](docs/adr/017-iphone-mac-first-product-direction.md)). Rust stays the core; Swift holds only UI and platform glue. The CLI is kept as an unreleased developer tool (non-gating CI build, scratch libraries only); the web dashboard, OPDS, Windows desktop, sync relay, file management, and watchOS are dormant until revived.
 
 ## Current Scope
 
@@ -27,7 +27,7 @@ Cargo workspace with 12 crates:
 - `toku-import/` — Import implementations: Goodreads CSV, Calibre metadata.db, StoryGraph.
 - `toku-meta/` — Metadata fetching: Open Library API (primary), Google Books (fallback). Cover image downloading.
 - `toku-files/` — Ebook file management: association, SHA-256 integrity verification, disk organization, and format conversion (via Calibre's `ebook-convert`).
-- `toku-cli/` — CLI binary (clap v4). The main entry point.
+- `toku-cli/` — CLI binary (clap v4). Unreleased developer tool during the alpha (see `docs/release-alpha.md`, OD-1).
 - `toku-export/` — Export implementations: CSV, JSON, Markdown, BibTeX, canonical backup.
 - `toku-ffi/` — C FFI bindings for Swift/Kotlin via `cbindgen`. Used by macOS and iOS apps.
 - `toku-web/` — Axum + maud web server. Library views, statistics dashboard, import wizard, OPDS catalog. Started via `toku serve`.
@@ -83,7 +83,8 @@ Cargo workspace with 12 crates:
 Releases follow a **two-phase, PR-based flow** driven by a machine-global, repo-agnostic helper (`rust-release.sh`, aliased to `release` — not tracked in-repo). Agents must respect the Git Policy above: perform the **prepare** file edits, but never commit, tag, or push.
 
 - **Phase 1 — prepare (in a feature branch / release PR).** `release prepare <major|minor|patch>` bumps `[workspace.package] version` and every internal `toku-*` path-dep version in `[workspace.dependencies]`, refreshes `Cargo.lock`, and stamps `CHANGELOG.md` (`[Unreleased] → [x.y.z] - <date>`, plus compare links). It does **not** commit, tag, or push — the resulting diff *is* the release PR. An agent may reproduce these edits by hand (equivalent to the script) and leave them uncommitted for review. The phase is idempotent: re-running when already prepared is a no-op.
-- **Phase 2 — tag (on the default branch, after the PR merges).** `release tag [--push]` verifies the version is already stamped, then creates the annotated `vX.Y.Z` tag at the merge commit and (with `--push`) pushes it. **Pushing the tag is the only trigger** for `.github/workflows/release.yml` (multi-target binary build + crates.io publish). This is a human/maintainer step — agents never tag or push.
+- **Phase 2 — tag (on the default branch, after the PR merges).** `release tag [--push]` verifies the version is already stamped, then creates the annotated `vX.Y.Z` tag at the merge commit and (with `--push`) pushes it. Pushing the tag triggers `.github/workflows/release.yml` (multi-target binary build + crates.io publish); until the alpha cutoff (#263) lands, it — and `docker.yml` — can also be run by manual dispatch. This is a human/maintainer step — agents never tag or push.
+- **Alpha cutoff.** Per `docs/release-alpha.md` (containment), both `release.yml` triggers (tag push and manual dispatch) and `docker.yml` are disabled before the alpha tag (#263), which also suspends automated crates.io publishing. The prepare/tag flow stays; alpha builds ship to the owner through TestFlight (#280), not `release.yml`.
 
 Conventions:
 

@@ -1,8 +1,8 @@
 # 📚 Toku — Product Roadmap
 
 > [!IMPORTANT]
-> **Re-baselined 2026-11-30.** The current target is an iPhone + Mac alpha; the CLI and other
-> frontends are dormant. Scope and the release gate live in
+> **Re-baselined 2026-11-30.** The current target is an iPhone + Mac alpha; the CLI is an
+> unreleased developer tool and the other frontends are dormant. Scope and the release gate live in
 > [docs/release-alpha.md](docs/release-alpha.md); the decision is
 > [ADR-017](docs/adr/017-iphone-mac-first-product-direction.md). This roadmap is kept as the
 > long-term vision and history; where it disagrees on scope or platform priority, the alpha scope

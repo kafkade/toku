@@ -15,7 +15,7 @@ path = "src/main.rs"
 # Opt-in at-rest DB encryption via SQLCipher (ADR-016). OFF by default; enables
 # the `toku db encrypt/decrypt/status` commands and keyed opens across the CLI,
 # the embedded web server, and the sync client.
-sqlcipher = ["toku-db/sqlcipher", "toku-web/sqlcipher", "toku-sync-client/sqlcipher"]
+sqlcipher = ["toku-db/sqlcipher-vendored-openssl", "toku-web/sqlcipher", "toku-sync-client/sqlcipher"]
 
 [dependencies]
 toku-core.workspace = true

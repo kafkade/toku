@@ -15,17 +15,22 @@ chrono.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-refinery = { version = "0.9", features = ["rusqlite"] }
+refinery = { version = "0.10", features = ["rusqlite"] }
 directories = "6"
 base64 = "0.23"
 
 [features]
 # Optional at-rest database encryption via SQLCipher (ADR-016). OFF by default.
-# Selecting this swaps rusqlite's bundled standard SQLite for a bundled
-# SQLCipher build with vendored OpenSSL (no system OpenSSL dependency). Scoped
-# to this crate only: the default workspace build, the toku-sync relay, and the
-# CI `apple` cross-compile stay on standard SQLite.
-sqlcipher = ["rusqlite/bundled-sqlcipher-vendored-openssl"]
+# Selecting either feature swaps rusqlite's bundled standard SQLite for a
+# bundled SQLCipher build; the default workspace build stays on standard SQLite.
+#
+# `sqlcipher` enables the keyed-open code and picks the crypto backend per
+# target: Apple's CommonCrypto (Security framework) on iOS/macOS, the system
+# libcrypto elsewhere. The Apple apps use this via `toku-ffi/sqlcipher`.
+sqlcipher = ["rusqlite/bundled-sqlcipher"]
+# Same, but statically bundles OpenSSL instead (no system libcrypto needed).
+# Used by the CLI, web, and sync-client builds and the non-Apple CI job.
+sqlcipher-vendored-openssl = ["sqlcipher", "rusqlite/bundled-sqlcipher-vendored-openssl"]
 
 [dev-dependencies]
 tempfile = "3"

@@ -53,6 +53,10 @@ Two local-confidentiality gaps remain, both called out in #204 and in ADR-010 §
 - **Do not break the build gate.** CI's `apple` job cross-compiles `toku-ffi` for
   `aarch64-apple-ios-sim` and `aarch64-apple-watchos-sim`. SQLCipher + vendored OpenSSL is
   notoriously hard to cross-compile there; the design must keep that build green.
+  *Update 2026-12-01 (#285):* both backends cross-compile for iOS/macOS; the Apple apps use
+  SQLCipher's CommonCrypto backend (`toku-db` feature `sqlcipher`), and the bundled-OpenSSL
+  variant is `sqlcipher-vendored-openssl`. See
+  [docs/validations/apple-xcframework-sqlcipher.md](../validations/apple-xcframework-sqlcipher.md).
 
 ## Decision
 

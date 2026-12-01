@@ -6,3 +6,8 @@ Toku.xcodeproj/
 xcuserdata/
 *.xcworkspace/xcuserdata/
 DerivedData/
+
+# XCFramework build output (./build-xcframework.sh)
+build/
+FFISmoke/.build/
+FFISmoke/.swiftpm/

@@ -39,7 +39,7 @@ reading statistics; OPDS catalog for reading apps.
 
 ## Capabilities and Constraints
 
-See `README.md` and `ROADMAP.md`. CLI-first; MIT licensed.
+See `README.md`, `ROADMAP.md`, and `docs/release-alpha.md` (current scope). iPhone + Mac first; MIT licensed.
 
 ## Brand Commitments
 
@@ -68,4 +68,4 @@ See `README.md` and `ROADMAP.md`. CLI-first; MIT licensed.
 2. No social features; reading is private.
 3. Import everything; years of history should move in seconds.
 4. Track without judgment, including the unread pile.
-5. CLI-first; every other surface shares the same core.
+5. iPhone + Mac first; every surface shares the same Rust core (ADR-017).

@@ -30,6 +30,11 @@ toku browse                            # Interactive TUI browser
 > management, and native macOS/iOS/Windows apps. Phases 0–7 complete.
 > See the [platform support matrix](#platform-support) for what's production-ready
 > vs. in beta vs. planned.
+>
+> **Direction**: toku is re-baselined to an iPhone + Mac first app. The current
+> target is a personal alpha — see [docs/release-alpha.md](docs/release-alpha.md)
+> and [ADR-017](docs/adr/017-iphone-mac-first-product-direction.md). The CLI and
+> other frontends keep working but are dormant until revived.
 
 ---
 
@@ -60,9 +65,9 @@ their ever-growing libraries.
   Your library is for you.
 - **Import everything.** Bring your Goodreads, Calibre, or StoryGraph history. Years of
   reading data should transfer in seconds.
-- **CLI-first.** A fast, scriptable command-line tool. The web dashboard, iOS, macOS, and
-  Windows apps are built on the same core library — the CLI stays the primary, canonical
-  interface.
+- **iPhone + Mac first.** A native SwiftUI app for iPhone and macOS on a shared Rust core.
+  The CLI, web dashboard, and Windows app are built on the same core and are dormant
+  until revived ([ADR-017](docs/adr/017-iphone-mac-first-product-direction.md)).
 - **Open source.** MIT licensed. Contributions welcome.
 
 ## Features
@@ -100,14 +105,14 @@ maturity level:
 
 | Platform | Status | Notes |
 |---|---|---|
-| **CLI** (`toku`) | ✅ Production | The primary, canonical interface. Every feature lands here first. |
-| **Web dashboard** (`toku serve`) | ✅ Production | Statistics, import wizard, library views, dark mode. Loopback-only by default; [hosted mode & auth](docs/web-auth.md) for network access. |
-| **OPDS catalog** (`toku opds serve`) | ✅ Production | Serves associated ebook files to e-reader apps over the local network. |
-| **Sync relay** (`toku-sync`) | ✅ Production | Optional, self-hostable, end-to-end encrypted. See the [self-hosting guide](docs/self-hosting.md). |
-| **macOS app** (SwiftUI) | 🟡 Beta | Native sidebar, sortable table/grid views, Swift Charts. |
-| **iOS app** (iPhone + iPad) | 🟡 Beta | Cover grid, barcode scanner, reading progress updates. |
-| **Windows desktop** (Tauri v2) | 🟡 Beta | Wraps the web UI in a native window with system tray. |
-| **watchOS app** | ⏳ Planned | Not yet shipped — tracked in [#178](https://github.com/kafkade/toku/issues/178). |
+| **CLI** (`toku`) | 💤 Dormant | Works on the shared core; no longer the primary interface ([ADR-017](docs/adr/017-iphone-mac-first-product-direction.md)). |
+| **Web dashboard** (`toku serve`) | 💤 Dormant | Statistics, import wizard, library views, dark mode. Loopback-only by default; [hosted mode & auth](docs/web-auth.md) for network access. |
+| **OPDS catalog** (`toku opds serve`) | 💤 Dormant | Serves associated ebook files to e-reader apps over the local network. |
+| **Sync relay** (`toku-sync`) | 💤 Dormant | Optional, self-hostable, end-to-end encrypted. See the [self-hosting guide](docs/self-hosting.md). |
+| **macOS app** (SwiftUI) | 🚧 Alpha in progress | Primary platform; see [docs/release-alpha.md](docs/release-alpha.md). |
+| **iOS app** (iPhone) | 🚧 Alpha in progress | Primary platform; see [docs/release-alpha.md](docs/release-alpha.md). |
+| **Windows desktop** (Tauri v2) | 💤 Dormant | Wraps the web UI in a native window with system tray. |
+| **watchOS app** | 💤 Dormant | Not yet shipped — tracked in [#178](https://github.com/kafkade/toku/issues/178). |
 
 ## Documentation
 

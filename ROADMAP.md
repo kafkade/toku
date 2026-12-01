@@ -1,5 +1,15 @@
 # 📚 Toku — Product Roadmap
 
+> [!IMPORTANT]
+> **Re-baselined 2026-11-30.** The current target is an iPhone + Mac alpha; the CLI and other
+> frontends are dormant. Scope and the release gate live in
+> [docs/release-alpha.md](docs/release-alpha.md); the decision is
+> [ADR-017](docs/adr/017-iphone-mac-first-product-direction.md). This roadmap is kept as the
+> long-term vision and history; where it disagrees on scope or platform priority, the alpha scope
+> wins.
+
+---
+
 > **A private, offline-first, multi-platform personal book manager.**
 > CLI-first. Your data, your rules. No social features. No cloud dependency.
 

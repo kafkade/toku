@@ -544,7 +544,7 @@ pub async fn csrf_protect(
         }
         let (submitted, rebuilt) = match extract_csrf_submission(req).await {
             Ok(v) => v,
-            Err(resp) => return resp,
+            Err(resp) => return *resp,
         };
         req = rebuilt;
         let ok = submitted
@@ -572,7 +572,7 @@ pub async fn csrf_protect(
 /// `csrf_token` field, and a fresh request is rebuilt so downstream extractors
 /// still see the full body. For multipart (file uploads) the token is read from
 /// the `?csrf=` query parameter instead, leaving the streamed body untouched.
-async fn extract_csrf_submission(req: Request) -> Result<(Option<String>, Request), Response> {
+async fn extract_csrf_submission(req: Request) -> Result<(Option<String>, Request), Box<Response>> {
     let content_type = req
         .headers()
         .get(header::CONTENT_TYPE)
@@ -585,9 +585,9 @@ async fn extract_csrf_submission(req: Request) -> Result<(Option<String>, Reques
         let bytes = match axum::body::to_bytes(body, CSRF_BODY_LIMIT).await {
             Ok(b) => b,
             Err(_) => {
-                return Err(
-                    (StatusCode::PAYLOAD_TOO_LARGE, "request body too large").into_response()
-                );
+                return Err(Box::new(
+                    (StatusCode::PAYLOAD_TOO_LARGE, "request body too large").into_response(),
+                ));
             }
         };
         let token = form_urlencoded::parse(&bytes)

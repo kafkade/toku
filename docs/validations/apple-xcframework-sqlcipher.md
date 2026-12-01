@@ -18,7 +18,9 @@
 ## Environment
 
 Xcode 27.2 (iOS/macOS SDK 27.2), iOS 26.5 simulator (iPhone 17 Pro), Rust 1.96.0,
-`rusqlite` 0.39 / `libsqlite3-sys` 0.37.0, Apple silicon host.
+`rusqlite` 0.39 / `libsqlite3-sys` 0.37.0, Apple silicon host. Re-verified after the upgrade to
+`rusqlite` 0.41 / `libsqlite3-sys` 0.39.1 (SQLCipher source now from `sqlcipher-src`): same
+CommonCrypto selection, smoke test passes on macOS and the iOS simulator.
 
 ## Backend comparison
 
@@ -93,6 +95,13 @@ and `sqlcipher-vendored-openssl`.
   `kafkade/github-infra`.
 - The macOS slice is arm64 only (owner's Mac). Add `x86_64-apple-darwin` with `lipo` only if
   an Intel Mac must run the app.
+
+## Dependency note
+
+`libsqlite3-sys` 0.39.1 pins `sqlcipher-src` 419.0.6, which carries RUSTSEC-2026-0502 (a C SQLite
+CVE). The fix (`sqlcipher-src` 420 via `libsqlite3-sys` 0.40 / rusqlite ≥ 0.42) is blocked on
+refinery supporting rusqlite ≥ 0.42, so the advisory is ignored for now and tracked in #291, which
+must close before the encrypted Apple build ships.
 
 ## Pending
 

@@ -11,8 +11,12 @@ Track what you read. Own your data. No accounts. No social features. No cloud de
 
 Toku combines the metadata depth of [Calibre](https://calibre-ebook.com/), the reading
 tracking of [Goodreads](https://www.goodreads.com/), and the analytics of
-[StoryGraph](https://www.thestorygraph.com/) — in a single CLI tool that keeps everything
-on your machine.
+[StoryGraph](https://www.thestorygraph.com/) — in a native app for iPhone and Mac that
+keeps everything on your devices. The iPhone + Mac alpha is in progress
+([docs/release-alpha.md](docs/release-alpha.md)).
+
+The CLI is kept as an unreleased developer tool. Use it only on scratch libraries, never on
+the app's library:
 
 ```sh
 toku add --isbn 9780441013593          # Add a book by ISBN
@@ -33,8 +37,9 @@ toku browse                            # Interactive TUI browser
 >
 > **Direction**: toku is re-baselined to an iPhone + Mac first app. The current
 > target is a personal alpha — see [docs/release-alpha.md](docs/release-alpha.md)
-> and [ADR-017](docs/adr/017-iphone-mac-first-product-direction.md). The CLI and
-> other frontends keep working but are dormant until revived.
+> and [ADR-017](docs/adr/017-iphone-mac-first-product-direction.md). The CLI is
+> kept as an unreleased developer tool; the web dashboard, OPDS, sync relay, and
+> Windows and watchOS apps are dormant until revived.
 
 ---
 
@@ -66,8 +71,8 @@ their ever-growing libraries.
 - **Import everything.** Bring your Goodreads, Calibre, or StoryGraph history. Years of
   reading data should transfer in seconds.
 - **iPhone + Mac first.** A native SwiftUI app for iPhone and macOS on a shared Rust core.
-  The CLI, web dashboard, and Windows app are built on the same core and are dormant
-  until revived ([ADR-017](docs/adr/017-iphone-mac-first-product-direction.md)).
+  The CLI is kept as an unreleased developer tool; the web dashboard and Windows app are
+  built on the same core and are dormant until revived ([ADR-017](docs/adr/017-iphone-mac-first-product-direction.md)).
 - **Open source.** MIT licensed. Contributions welcome.
 
 ## Features
@@ -105,7 +110,7 @@ maturity level:
 
 | Platform | Status | Notes |
 |---|---|---|
-| **CLI** (`toku`) | 💤 Dormant | Works on the shared core; no longer the primary interface ([ADR-017](docs/adr/017-iphone-mac-first-product-direction.md)). |
+| **CLI** (`toku`) | 🛠️ Developer tool | Unreleased; builds on the shared core for development and scripting; not part of the alpha ([ADR-017](docs/adr/017-iphone-mac-first-product-direction.md)). |
 | **Web dashboard** (`toku serve`) | 💤 Dormant | Statistics, import wizard, library views, dark mode. Loopback-only by default; [hosted mode & auth](docs/web-auth.md) for network access. |
 | **OPDS catalog** (`toku opds serve`) | 💤 Dormant | Serves associated ebook files to e-reader apps over the local network. |
 | **Sync relay** (`toku-sync`) | 💤 Dormant | Optional, self-hostable, end-to-end encrypted. See the [self-hosting guide](docs/self-hosting.md). |

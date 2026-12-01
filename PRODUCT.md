@@ -6,9 +6,9 @@
 
 adaptive
 
-Native apps for iPhone, Mac, and Apple Watch (SwiftUI, `toku-apple/`), a
-Windows app, a web dashboard (`toku serve`), and the canonical CLI/TUI, all on
-one Rust core.
+Native SwiftUI apps for iPhone and Mac (`toku-apple/`) are the primary
+interface, on one Rust core. The CLI/TUI is an unreleased developer tool; the
+Apple Watch and Windows apps and the web dashboard (`toku serve`) are dormant.
 
 ## Users
 

@@ -1,0 +1,144 @@
+# Alpha release scope — source of truth
+
+**Status:** Approved 2026-11-30 (owner). Product direction: [ADR-017](adr/017-iphone-mac-first-product-direction.md).
+GitHub milestone: *Alpha — toku iPhone + Mac (personal)*; tracking epic #282.
+
+## Which document governs
+
+| Question | Governing document |
+| --- | --- |
+| What is in or out of the alpha, and how readiness is judged | **This file** |
+| Why consequential decisions were made | [ADRs](adr/); the alpha product direction is [ADR-017](adr/017-iphone-mac-first-product-direction.md) |
+| Long-term product vision and history | [ROADMAP.md](../ROADMAP.md) — where it disagrees with this file on scope or platform priority, **this file wins** |
+
+This file supersedes the "1.0 = CLI + web production, native apps beta" scope in #186 for planning
+purposes. Requirement IDs below are stable; issues and tests reference them.
+
+## Target user and problem
+
+- **User:** the owner first — a reader with an iPhone and a Mac, a multi-year Goodreads history,
+  and a preference for private, owned data.
+- **Problem:** reading happens away from the terminal. Adding a book in a bookstore, logging pages
+  in bed, and reviewing the year on the Mac need to be native, quick, and in sync — without a
+  social network or a server to run.
+- **Core value:** one private, local-first app on both devices where a scanned ISBN becomes a book
+  with a cover, progress is a two-tap action, and the full library and its history stay owned and
+  exportable.
+
+## Essential journeys
+
+| ID | Journey | Boundary |
+| --- | --- | --- |
+| J1 | First launch opens a local library with no prompts; an existing beta library is carried over. Optionally encrypt the library and unlock with Face ID / Touch ID. | No account, Apple ID, email, server, or network required. |
+| J2 | Import a Goodreads CSV with a preview, then commit. | Goodreads only; idempotent re-import. |
+| J3 | Add a book by scanning an ISBN (iPhone), typing an ISBN or searching a title (both), or entering it manually. | Open Library; manual entry works offline. |
+| J4 | Browse and search the library; filter by status, tag, or shelf; open a book with its cover. | Grid and list views. |
+| J5 | Start, log progress on, finish, put on hold, or abandon a book; rate it and add a note. | Pages, percent, or audiobook minutes. |
+| J6 | Correct a book's metadata and its tags / shelves. | User edits always win over imported or fetched values. |
+| J7 | See reading statistics for this year and all time. | Existing stats engine. |
+| J8 | Back up to Files (encrypted), export open formats, and restore from a backup. | Offline; needs neither Apple ID nor network. |
+| J9 | Opt in to sync: edits on the iPhone appear on the Mac and back, including offline edits on both. | Same Apple ID, CloudKit private database, ciphertext only; one populated device seeds a fresh second device. |
+| J10 | Recover sync on a fresh device from iCloud Keychain or the recovery kit. | No server-side recovery. |
+
+## Stages
+
+| Stage | Exit criteria |
+| --- | --- |
+| **M1 — local dogfood** | Signed build on both devices; beta library carried over (R-14); import with preview (R-03); manual and ISBN add (R-04, R-05); browse with on-demand covers (R-06, R-07); log and finish reading (R-08); relaunch offline; offline backup and restore (R-12). |
+| **M2 — sync** | One-way seed then bidirectional encrypted foreground sync proven on fixtures and on the owner's devices (R-11, R-13, N-01); recovery on a fresh device (R-15). |
+| **Gate** | The 14-day dogfood runs on the TestFlight distribution candidate (see "Release is ready when"). |
+
+## Requirements
+
+### Functional
+
+| ID | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| R-01 | Local library (J1) | Fresh install opens a working local library without iCloud, Keychain, or network; relaunch opens it without prompts when encryption is off. |
+| R-02 | Opt-in encryption at rest (J1) | Enabling encryption migrates the library to SQLCipher keyed by a random device-local key held in an access-controlled Keychain item; relaunch requires Face ID / Touch ID (passcode fallback); relock closes the database and clears keys; cancel or failure leaves data inaccessible; an interrupted migration leaves the original readable; disabling decrypts back. |
+| R-03 | Goodreads import (J2) | Pick a CSV, preview counts and warnings, commit on both iPhone and Mac in signed sandboxed builds; re-importing the same file creates no duplicates and never overwrites user edits (including removed tags). |
+| R-04 | Add by ISBN (J3) | Scanning (iPhone) or typing an ISBN-10/13 shows an edition-specific preview (title, authors, page count, language, cover) before adding; exactly that edition is stored with identifiers and provenance; an already-owned ISBN opens the existing book. |
+| R-05 | Add by search and manually (J3) | Title/author search returns selectable editions; manual entry (title required; authors, pages, format, ISBN optional) works offline. |
+| R-06 | Covers (J3, J4) | Covers are fetched on add and on view (no bulk crawl), cached content-addressed, shown in grid, list, and detail; throttling is distinguished from "no cover" and backed off; missing covers fall back to a generated placeholder; no network means no error dialogs. |
+| R-07 | Browse and search (J4) | Grid and list views; full-text search across title and author; filters by status, tag, and shelf through a paged, filtered query; data survives relaunch. |
+| R-08 | Reading tracking (J5) | Status transitions follow the core state machine; starting sets a start date and finishing sets a finish date; progress logs by page, percent, or minutes; finishing records rating (half stars) and an optional note on the session; history of sessions and progress is visible on the book. |
+| R-09 | Edit metadata, tags, shelves (J6) | Edit title, subtitle, authors, page count, format, publication date, language, and description; add/remove tags and shelves; edits record user provenance and are never overwritten by import or lookup. |
+| R-10 | Statistics (J7) | Books and pages for the current year and all time, and books per month for the current year, match the `toku-core` statistics engine (the same numbers `toku stats` prints) for the same database. |
+| R-11 | CloudKit sync (J9) | Opt-in; changes appear on the other device during foreground sync once both are online; offline edits on both converge regardless of delivery order, duplication, or retry; every relationship the alpha writes (book fields, author links, ISBNs, tags, shelves and memberships, sessions, progress) syncs incrementally; concurrent same-field edits resolve by last writer wins with the losing value recorded for review; joining a second populated library is refused without data loss. |
+| R-12 | Offline backup, export, restore (J8) | Encrypted backup to Files with authenticated contents; restore is staged and verified before replacing the library; JSON and CSV export via the share sheet; restore defines what happens to sync enrollment. |
+| R-13 | Version safety | Ops carry a schema/envelope version; a device that receives ops it cannot apply pauses sync, keeps them pending, keeps local data intact, and tells the user to update. |
+| R-14 | Beta library continuity (J1) | Upgrading from the installed beta apps carries the existing library into the new app (or offers a guided export/import bridge); failure never opens an empty library silently. |
+| R-15 | Sync recovery (J10) | Enrollment distinguishes new remote library, existing remote with a verified key, existing remote awaiting the key or recovery kit, and unavailable or changed iCloud account; a fresh device recovers from iCloud Keychain or the recovery kit; a wrong kit is rejected; account sign-out pauses sync without deleting or re-uploading local data. |
+
+### Non-functional
+
+| ID | Constraint | Acceptance criteria |
+| --- | --- | --- |
+| N-01 | Zero-knowledge transport | CloudKit records carry only a versioned, authenticated whole-op envelope plus opaque routing identifiers; tests assert envelope authentication (tampered HLC, device, or op id is rejected) and absence of plaintext fields, including for deletes. |
+| N-02 | Local-first | Every journey except metadata lookup, cover fetch, and sync works in airplane mode and without an Apple ID. |
+| N-03 | Shared core | Domain logic, metadata lookup, import, export, crypto, and sync reconciliation in Rust; Swift holds UI and platform glue (Keychain, CloudKit, camera, Files). |
+| N-04 | One app codebase | One multiplatform SwiftUI target for iPhone and Mac; Xcode project generated from committed XcodeGen config. |
+| N-05 | CI | Rust tests for active crates, app builds for iOS Simulator and macOS, and app-level tests on every PR that touches the app, its crates, or their dependencies; the shipped SQLCipher configuration is built in CI. |
+| N-06 | Responsiveness | Library lists render and actions complete in < 100 ms on a library of 5,000 books and 50,000 progress entries on the owner's devices. |
+| N-07 | Accessibility baseline | VoiceOver labels on all controls, Dynamic Type, no meaning by color alone. |
+| N-08 | FFI safety | No panics escape the FFI; one owner thread/actor opens, uses, and closes each database handle; network work never borrows the database handle; cancellation and in-flight work on lock or restore are defined and tested. |
+| N-09 | Distribution readiness | Privacy manifest and required-reason API declarations, export-compliance answers, and the CloudKit production schema are in place before the distribution candidate. |
+
+Platform floor: iOS 26 / macOS 26. Distribution: development and TestFlight internal builds for
+the owner.
+
+## Explicitly not in the alpha
+
+- CLI/TUI, web dashboard, OPDS, Windows desktop, self-hosted sync relay, SRP accounts, managed SaaS.
+- watchOS app and complication, widgets, Siri / App Intents, share extension, iPad-specific layouts.
+- Calibre and StoryGraph import; BibTeX and Markdown export.
+- Ebook file management and format conversion.
+- Works / edition grouping UI, series management UI, mood / pace / content-warning editing,
+  reading goals, year-in-review visuals beyond R-10.
+- Google Books fallback, bulk cover backfill, custom cover art, and syncing cover images.
+- Silent push / background refresh sync (foreground and launch sync only), merging two populated
+  libraries, and preserving arbitrary unknown fields across schema versions (R-13 suspends instead).
+- Languages other than English.
+- Public App Store release and external security review (both required before a public release,
+  not for this personal alpha).
+
+## Release is ready when
+
+1. R-01…R-15 and N-01…N-09 pass their acceptance criteria.
+2. The owner has used the TestFlight distribution candidate daily on both devices for 14 consecutive days with no data loss; a data-integrity fix restarts the clock.
+3. A clean-device recovery (J10) and an offline backup restore (J8) have each succeeded at least once.
+4. No open `security` issue and no open bug that loses data in the milestone.
+
+## Existing out-of-scope code (containment)
+
+Out-of-scope code stays in the repository **dormant**: excluded from default builds, release
+artifacts, and gating CI; labeled; removed later if unused.
+
+| Area | Containment |
+| --- | --- |
+| `toku-cli` (incl. TUI), `toku-web` (incl. OPDS), `toku-desktop`, `toku-sync` (relay), `toku-files` | Remove from `default-members`; `publish = false`; a `DORMANT.md` note per crate; no release artifacts; may build in a non-gating CI job. |
+| `TokuWatch`, `TokuWatchComplication`, `TokuWatchShared`; separate `Toku/` and `TokuiOS/` targets | Watch targets removed from the generated project and marked dormant; macOS / iOS sources become the single app target, then the old target folders are deleted. |
+| `release.yml` (CLI binaries, crates.io), `docker.yml` (relay image) | Triggers disabled; documented as dormant. |
+| Core crates the app uses (`toku-core`, `toku-db`, `toku-import`, `toku-meta`, `toku-export`, `toku-sync-client`, `toku-ffi`) | Stay active. Relay-only capabilities (SRP, HTTP client) stay compiled but are not exposed through the app's FFI surface. |
+| Gating CI job changes | Mirror in `kafkade/github-infra` (`repo_toku.tf`, `required_status_checks`) or PRs block. |
+
+## Dependencies, assumptions, risks
+
+- **Dependencies:** Apple Developer Program membership (CloudKit, iCloud Keychain sync, signing);
+  App Store Connect name and bundle ID reservation for "toku".
+- **Assumptions:** one user, one Apple ID, two devices; library size up to ~5,000 books.
+- **Risks:**
+  - App Store name "toku" may be taken; not confirmed until reserved.
+  - SQLCipher cross-compiling for iOS (vendored OpenSSL) may need a different crypto backend.
+  - CloudKit is eventually consistent with quotas (ops are idempotent by id).
+  - Open Library rate limits and gaps for non-English editions (#242).
+  - iCloud Keychain puts Apple ID security in the sync trust chain.
+  - Required status checks in `kafkade/github-infra` (`repos/toku/main.tf`) list stale `Rust (...)`
+    contexts that no longer match CI job names; reconcile before applying Terraform.
+
+## Open decisions
+
+- **OD-1:** Whether the CLI should stay buildable as a developer tool that opens the app's library
+  (for scripting and debugging), or be fully dormant.
+- **OD-2:** Final bundle ID for the single target (`com.kafkade.toku` proposed) and whether to keep
+  the existing per-platform IDs for continuity of any installed beta builds.

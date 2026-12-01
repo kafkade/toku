@@ -8,11 +8,15 @@ Toku (読く — Japanese for "to read") is a private, offline-first personal bo
 
 Every code contribution, architecture decision, and feature design must uphold these:
 
-1. **Local-first** — The app must work fully offline. All core features (library management, reading tracking, statistics, search, import, export) function without an internet connection. Network access is only for optional metadata enrichment.
+1. **Local-first** — The app must work fully offline. All core features (library management, reading tracking, statistics, search, import, export) function without an internet connection, an account, or an Apple ID. Network access is only for optional metadata enrichment (Open Library lookups and covers) and opt-in sync (CloudKit for the Apple apps, carrying only client-encrypted ops).
 2. **No social features** — No friends, followers, feeds, book clubs, or shared reviews. This is a personal tool. The user is the sole audience for their data.
 3. **User data ownership** — The user owns 100% of their data in portable, open formats. Full export at any time. No vendor lock-in.
 4. **Import as a superpower** — Importing from Goodreads, Calibre, and StoryGraph must be frictionless, idempotent, and lossless. Import quality is a first-impression feature.
-5. **CLI-first** — The CLI is the primary interface and a first-class product. Web, iOS, macOS, and Windows are future platforms built on the same core library.
+5. **iPhone + Mac first** — The native SwiftUI app for iPhone and macOS is the primary interface (re-baselined in [ADR-017](docs/adr/017-iphone-mac-first-product-direction.md)). Rust stays the core; Swift holds only UI and platform glue. The CLI, web dashboard, OPDS, Windows desktop, sync relay, file management, and watchOS are dormant until revived.
+
+## Current Scope
+
+The alpha scope, requirement IDs (R-xx / N-xx), and release gate live in [`docs/release-alpha.md`](docs/release-alpha.md), tracked by the GitHub milestone *Alpha — toku iPhone + Mac (personal)*. Where `ROADMAP.md` or older ADRs disagree on scope or platform priority, `docs/release-alpha.md` wins. Reference requirement IDs in issues, PRs, and tests.
 
 ## Architecture
 
@@ -72,7 +76,7 @@ Cargo workspace with 12 crates:
 
 ## CI / Infrastructure Dependency
 
-**Branch protection for this repo is managed via Terraform in `kafkade/github-infra` (`repo_toku.tf`).** The `required_status_checks` list must match the job names in `.github/workflows/validate.yml`. If you rename, add, or remove CI jobs that are used as merge gates (currently `Validate`), the corresponding IaC config must be updated or PRs will be permanently blocked. Always flag this when proposing workflow changes.
+**Branch protection for this repo is managed via Terraform in `kafkade/github-infra` (`repos/toku/main.tf`).** The `required_status_checks` list must match the job names in `.github/workflows/validate.yml`. As of 2026-11-30 the live ruleset requires only `Validate`, while the checked-in Terraform also lists stale `Rust (...)` contexts (CI jobs are now `Test (...)`); reconcile before applying. If you rename, add, or remove CI jobs that are used as merge gates (currently `Validate`), the corresponding IaC config must be updated or PRs will be permanently blocked. Always flag this when proposing workflow changes.
 
 ## Releasing
 

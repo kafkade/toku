@@ -79,7 +79,7 @@ The Tauri v2 desktop app (`crates/toku-desktop/`) wraps the web UI. Build with
 
 ## Architecture
 
-See `.github/copilot-instructions.md` for the full architecture overview, `docs/adr/` for Architecture Decision Records, and `toku-apple/` for the macOS/iOS Swift projects.
+See [AGENTS.md](AGENTS.md) for the full architecture overview, `docs/adr/` for Architecture Decision Records, and `toku-apple/` for the macOS/iOS Swift projects.
 
 ## License
 

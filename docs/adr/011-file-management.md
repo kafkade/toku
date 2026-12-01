@@ -28,7 +28,7 @@ deliverables that follow. Nothing here may contradict the shipped schema or crat
 
 Two hard constraints frame every decision below:
 
-- **Local-first / Data Boundary Rule** (`.github/copilot-instructions.md`). Ebook files
+- **Local-first / Data Boundary Rule** (`AGENTS.md`). Ebook files
   are user data. They stay on-device. `toku-files` performs **no** network I/O.
 - **Sync boundary** (ADR-006, ADR-010, ROADMAP §6.4 and the Phase 7 cut line). Phase 7
   syncs *metadata* via an encrypted op-log. Ebook **binaries** are explicitly out of
@@ -204,7 +204,7 @@ CREATE INDEX idx_files_checksum ON files(checksum);
 
 - ROADMAP §6 (Ebook File Management), §6.4 (Architecture Note), §13 Phase 6 & Phase 7 cut
   line
-- Data Boundary Rule — `.github/copilot-instructions.md`
+- Data Boundary Rule — `AGENTS.md`
 - ADR-002 — Database schema, Book = Edition, content-addressed covers
 - ADR-006 / ADR-010 — Sync strategy and self-host auth (metadata-only sync boundary)
 - Issues: #151 (this ADR), #153 (crate + schema), #148, #152, #149, #147, #150; epic #154

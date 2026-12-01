@@ -94,7 +94,7 @@ imply that the local working database is encrypted at rest.
   `foreign_keys=ON` — there is no SQLCipher or other at-rest encryption.
 - Optional at-rest DB encryption (SQLCipher) plus encrypted backups are separate,
   future work tracked in **#204** (epic #207, seq 10).
-- The same overclaim in `.github/copilot-instructions.md`'s data-boundary table
+- The same overclaim in `AGENTS.md`'s data-boundary table (then `.github/copilot-instructions.md`)
   ("Local SQLite (encrypted at rest if sync enabled)") is corrected under **#196**
   (seq 7); this amendment and #196 must stay consistent.
 

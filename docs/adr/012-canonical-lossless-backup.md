@@ -239,7 +239,7 @@ and any change to the op-log wire protocol (ADR-008/010).
 ## References
 
 - ROADMAP §3.1.2 (canonical lossless backup), §5 / §5.4 (assessment source)
-- Data Boundary Rule — `.github/copilot-instructions.md`
+- Data Boundary Rule — `AGENTS.md`
 - ADR-002 — Database schema, Book = Edition, content-addressed covers
 - ADR-005 — Import architecture (dedup on source IDs, idempotency, provenance precedence)
 - ADR-006 — Sync strategy (entity-specific merge rules)

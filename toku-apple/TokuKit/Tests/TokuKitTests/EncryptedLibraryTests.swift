@@ -2,6 +2,10 @@ import CTokuFFI
 import Foundation
 import Testing
 
+// SQLCipher (CommonCrypto) linkage through the XCFramework: an encrypted library opens,
+// rejects the wrong key and a plain open, and holds no plaintext on disk. If the app ever
+// links the system SQLite ahead of the bundled SQLCipher, the keyed open fails here.
+
 private let key = [UInt8](repeating: 0x42, count: 32)
 private let wrongKey = [UInt8](repeating: 0x24, count: 32)
 private let marker = "TokuSmokePlaintextMarker"

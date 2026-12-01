@@ -1,5 +1,10 @@
 name: TestFlight
 
+# NOTE: the app is now one multiplatform target (`Toku`, bundle ID com.kafkade.toku)
+# and the watchOS app is dormant. This workflow still archives only the iOS app and
+# lists the legacy IDs below; #280 reworks it (single App Store Connect record, macOS
+# upload, privacy manifest, export compliance).
+#
 # Beta distribution for the Apple apps (iOS app + embedded watchOS companion and
 # complication). Archives, signs, and uploads a build to TestFlight.
 #
@@ -82,12 +87,9 @@ jobs:
         if: steps.preflight.outputs.enabled == 'true'
         run: brew install xcodegen
 
-      - name: Build toku-ffi (iOS + watchOS device slices)
+      - name: Build TokuFFI.xcframework (SQLCipher)
         if: steps.preflight.outputs.enabled == 'true'
-        run: |
-          cargo build --release -p toku-ffi --target aarch64-apple-ios
-          cargo build --release -p toku-ffi --target aarch64-apple-watchos
-          cp crates/toku-ffi/toku.h toku-apple/TokuKit/Sources/CTokuFFI/toku.h
+        run: toku-apple/build-xcframework.sh
 
       # ── Import signing assets into a temporary keychain ───────────────────────
       - name: Import code-signing certificate
@@ -142,14 +144,14 @@ jobs:
         working-directory: toku-apple
         run: xcodegen generate
 
-      # ── Archive the iOS app (embeds the watch app + complication) ─────────────
+      # ── Archive the iOS app ───────────────────────────────────────────────────
       - name: Archive iOS app
         if: steps.preflight.outputs.enabled == 'true'
         working-directory: toku-apple
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          xcodebuild -project Toku.xcodeproj -scheme TokuiOS \
+          xcodebuild -project Toku.xcodeproj -scheme Toku \
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/Toku.xcarchive" \

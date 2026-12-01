@@ -69,6 +69,11 @@ libsqlite3"; it does not — rusqlite is bundled). Re-running the smoke test wit
 
 ## Reproduce
 
+> **Update (#262):** the single app target now consumes the XCFramework through
+> TokuKit, `-lsqlite3` is gone from `project.yml`, and the FFISmoke check moved into
+> TokuKit's tests (`EncryptedLibraryTests`), which CI runs on macOS and the iOS
+> Simulator via the `Toku` scheme. The steps below record the original spike.
+
 ```sh
 cd toku-apple
 ./build-xcframework.sh                     # release, features "sqlcipher"

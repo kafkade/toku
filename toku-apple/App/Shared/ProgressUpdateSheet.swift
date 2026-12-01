@@ -85,7 +85,9 @@ struct ProgressUpdateSheet: View {
                         HStack {
                             Text("Page:")
                             TextField("Current page", value: $currentPage, format: .number)
+                                #if os(iOS)
                                 .keyboardType(.numberPad)
+                                #endif
                                 .textFieldStyle(.roundedBorder)
                                 .frame(width: 100)
                         }
@@ -96,7 +98,11 @@ struct ProgressUpdateSheet: View {
             }
             .padding()
             .navigationTitle("Update Progress")
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #else
+            .frame(minWidth: 360, minHeight: 420)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }

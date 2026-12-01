@@ -42,6 +42,7 @@ struct SidebarView: View {
 
             Section("Manage") {
                 Label("Import", systemImage: SidebarItem.importBooks.systemImage)
+                    .accessibilityIdentifier("sidebar.import")
                     .tag(SidebarItem.importBooks)
             }
         }

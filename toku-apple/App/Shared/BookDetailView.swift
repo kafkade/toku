@@ -2,11 +2,11 @@ import SwiftUI
 import TokuKit
 import TokuKitUI
 
-/// Full book detail view for iOS. Displays as a pushed view on iPhone
-/// or in the detail pane on iPad.
+/// Full book details: pushed on iPhone, the inspector pane on Mac.
 struct BookDetailView: View {
     let bookID: String
     let ffi: TokuFFI
+    @EnvironmentObject private var appState: AppState
     @StateObject private var viewModel: BookDetailViewModel
     @State private var showProgressSheet = false
 
@@ -49,7 +49,11 @@ struct BookDetailView: View {
             }
         }
         .navigationTitle(viewModel.book?.title ?? "Book")
+        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        #else
+        .frame(minWidth: 250, idealWidth: 300)
+        #endif
         .onChange(of: bookID) { _, newID in
             viewModel.loadBook(id: newID)
         }
@@ -60,7 +64,7 @@ struct BookDetailView: View {
             if let book = viewModel.book {
                 ProgressUpdateSheet(
                     book: book,
-                    viewModel: nil,
+                    viewModel: appState.libraryVM,
                     onSave: { viewModel.loadBook(id: bookID) }
                 )
                 .presentationDetents([.medium])
@@ -195,9 +199,14 @@ struct BookDetailView: View {
 
     private func updateStatus(book: Book, status: ReadingStatus) {
         let ffiRef = ffi
-        Task {
-            try? ffiRef.updateBookStatus(id: book.id, status: status)
-            viewModel.loadBook(id: book.id)
+        let id = book.id
+        // Off the main actor: the FFI call can wait behind a long import.
+        Task.detached {
+            try? ffiRef.updateBookStatus(id: id, status: status)
+            await MainActor.run {
+                viewModel.loadBook(id: id)
+                appState.libraryVM?.loadBooks()
+            }
         }
     }
 

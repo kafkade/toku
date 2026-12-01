@@ -9,5 +9,5 @@ DerivedData/
 
 # XCFramework build output (./build-xcframework.sh)
 build/
-FFISmoke/.build/
-FFISmoke/.swiftpm/
+TokuKit/.build/
+TokuKit/.swiftpm/

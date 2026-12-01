@@ -1,6 +1,7 @@
 import SwiftUI
 import Charts
 import TokuKit
+import TokuKitUI
 
 /// Statistics dashboard using Swift Charts.
 struct StatsDashboardView: View {
@@ -173,32 +174,6 @@ struct StatsDashboardView: View {
             }
             .frame(height: 200)
         }
-        .padding()
-        .background(.background.secondary)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-    }
-}
-
-/// A small stat card for the summary grid.
-struct StatCard: View {
-    let title: String
-    let value: String
-    let icon: String
-
-    var body: some View {
-        VStack(spacing: 8) {
-            Image(systemName: icon)
-                .font(.title2)
-                .foregroundStyle(.tint)
-            Text(value)
-                .font(.title3)
-                .fontWeight(.bold)
-                .monospacedDigit()
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
         .padding()
         .background(.background.secondary)
         .clipShape(RoundedRectangle(cornerRadius: 12))

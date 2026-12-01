@@ -55,7 +55,7 @@ struct ContentView: View {
                 }
             case .importBooks:
                 if let vm = appState.importVM {
-                    ImportView(viewModel: vm)
+                    GoodreadsImportView(viewModel: vm)
                 }
             case .sync:
                 if let vm = appState.syncVM {
@@ -218,9 +218,10 @@ struct MoreView: View {
         List {
             if let vm = appState.importVM {
                 NavigationLink {
-                    ImportView(viewModel: vm)
+                    GoodreadsImportView(viewModel: vm)
                 } label: {
                     Label("Import Goodreads CSV", systemImage: "square.and.arrow.down")
+                        .accessibilityIdentifier("more.import")
                 }
             }
 

@@ -1,5 +1,6 @@
 import SwiftUI
 import TokuKit
+import TokuKitUI
 
 /// Cover grid view as an alternative to the table.
 struct LibraryGridView: View {

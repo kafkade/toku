@@ -143,6 +143,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Goodreads Book Id are reported and skipped, and a CSV without a `Book Id` column is
   rejected with a clear message (#272)
 
+- The iPhone and Mac apps are now a single app, **toku** (bundle ID `com.kafkade.toku`),
+  requiring iOS 26 or macOS 26. Its library lives in `Application Support/com.kafkade.toku`.
+  On the Mac it now runs in the App Sandbox, and the book detail panel gains the reading
+  status and progress actions from the iPhone app. Moving a library from the earlier Mac
+  beta is not automatic yet (#262)
+
+### Removed
+
+- The Apple Watch app is no longer built; its sources are kept for a later release (#262)
+
 ### Fixed
 
 - The iPhone, iPad, Mac, and Apple Watch apps no longer risk a crash or inconsistent reads
@@ -155,6 +165,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#272)
 - A Goodreads row with an out-of-range rating no longer aborts the whole import; the
   rating is ignored and reported in the preview (#272)
+- Updating reading progress from a book's detail screen now saves it; it was silently
+  discarded before (#262)
 
 ### Security
 

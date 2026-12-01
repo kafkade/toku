@@ -1,5 +1,6 @@
 import SwiftUI
 import TokuKit
+import TokuKitUI
 
 /// Root view with NavigationSplitView: sidebar + content + detail.
 struct ContentView: View {
@@ -39,7 +40,7 @@ struct ContentView: View {
                     }
                 case .importBooks:
                     if let vm = appState.importVM {
-                        ImportView(viewModel: vm)
+                        GoodreadsImportView(viewModel: vm)
                     }
                 case .none:
                     Text("Select an item from the sidebar")

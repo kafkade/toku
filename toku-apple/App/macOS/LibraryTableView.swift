@@ -1,5 +1,6 @@
 import SwiftUI
 import TokuKit
+import TokuKitUI
 
 /// Multi-column table view for the library with sortable columns.
 struct LibraryTableView: View {
@@ -108,23 +109,6 @@ struct LibraryTableView: View {
         case .read: return .secondary
         case .onHold: return .orange
         case .didNotFinish: return .red
-        }
-    }
-}
-
-/// Simple star rating display (read-only).
-struct StarRatingView: View {
-    let rating: Double
-
-    var body: some View {
-        HStack(spacing: 1) {
-            ForEach(1...5, id: \.self) { star in
-                let filled = Double(star) <= rating
-                let half = Double(star) - 0.5 == rating
-                Image(systemName: filled ? "star.fill" : (half ? "star.leadinghalf.filled" : "star"))
-                    .foregroundStyle(.yellow)
-                    .font(.caption2)
-            }
         }
     }
 }

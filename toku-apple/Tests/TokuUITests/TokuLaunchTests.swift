@@ -1,0 +1,53 @@
+import XCTest
+
+/// Launch smoke test: a fresh library opens and the import screen is reachable.
+final class TokuLaunchTests: XCTestCase {
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+    }
+
+    @MainActor
+    func testLaunchesWithEmptyLibraryAndOpensImport() throws {
+        let app = XCUIApplication()
+        // A bare name: the app creates a fresh library in its own temporary directory.
+        app.launchEnvironment["TOKU_DATA_DIR"] = "toku-uitest-\(UUID().uuidString)"
+        app.launch()
+
+        #if os(iOS)
+        let more = app.tabBars.buttons["More"]
+        try waitFor(more, in: app)
+        more.tap()
+        let importEntry = app.descendants(matching: .any)["more.import"].firstMatch
+        #else
+        try waitFor(app.windows.firstMatch, in: app)
+        let importEntry = app.descendants(matching: .any)["sidebar.import"].firstMatch
+        #endif
+        try waitFor(importEntry, in: app)
+        #if os(iOS)
+        importEntry.tap()
+        #else
+        importEntry.click()
+        #endif
+
+        try waitFor(app.staticTexts["Import from Goodreads"], in: app)
+        app.terminate()
+    }
+
+    /// Wait for `element`; on timeout, attach the accessibility tree and fail.
+    @MainActor
+    private func waitFor(
+        _ element: XCUIElement, in app: XCUIApplication,
+        timeout: TimeInterval = 30, file: StaticString = #filePath, line: UInt = #line
+    ) throws {
+        if element.waitForExistence(timeout: timeout) { return }
+        let tree = XCTAttachment(string: app.debugDescription)
+        tree.name = "Accessibility tree"
+        tree.lifetime = .keepAlways
+        add(tree)
+        print(app.debugDescription)
+        XCTFail("Timed out waiting for \(element)", file: file, line: line)
+        throw ElementNotFound()
+    }
+}
+
+private struct ElementNotFound: Error {}

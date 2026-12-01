@@ -12,7 +12,8 @@ crate-type = ["cdylib", "staticlib"]
 
 [features]
 # Passthrough: enable at-rest DB encryption support (ADR-016). OFF by default.
-# Kept OFF in the CI `apple` cross-compile to avoid the OpenSSL build hazard.
+# On iOS/macOS SQLCipher uses Apple's CommonCrypto (Security framework), so no
+# OpenSSL is built or linked. See toku-apple/README.md ("SQLCipher").
 sqlcipher = ["toku-db/sqlcipher"]
 
 [dependencies]

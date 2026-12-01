@@ -9,7 +9,7 @@ repository.workspace = true
 
 [features]
 # Passthrough: enable at-rest DB encryption support (ADR-016). OFF by default.
-sqlcipher = ["toku-db/sqlcipher"]
+sqlcipher = ["toku-db/sqlcipher-vendored-openssl"]
 
 [dependencies]
 toku-core.workspace = true

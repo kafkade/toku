@@ -119,6 +119,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ops and no network. The FFI path now produces exactly the same ops as the CLI for
   equivalent operations and no longer silently swallows op-write failures (#194)
 
+- Encrypted libraries on iPhone and Mac use Apple's built-in cryptography (CommonCrypto)
+  instead of a bundled OpenSSL. For crate users, `toku-db`'s `sqlcipher` feature now uses
+  CommonCrypto on Apple platforms and the system `libcrypto` elsewhere; the previous
+  bundled-OpenSSL behavior is the new `sqlcipher-vendored-openssl` feature. The CLI's
+  `sqlcipher` feature is unchanged (#285)
+
+### Security
+
+- Opening an encrypted library now fails with a clear error if SQLCipher isn't the SQLite
+  actually in use (for example, when an app also links the system SQLite), instead of
+  silently writing an unencrypted database (#285)
+
 ## [0.4.0] - 2026-07-04
 
 ### Added

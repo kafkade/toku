@@ -59,7 +59,24 @@ pub use key_state::{process_db_key, set_process_db_key};
 /// (SQLCipher returns `SQLITE_NOTADB`) — never a panic, never a partial open.
 #[cfg(feature = "sqlcipher")]
 fn apply_key(conn: &Connection, key: &SyncKey) -> Result<(), DbError> {
+    use rusqlite::OptionalExtension as _;
     use std::fmt::Write as _;
+
+    // Refuse to continue unless SQLCipher is the SQLite actually in use. If a
+    // system libsqlite3 is linked ahead of the bundled SQLCipher (e.g. an app
+    // passing `-lsqlite3`), `PRAGMA key` is silently ignored and the database
+    // would be written in plaintext. Plain SQLite returns no row here.
+    let cipher_version: Option<String> = conn
+        .query_row("PRAGMA cipher_version", [], |row| row.get(0))
+        .optional()
+        .map_err(|e| DbError::Encryption(format!("failed to query SQLCipher version: {e}")))?;
+    if cipher_version.is_none_or(|v| v.is_empty()) {
+        return Err(DbError::Encryption(
+            "SQLCipher is not active (another SQLite library was linked); refusing to open \
+             without encryption"
+                .to_string(),
+        ));
+    }
 
     let mut hex = String::with_capacity(64);
     for byte in key.as_exported_bytes() {

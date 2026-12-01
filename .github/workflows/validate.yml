@@ -181,8 +181,8 @@ jobs:
   # keyed-open / migration tests pass. Deliberately NON-gating: it is intentionally
   # omitted from the `validate` job's `needs` list so the "Validate" required status
   # check — and therefore kafkade/github-infra → repo_toku.tf — is unchanged. The
-  # feature bundles SQLCipher + vendored OpenSSL, which is the biggest cross-compile
-  # hazard in the tree; keeping this leg off the gate avoids blocking PRs on it.
+  # feature bundles SQLCipher + vendored OpenSSL; keeping this leg off the gate
+  # avoids blocking PRs on it.
   sqlcipher:
     name: SQLCipher feature (toku-db)
     needs: changes
@@ -196,8 +196,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: sqlcipher
-      - run: cargo clippy -p toku-db --features sqlcipher --all-targets -- -D warnings
-      - run: cargo test -p toku-db --features sqlcipher
+      # Linux has no CommonCrypto: use the vendored-OpenSSL backend (the Apple
+      # CommonCrypto backend is proven by toku-apple/FFISmoke).
+      - run: cargo clippy -p toku-db --features sqlcipher-vendored-openssl --all-targets -- -D warnings
+      - run: cargo test -p toku-db --features sqlcipher-vendored-openssl
 
   # ── Summary gate ──────────────────────────────────────────────────────────────
   # Single required status check for branch protection. Downstream jobs may be

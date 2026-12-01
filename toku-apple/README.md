@@ -190,6 +190,27 @@ maintainer configures the signing secrets documented at the top of that file
 on `v*` tags or via **workflow_dispatch**. It is a delivery workflow, not a merge
 gate, so branch protection (`kafkade/github-infra`, `repo_toku.tf`) is unchanged.
 
+### XCFramework with SQLCipher (alpha build path)
+
+The alpha app target (#262) consumes `toku-ffi` as an XCFramework instead of the
+per-SDK static libraries above:
+
+```bash
+./build-xcframework.sh          # → toku-apple/build/TokuFFI.xcframework (git-ignored)
+cd FFISmoke && swift test        # link-and-run smoke test (encrypted open) on macOS
+```
+
+- Slices: iOS device, iOS simulator, macOS (arm64); minimum iOS 26 / macOS 26.
+- Built with `--features sqlcipher`, which uses Apple's **CommonCrypto** — no
+  OpenSSL. Link `Security` and `CoreFoundation`.
+- The module map exposes the header as `CTokuFFI`, so Swift imports are unchanged.
+- **Do not link the system SQLite (`-lsqlite3`)** alongside it: the linker then
+  resolves `sqlite3_*` to the system library and SQLCipher is bypassed. `toku-db`
+  refuses keyed opens in that case. The current `project.yml` still links it; #262
+  removes it.
+
+Details and measurements: [docs/validations/apple-xcframework-sqlcipher.md](../docs/validations/apple-xcframework-sqlcipher.md).
+
 ## Features
 
 ### macOS app

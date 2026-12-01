@@ -239,11 +239,24 @@ public final class TokuFFI: @unchecked Sendable {
 
     // MARK: - Import
 
-    /// Import books from a Goodreads CSV file.
-    public func importGoodreads(csvPath: String, dryRun: Bool = false) throws -> ImportReport {
+    /// Import (or, with `dryRun`, preview) a Goodreads CSV export.
+    ///
+    /// A preview runs the full import and rolls it back, so its report matches a real
+    /// import of the same file. Books already in the library are skipped untouched.
+    /// Pass an `operation` to poll progress and cancel from another thread; a cancelled
+    /// call throws `TokuError.cancelled` and writes nothing.
+    public func importGoodreads(
+        csvPath: String,
+        dryRun: Bool = false,
+        operation: TokuOperation? = nil
+    ) throws -> ImportReport {
         try perform {
             var outJson: UnsafeMutablePointer<CChar>?
-            let status = csvPath.withCString { toku_import_goodreads(db, $0, dryRun, &outJson) }
+            let status = csvPath.withCString { path in
+                withExtendedLifetime(operation) {
+                    toku_import_goodreads_op(db, path, dryRun, operation?.pointer, &outJson)
+                }
+            }
             try TokuFFI.check(status)
             defer { toku_free_string(outJson) }
             guard let ptr = outJson else { throw TokuError.nullPointer }

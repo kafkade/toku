@@ -49,6 +49,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod net;
+pub mod operation;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -88,7 +89,7 @@ pub enum TokuStatus {
     ErrorSync = 6,
     /// The handle is closed, was never opened, or is not a handle at all.
     ErrorClosed = 7,
-    /// The operation was cancelled through its `TokuCancelToken`.
+    /// The operation was cancelled through its `TokuOperation`.
     ErrorCancelled = 8,
     /// The operation did not finish within its time limit.
     ErrorTimeout = 9,
@@ -620,11 +621,61 @@ struct FfiShelf {
 
 #[derive(Serialize)]
 struct FfiImportReport {
+    dry_run: bool,
     total_rows: usize,
     imported: usize,
     skipped: usize,
     updated: usize,
     errors: usize,
+    /// Per-row problems (capped); `errors` is the full count.
+    error_details: Vec<String>,
+    /// Data in the file that won't be imported, summarized per field.
+    warnings: Vec<String>,
+    imported_samples: Vec<toku_import::RowSummary>,
+    skipped_samples: Vec<toku_import::RowSummary>,
+    updated_samples: Vec<toku_import::RowSummary>,
+    /// Newly imported books by reading status.
+    status_counts: std::collections::HashMap<String, usize>,
+    import_id: Option<String>,
+}
+
+impl FfiImportReport {
+    fn new(report: toku_import::ImportReport, dry_run: bool) -> Self {
+        Self {
+            dry_run,
+            total_rows: report.total_rows,
+            imported: report.imported,
+            skipped: report.skipped,
+            updated: report.updated,
+            errors: report.errors,
+            error_details: report.error_details,
+            warnings: report.warnings,
+            imported_samples: report.imported_samples,
+            skipped_samples: report.skipped_samples,
+            updated_samples: report.updated_samples,
+            status_counts: report.status_counts,
+            import_id: report.import_id,
+        }
+    }
+}
+
+/// Feeds import progress into a [`operation::TokuOperation`] and relays cancellation.
+struct OperationObserver<'a> {
+    state: &'a operation::OperationState,
+}
+
+impl toku_import::ImportObserver for OperationObserver<'_> {
+    fn on_event(
+        &mut self,
+        event: &toku_import::ImportEvent,
+    ) -> Result<(), toku_import::ImportError> {
+        self.state.set_progress(event.row, event.total);
+        Ok(())
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.state.is_cancelled()
+    }
 }
 
 // ── Additional public FFI functions ─────────────────────────────────────
@@ -1170,7 +1221,10 @@ pub unsafe extern "C" fn toku_list_shelves(
 }
 
 /// Import books from a Goodreads CSV export. Returns an import report as JSON.
-/// Set `dry_run` to true to preview without modifying the database.
+/// Set `dry_run` to true to preview: the import runs in full and is then rolled back,
+/// so the report matches what a real import of the same file would do.
+///
+/// Same as `toku_import_goodreads_op` without progress or cancellation.
 ///
 /// # Safety
 /// - `db` must be a valid handle from `toku_open`.
@@ -1181,6 +1235,34 @@ pub unsafe extern "C" fn toku_import_goodreads(
     db: *mut TokuDb,
     csv_path: *const c_char,
     dry_run: bool,
+    out_json: *mut *mut c_char,
+) -> TokuStatus {
+    unsafe { toku_import_goodreads_op(db, csv_path, dry_run, std::ptr::null(), out_json) }
+}
+
+/// Import (or, with `dry_run`, preview) a Goodreads CSV export with progress and
+/// cancellation through `op` (may be null). Returns an import report as JSON.
+///
+/// - Progress: poll `toku_operation_progress(op, ..)` from any thread; it reports rows
+///   processed of total rows.
+/// - Cancellation: `toku_operation_cancel(op)` stops the import before the next row or
+///   before commit and returns `TOKU_STATUS_ERROR_CANCELLED`; nothing is written. A
+///   cancel that arrives after the commit has no effect and the call returns OK.
+/// - Books whose Goodreads `Book Id` is already in the library are skipped untouched;
+///   rows without a `Book Id` are reported in `error_details` and skipped.
+/// - The handle stays locked for the whole call; keep `op` alive until it returns.
+///
+/// # Safety
+/// - `db` must be a valid handle from `toku_open`.
+/// - `csv_path` must be a valid NUL-terminated file path.
+/// - `op` must be null or a live operation from `toku_operation_new`.
+/// - `out_json` must be a valid pointer to a `*mut c_char`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn toku_import_goodreads_op(
+    db: *mut TokuDb,
+    csv_path: *const c_char,
+    dry_run: bool,
+    op: *const operation::TokuOperation,
     out_json: *mut *mut c_char,
 ) -> TokuStatus {
     ffi_guard(AssertUnwindSafe(|| {
@@ -1195,27 +1277,29 @@ pub unsafe extern "C" fn toku_import_goodreads(
             Ok(s) => s,
             Err(st) => return st,
         };
+        let state = unsafe { operation::TokuOperation::state(op) };
 
         acquire_db!(db => handle);
         let opts = toku_import::GoodreadsImportOptions { dry_run };
+        let mut observer = state.map(|state| OperationObserver { state });
+        let observer_ref = observer
+            .as_mut()
+            .map(|o| o as &mut dyn toku_import::ImportObserver);
 
-        let report = match toku_import::import_goodreads(handle, Path::new(path_str), &opts, None) {
-            Ok(r) => r,
-            Err(e) => {
-                set_last_error(&format!("import failed: {e}"));
-                return TokuStatus::ErrorDb;
-            }
-        };
+        let report =
+            match toku_import::import_goodreads(handle, Path::new(path_str), &opts, observer_ref) {
+                Ok(r) => r,
+                Err(toku_import::ImportError::Cancelled) => {
+                    set_last_error("import cancelled");
+                    return TokuStatus::ErrorCancelled;
+                }
+                Err(e) => {
+                    set_last_error(&format!("import failed: {e}"));
+                    return TokuStatus::ErrorDb;
+                }
+            };
 
-        let ffi_report = FfiImportReport {
-            total_rows: report.total_rows,
-            imported: report.imported,
-            skipped: report.skipped,
-            updated: report.updated,
-            errors: report.errors,
-        };
-
-        let json = match serde_json::to_string(&ffi_report) {
+        let json = match serde_json::to_string(&FfiImportReport::new(report, dry_run)) {
             Ok(j) => j,
             Err(e) => {
                 set_last_error(&format!("failed to serialize report: {e}"));
@@ -2608,6 +2692,105 @@ mod tests {
         let (status, db) = open(&key);
         assert!(matches!(status, TokuStatus::Ok));
         assert_eq!(try_list_books(db).into_eq(), (TokuStatus::Ok as i32, 1));
+        unsafe { toku_close(db) };
+    }
+
+    // ── Goodreads import with operation (#272) ─────────────────────────
+
+    fn write_goodreads_csv(dir: &tempfile::TempDir) -> CString {
+        let path = dir.path().join("goodreads.csv");
+        std::fs::write(
+            &path,
+            "Book Id,Title,Author,My Rating,Exclusive Shelf,Bookshelves,Date Read\n\
+             1,Dune,Frank Herbert,5,read,sci-fi,2024/03/15\n\
+             2,Neuromancer,William Gibson,4,to-read,,\n\
+             ,No Id,Nobody,0,to-read,,\n",
+        )
+        .unwrap();
+        CString::new(path.to_str().unwrap()).unwrap()
+    }
+
+    fn import_with(
+        db: *mut TokuDb,
+        path: &CString,
+        dry_run: bool,
+        op: *const operation::TokuOperation,
+    ) -> (TokuStatus, serde_json::Value) {
+        let mut out: *mut c_char = std::ptr::null_mut();
+        let status = unsafe { toku_import_goodreads_op(db, path.as_ptr(), dry_run, op, &mut out) };
+        let json = if out.is_null() {
+            serde_json::Value::Null
+        } else {
+            let v = serde_json::from_str(unsafe { CStr::from_ptr(out) }.to_str().unwrap()).unwrap();
+            unsafe { toku_free_string(out) };
+            v
+        };
+        (status, json)
+    }
+
+    #[test]
+    fn goodreads_preview_reports_details_and_commit_matches() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = write_goodreads_csv(&dir);
+        let db = open_memory_db();
+        let op = operation::toku_operation_new();
+
+        let (status, preview) = import_with(db, &path, true, op);
+        assert!(matches!(status, TokuStatus::Ok));
+        assert_eq!(preview["dry_run"], true);
+        assert_eq!(preview["imported"], 2);
+        assert_eq!(preview["errors"], 1);
+        assert!(
+            preview["error_details"][0]
+                .as_str()
+                .unwrap()
+                .contains("Book Id")
+        );
+        assert!(
+            preview["warnings"][0]
+                .as_str()
+                .unwrap()
+                .contains("Date Read")
+        );
+        assert_eq!(preview["imported_samples"][0]["title"], "Dune");
+        assert_eq!(preview["status_counts"]["read"], 1);
+        assert!(preview["import_id"].is_null());
+        let (mut done, mut total) = (0usize, 0usize);
+        unsafe { operation::toku_operation_progress(op, &mut done, &mut total) };
+        assert_eq!((done, total), (3, 3));
+        assert_eq!(try_list_books(db).into_eq(), (TokuStatus::Ok as i32, 0));
+
+        let (status, real) = import_with(db, &path, false, std::ptr::null());
+        assert!(matches!(status, TokuStatus::Ok));
+        assert_eq!(real["imported"], preview["imported"]);
+        assert!(real["import_id"].is_string());
+        assert_eq!(try_list_books(db).into_eq(), (TokuStatus::Ok as i32, 2));
+
+        let (_, again) = import_with(db, &path, false, std::ptr::null());
+        assert_eq!(
+            (again["imported"].clone(), again["skipped"].clone()),
+            (0.into(), 2.into())
+        );
+        assert_eq!(try_list_books(db).into_eq(), (TokuStatus::Ok as i32, 2));
+
+        unsafe { operation::toku_operation_free(op) };
+        unsafe { toku_close(db) };
+    }
+
+    #[test]
+    fn cancelled_goodreads_import_writes_nothing() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = write_goodreads_csv(&dir);
+        let db = open_memory_db();
+        let op = operation::toku_operation_new();
+        unsafe { operation::toku_operation_cancel(op) };
+
+        let (status, json) = import_with(db, &path, false, op);
+        assert!(matches!(status, TokuStatus::ErrorCancelled));
+        assert!(json.is_null());
+        assert_eq!(try_list_books(db).into_eq(), (TokuStatus::Ok as i32, 0));
+
+        unsafe { operation::toku_operation_free(op) };
         unsafe { toku_close(db) };
     }
 

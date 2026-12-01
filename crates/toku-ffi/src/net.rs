@@ -6,17 +6,17 @@
 //!   acquire the handle afterwards, so a handle closed mid-request (app lock, restore)
 //!   makes the follow-up write fail with `ErrorClosed` instead of touching a closed DB.
 //! - Every blocking call has a time limit and can be cancelled with a
-//!   [`TokuCancelToken`]. Cancelling or timing out drops the request future, which aborts
+//!   [`TokuOperation`](crate::operation::TokuOperation). Cancelling or timing out drops the
+//!   request future, which aborts
 //!   the in-flight HTTP request.
 
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use tokio::runtime::Runtime;
-use tokio::sync::Notify;
 
+use crate::operation::OperationState;
 use crate::{TokuStatus, set_last_error};
 
 /// TCP + TLS connect limit for metadata and cover requests.
@@ -99,7 +99,7 @@ pub fn http_client() -> Result<&'static reqwest::Client, NetError> {
 pub fn block_on<M, F>(
     make: M,
     timeout: Duration,
-    cancel: Option<&CancelState>,
+    cancel: Option<&OperationState>,
 ) -> Result<F::Output, NetError>
 where
     M: FnOnce() -> F,
@@ -126,87 +126,12 @@ where
     })
 }
 
-/// Shared cancellation state behind a [`TokuCancelToken`].
-#[derive(Default)]
-pub struct CancelState {
-    cancelled: AtomicBool,
-    notify: Notify,
-}
-
-impl CancelState {
-    pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
-        self.notify.notify_waiters();
-    }
-
-    pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::SeqCst)
-    }
-
-    async fn cancelled(&self) {
-        loop {
-            let notified = self.notify.notified();
-            if self.is_cancelled() {
-                return;
-            }
-            notified.await;
-        }
-    }
-}
-
-/// Cancellation token for long-running FFI calls (network lookups). Create with
-/// `toku_cancel_token_new`, pass to a call, cancel from any thread with
-/// `toku_cancel_token_cancel`, and free with `toku_cancel_token_free` once the call has
-/// returned.
-pub struct TokuCancelToken {
-    state: Arc<CancelState>,
-}
-
-impl TokuCancelToken {
-    /// Borrow the shared state for a call.
-    ///
-    /// # Safety
-    /// `token` must be null or a live token from `toku_cancel_token_new`.
-    pub unsafe fn state<'a>(token: *const TokuCancelToken) -> Option<&'a CancelState> {
-        unsafe { token.as_ref() }.map(|t| t.state.as_ref())
-    }
-}
-
-/// Create a cancellation token. Free it with `toku_cancel_token_free`.
-#[unsafe(no_mangle)]
-pub extern "C" fn toku_cancel_token_new() -> *mut TokuCancelToken {
-    Box::into_raw(Box::new(TokuCancelToken {
-        state: Arc::new(CancelState::default()),
-    }))
-}
-
-/// Cancel the operation using `token`. Safe to call from any thread, more than once,
-/// and before or after the operation starts. Null is a no-op.
-///
-/// # Safety
-/// `token` must be null or a live token from `toku_cancel_token_new`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn toku_cancel_token_cancel(token: *const TokuCancelToken) {
-    if let Some(state) = unsafe { TokuCancelToken::state(token) } {
-        state.cancel();
-    }
-}
-
-/// Free a cancellation token. Only call after every operation using it has returned.
-/// Null is a no-op.
-///
-/// # Safety
-/// `token` must be null or a live token from `toku_cancel_token_new`, freed only once.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn toku_cancel_token_free(token: *mut TokuCancelToken) {
-    if !token.is_null() {
-        drop(unsafe { Box::from_raw(token) });
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::operation::{
+        TokuOperation, toku_operation_cancel, toku_operation_free, toku_operation_new,
+    };
     use std::time::Instant;
 
     #[test]
@@ -229,13 +154,13 @@ mod tests {
 
     #[test]
     fn cancel_from_another_thread_aborts_the_call() {
-        let token = toku_cancel_token_new();
-        let token_addr = token as usize;
+        let op = toku_operation_new();
+        let op_addr = op as usize;
         let canceller = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(50));
-            unsafe { toku_cancel_token_cancel(token_addr as *const TokuCancelToken) };
+            unsafe { toku_operation_cancel(op_addr as *const TokuOperation) };
         });
-        let state = unsafe { TokuCancelToken::state(token) };
+        let state = unsafe { TokuOperation::state(op) };
         let start = Instant::now();
         let out = block_on(
             || tokio::time::sleep(Duration::from_secs(10)),
@@ -245,12 +170,12 @@ mod tests {
         canceller.join().unwrap();
         assert_eq!(out, Err(NetError::Cancelled));
         assert!(start.elapsed() < Duration::from_secs(5));
-        unsafe { toku_cancel_token_free(token) };
+        unsafe { toku_operation_free(op) };
     }
 
     #[test]
     fn already_cancelled_token_returns_immediately() {
-        let state = CancelState::default();
+        let state = OperationState::default();
         state.cancel();
         let out = block_on(
             || tokio::time::sleep(Duration::from_secs(10)),
@@ -270,13 +195,5 @@ mod tests {
     #[test]
     fn http_client_builds_offline() {
         assert!(http_client().is_ok());
-    }
-
-    #[test]
-    fn null_token_calls_are_noops() {
-        unsafe {
-            toku_cancel_token_cancel(std::ptr::null());
-            toku_cancel_token_free(std::ptr::null_mut());
-        }
     }
 }

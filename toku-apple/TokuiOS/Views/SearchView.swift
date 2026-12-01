@@ -68,14 +68,14 @@ struct SearchView: View {
         guard !searchText.isEmpty, let ffi = ffi else { return }
         isSearching = true
 
-        Task {
-            do {
-                let results = try ffi.searchBooks(query: searchText)
+        let query = searchText
+        // Run the FFI call off the main actor: it can wait behind a long import.
+        Task.detached {
+            let results = (try? ffi.searchBooks(query: query)) ?? []
+            await MainActor.run {
                 searchResults = results
-            } catch {
-                searchResults = []
+                isSearching = false
             }
-            isSearching = false
         }
     }
 }

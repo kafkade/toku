@@ -211,6 +211,22 @@ cd FFISmoke && swift test        # link-and-run smoke test (encrypted open) on m
 
 Details and measurements: [docs/validations/apple-xcframework-sqlcipher.md](../docs/validations/apple-xcframework-sqlcipher.md).
 
+### Goodreads import
+
+Both apps use `GoodreadsImportView` (TokuKitUI) driven by `ImportViewModel` (TokuKit):
+
+1. **Choose** a CSV (file picker, or drop it on the Mac window). The file is copied
+   into a private staging folder right away, with a coordinated read (iCloud Drive
+   files download first), so no sandbox access has to outlive the picker.
+2. **Preview** — a full import that is rolled back, so the counts, warnings (data
+   that isn't imported yet, such as read dates), and unimportable rows match exactly
+   what the import will do.
+3. **Import** — commits the same work. Books already in the library (same Goodreads
+   `Book Id`) are skipped untouched, so re-importing never overwrites edits.
+
+Preview and import show progress and can be cancelled; a cancelled import writes
+nothing. App state (not the view) refreshes the library once after an import.
+
 ### TokuKit tests
 
 `TokuFFI` owns one database handle and runs every handle call on its own serial queue,

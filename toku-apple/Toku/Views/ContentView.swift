@@ -39,9 +39,7 @@ struct ContentView: View {
                     }
                 case .importBooks:
                     if let vm = appState.importVM {
-                        ImportView(viewModel: vm, onImportComplete: {
-                            appState.libraryVM?.loadBooks()
-                        })
+                        ImportView(viewModel: vm)
                     }
                 case .none:
                     Text("Select an item from the sidebar")

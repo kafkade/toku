@@ -14,4 +14,8 @@ pub enum ImportError {
 
     #[error("import error: {0}")]
     Other(String),
+
+    /// The observer asked to stop. Nothing from this run was written.
+    #[error("import cancelled")]
+    Cancelled,
 }

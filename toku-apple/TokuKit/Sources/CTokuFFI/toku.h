@@ -44,7 +44,7 @@ typedef enum TokuStatus {
    */
   TOKU_STATUS_ERROR_CLOSED = 7,
   /**
-   * The operation was cancelled through its `TokuCancelToken`.
+   * The operation was cancelled through its `TokuOperation`.
    */
   TOKU_STATUS_ERROR_CANCELLED = 8,
   /**
@@ -52,14 +52,6 @@ typedef enum TokuStatus {
    */
   TOKU_STATUS_ERROR_TIMEOUT = 9,
 } TokuStatus;
-
-/**
- * Cancellation token for long-running FFI calls (network lookups). Create with
- * `toku_cancel_token_new`, pass to a call, cancel from any thread with
- * `toku_cancel_token_cancel`, and free with `toku_cancel_token_free` once the call has
- * returned.
- */
-typedef struct TokuCancelToken TokuCancelToken;
 
 /**
  * Opaque handle to an open Toku database, created by `toku_open` /
@@ -70,6 +62,14 @@ typedef struct TokuCancelToken TokuCancelToken;
  * return `TOKU_STATUS_ERROR_CLOSED`.
  */
 typedef struct TokuDb TokuDb;
+
+/**
+ * Handle for one long-running call. Create with `toku_operation_new`, pass it to a
+ * call, cancel it or read its progress from any thread with `toku_operation_cancel` /
+ * `toku_operation_progress`, and free it with `toku_operation_free` once the call has
+ * returned. Rust does not keep the pointer after the call returns.
+ */
+typedef struct TokuOperation TokuOperation;
 
 /**
  * Retrieve the last error message for the current thread. Returns null if no error
@@ -267,7 +267,10 @@ enum TokuStatus toku_list_shelves(struct TokuDb *db, char **out_json);
 
 /**
  * Import books from a Goodreads CSV export. Returns an import report as JSON.
- * Set `dry_run` to true to preview without modifying the database.
+ * Set `dry_run` to true to preview: the import runs in full and is then rolled back,
+ * so the report matches what a real import of the same file would do.
+ *
+ * Same as `toku_import_goodreads_op` without progress or cancellation.
  *
  * # Safety
  * - `db` must be a valid handle from `toku_open`.
@@ -278,6 +281,31 @@ enum TokuStatus toku_import_goodreads(struct TokuDb *db,
                                       const char *csv_path,
                                       bool dry_run,
                                       char **out_json);
+
+/**
+ * Import (or, with `dry_run`, preview) a Goodreads CSV export with progress and
+ * cancellation through `op` (may be null). Returns an import report as JSON.
+ *
+ * - Progress: poll `toku_operation_progress(op, ..)` from any thread; it reports rows
+ *   processed of total rows.
+ * - Cancellation: `toku_operation_cancel(op)` stops the import before the next row or
+ *   before commit and returns `TOKU_STATUS_ERROR_CANCELLED`; nothing is written. A
+ *   cancel that arrives after the commit has no effect and the call returns OK.
+ * - Books whose Goodreads `Book Id` is already in the library are skipped untouched;
+ *   rows without a `Book Id` are reported in `error_details` and skipped.
+ * - The handle stays locked for the whole call; keep `op` alive until it returns.
+ *
+ * # Safety
+ * - `db` must be a valid handle from `toku_open`.
+ * - `csv_path` must be a valid NUL-terminated file path.
+ * - `op` must be null or a live operation from `toku_operation_new`.
+ * - `out_json` must be a valid pointer to a `*mut c_char`.
+ */
+enum TokuStatus toku_import_goodreads_op(struct TokuDb *db,
+                                         const char *csv_path,
+                                         bool dry_run,
+                                         const struct TokuOperation *op,
+                                         char **out_json);
 
 /**
  * Initialize sync: register this device with the server, persist the auth token and
@@ -405,26 +433,40 @@ enum TokuStatus toku_sync_resolve_all_conflicts(const char *data_dir,
 void toku_free_string(char *s);
 
 /**
- * Create a cancellation token. Free it with `toku_cancel_token_free`.
+ * Create an operation handle. Free it with `toku_operation_free`.
  */
-struct TokuCancelToken *toku_cancel_token_new(void);
+struct TokuOperation *toku_operation_new(void);
 
 /**
- * Cancel the operation using `token`. Safe to call from any thread, more than once,
- * and before or after the operation starts. Null is a no-op.
+ * Ask the call using `op` to stop. Safe from any thread, more than once, and before
+ * or after the call starts. A call that has already finished its work (for example a
+ * committed import) still reports success. Null is a no-op.
  *
  * # Safety
- * `token` must be null or a live token from `toku_cancel_token_new`.
+ * `op` must be null or a live operation from `toku_operation_new`.
  */
-void toku_cancel_token_cancel(const struct TokuCancelToken *token);
+void toku_operation_cancel(const struct TokuOperation *op);
 
 /**
- * Free a cancellation token. Only call after every operation using it has returned.
+ * Read the progress of the call using `op`: `*out_done` of `*out_total` steps
+ * (`*out_total` is 0 until known). Safe from any thread while the call runs. Null
+ * pointers are ignored.
+ *
+ * # Safety
+ * `op` must be null or a live operation from `toku_operation_new`; the out pointers
+ * must be null or valid for writes.
+ */
+void toku_operation_progress(const struct TokuOperation *op,
+                             uintptr_t *out_done,
+                             uintptr_t *out_total);
+
+/**
+ * Free an operation handle. Only call after every call using it has returned.
  * Null is a no-op.
  *
  * # Safety
- * `token` must be null or a live token from `toku_cancel_token_new`, freed only once.
+ * `op` must be null or a live operation from `toku_operation_new`, freed only once.
  */
-void toku_cancel_token_free(struct TokuCancelToken *token);
+void toku_operation_free(struct TokuOperation *op);
 
 #endif  /* TOKU_H */

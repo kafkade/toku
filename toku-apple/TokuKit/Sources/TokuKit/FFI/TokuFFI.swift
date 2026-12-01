@@ -9,6 +9,9 @@ public enum TokuError: LocalizedError {
     case database(String)
     case panic(String)
     case sync(String)
+    case closed
+    case cancelled
+    case timeout(String)
     case unknown(Int32)
 
     public var errorDescription: String? {
@@ -25,6 +28,12 @@ public enum TokuError: LocalizedError {
             return "Internal error: \(msg)"
         case .sync(let msg):
             return "Sync error: \(msg)"
+        case .closed:
+            return "The library is closed"
+        case .cancelled:
+            return "Cancelled"
+        case .timeout(let msg):
+            return "Timed out: \(msg)"
         case .unknown(let code):
             return "Unknown error (code \(code))"
         }
@@ -33,10 +42,21 @@ public enum TokuError: LocalizedError {
 
 /// Type-safe Swift wrapper around the toku-ffi C API.
 ///
-/// All methods are synchronous and must be called from the same thread
-/// that opened the database (SQLite `!Send` constraint).
+/// Each instance owns one database handle. Every call that uses the handle runs
+/// synchronously on the instance's private serial queue, so calls from different
+/// threads or view-model queues are ordered and never overlap, and the thread-local
+/// `toku_last_error` is read on the same thread as the failing call. That makes the
+/// `@unchecked Sendable` conformance sound.
+///
+/// Do not call a `TokuFFI` method from inside another `TokuFFI` call (it would wait on
+/// its own queue). The `sync*` methods use their own connection (via `dataDir`), not
+/// the handle, and run on the caller's thread so a slow network sync never blocks
+/// library reads.
 public final class TokuFFI: @unchecked Sendable {
     private let db: OpaquePointer
+
+    /// Serial owner of `db`: every handle call runs here.
+    private let queue = DispatchQueue(label: "dev.toku.ffi.owner", qos: .userInitiated)
 
     /// Directory containing `toku.db` and `config.toml`. Sync operations read and write
     /// configuration and credentials here, independent of the open database handle.
@@ -57,65 +77,89 @@ public final class TokuFFI: @unchecked Sendable {
     }
 
     deinit {
+        // No other reference can be calling in; Rust also waits for any in-flight call.
         toku_close(db)
+    }
+
+    /// Close the database now (for example to lock an encrypted library). Later calls
+    /// throw `TokuError.closed`. Safe to call more than once.
+    public func close() {
+        perform { toku_close(db) }
+    }
+
+    /// Run `body` on the owner queue and return its result or rethrow its error.
+    private func perform<T>(_ body: () throws -> T) rethrows -> T {
+        try queue.sync(execute: body)
     }
 
     // MARK: - Books
 
     /// Add a book with a title and optional author. Returns the new UUID.
     public func addBook(title: String, author: String? = nil) throws -> String {
-        var outId: UnsafeMutablePointer<CChar>?
-        let status: TokuStatus
-        if let author = author {
-            status = title.withCString { t in
-                author.withCString { a in
-                    toku_add_book(db, t, a, &outId)
+        try perform {
+            var outId: UnsafeMutablePointer<CChar>?
+            let status: TokuStatus
+            if let author = author {
+                status = title.withCString { t in
+                    author.withCString { a in
+                        toku_add_book(db, t, a, &outId)
+                    }
+                }
+            } else {
+                status = title.withCString { t in
+                    toku_add_book(db, t, nil, &outId)
                 }
             }
-        } else {
-            status = title.withCString { t in
-                toku_add_book(db, t, nil, &outId)
-            }
+            try TokuFFI.check(status)
+            defer { toku_free_string(outId) }
+            guard let ptr = outId else { throw TokuError.nullPointer }
+            return String(cString: ptr)
         }
-        try TokuFFI.check(status)
-        defer { toku_free_string(outId) }
-        guard let ptr = outId else { throw TokuError.nullPointer }
-        return String(cString: ptr)
     }
 
     /// List all books as decoded model objects.
     public func listBooks() throws -> [Book] {
-        let json = try callJson { toku_list_books(db, &$0) }
-        return try JSONDecoder.toku.decode([Book].self, from: json)
+        try perform {
+            let json = try callJson { toku_list_books(db, &$0) }
+            return try JSONDecoder.toku.decode([Book].self, from: json)
+        }
     }
 
     /// Get a single book by UUID.
     public func getBook(id: String) throws -> Book {
-        let json = try callJsonWithId(id) { toku_get_book(db, $0, &$1) }
-        return try JSONDecoder.toku.decode(Book.self, from: json)
+        try perform {
+            let json = try callJsonWithId(id) { toku_get_book(db, $0, &$1) }
+            return try JSONDecoder.toku.decode(Book.self, from: json)
+        }
     }
 
     /// Delete a book by UUID.
     public func deleteBook(id: String) throws {
-        let status = id.withCString { toku_delete_book(db, $0) }
-        try TokuFFI.check(status)
+        try perform {
+            let status = id.withCString { toku_delete_book(db, $0) }
+            try TokuFFI.check(status)
+        }
     }
 
     /// Update a book's reading status.
     public func updateBookStatus(id: String, status: ReadingStatus) throws {
-        let result = id.withCString { idPtr in
-            status.rawValue.withCString { sPtr in
-                toku_update_book_status(db, idPtr, sPtr)
+        try perform {
+            let result = id.withCString { idPtr in
+                status.rawValue.withCString { sPtr in
+                    toku_update_book_status(db, idPtr, sPtr)
+                }
             }
+            try TokuFFI.check(result)
         }
-        try TokuFFI.check(result)
     }
 
     /// Update a book's rating (0–10). Pass nil to clear.
     public func updateBookRating(id: String, rating: Int?) throws {
-        let r: Int32 = rating.map { Int32($0) } ?? -1
-        let status = id.withCString { toku_update_book_rating(db, $0, r) }
-        try TokuFFI.check(status)
+        try perform {
+            let r: Int32 = rating.map { Int32($0) } ?? -1
+            let status = id.withCString { toku_update_book_rating(db, $0, r) }
+            try TokuFFI.check(status)
+        }
     }
 
     /// Log an append-only reading-progress entry for a book.
@@ -124,74 +168,88 @@ public final class TokuFFI: @unchecked Sendable {
     /// or minutes). When sync is configured, this records a `progress` op that flows
     /// through the op-log to other devices.
     public func logProgress(id: String, type: ProgressType, value: Int) throws {
-        let result = id.withCString { idPtr in
-            type.rawValue.withCString { tPtr in
-                toku_log_progress(db, idPtr, tPtr, Int32(value))
+        try perform {
+            let result = id.withCString { idPtr in
+                type.rawValue.withCString { tPtr in
+                    toku_log_progress(db, idPtr, tPtr, Int32(value))
+                }
             }
+            try TokuFFI.check(result)
         }
-        try TokuFFI.check(result)
     }
 
     // MARK: - Search
 
     /// Full-text search for books.
     public func searchBooks(query: String) throws -> [Book] {
-        var outJson: UnsafeMutablePointer<CChar>?
-        let status = query.withCString { toku_search_books(db, $0, &outJson) }
-        try TokuFFI.check(status)
-        defer { toku_free_string(outJson) }
-        guard let ptr = outJson else { throw TokuError.nullPointer }
-        let data = Data(String(cString: ptr).utf8)
-        return try JSONDecoder.toku.decode([Book].self, from: data)
+        try perform {
+            var outJson: UnsafeMutablePointer<CChar>?
+            let status = query.withCString { toku_search_books(db, $0, &outJson) }
+            try TokuFFI.check(status)
+            defer { toku_free_string(outJson) }
+            guard let ptr = outJson else { throw TokuError.nullPointer }
+            let data = Data(String(cString: ptr).utf8)
+            return try JSONDecoder.toku.decode([Book].self, from: data)
+        }
     }
 
     // MARK: - Statistics
 
     /// Get reading statistics. Pass nil for all-time, or a year for scoped stats.
     public func getStats(year: Int? = nil) throws -> ReadingStats {
-        var outJson: UnsafeMutablePointer<CChar>?
-        let y: Int32 = year.map { Int32($0) } ?? 0
-        let status = toku_get_stats(db, y, &outJson)
-        try TokuFFI.check(status)
-        defer { toku_free_string(outJson) }
-        guard let ptr = outJson else { throw TokuError.nullPointer }
-        let data = Data(String(cString: ptr).utf8)
-        return try JSONDecoder.toku.decode(ReadingStats.self, from: data)
+        try perform {
+            var outJson: UnsafeMutablePointer<CChar>?
+            let y: Int32 = year.map { Int32($0) } ?? 0
+            let status = toku_get_stats(db, y, &outJson)
+            try TokuFFI.check(status)
+            defer { toku_free_string(outJson) }
+            guard let ptr = outJson else { throw TokuError.nullPointer }
+            let data = Data(String(cString: ptr).utf8)
+            return try JSONDecoder.toku.decode(ReadingStats.self, from: data)
+        }
     }
 
     // MARK: - Tags
 
     /// List all tags with counts.
     public func listTags() throws -> [Tag] {
-        let json = try callJson { toku_list_tags(db, &$0) }
-        return try JSONDecoder.toku.decode([Tag].self, from: json)
+        try perform {
+            let json = try callJson { toku_list_tags(db, &$0) }
+            return try JSONDecoder.toku.decode([Tag].self, from: json)
+        }
     }
 
     /// Get tags for a specific book.
     public func getBookTags(id: String) throws -> [Tag] {
-        let json = try callJsonWithId(id) { toku_get_book_tags(db, $0, &$1) }
-        return try JSONDecoder.toku.decode([Tag].self, from: json)
+        try perform {
+            let json = try callJsonWithId(id) { toku_get_book_tags(db, $0, &$1) }
+            return try JSONDecoder.toku.decode([Tag].self, from: json)
+        }
     }
 
     // MARK: - Shelves
 
     /// List all shelves with book counts.
     public func listShelves() throws -> [Shelf] {
-        let json = try callJson { toku_list_shelves(db, &$0) }
-        return try JSONDecoder.toku.decode([Shelf].self, from: json)
+        try perform {
+            let json = try callJson { toku_list_shelves(db, &$0) }
+            return try JSONDecoder.toku.decode([Shelf].self, from: json)
+        }
     }
 
     // MARK: - Import
 
     /// Import books from a Goodreads CSV file.
     public func importGoodreads(csvPath: String, dryRun: Bool = false) throws -> ImportReport {
-        var outJson: UnsafeMutablePointer<CChar>?
-        let status = csvPath.withCString { toku_import_goodreads(db, $0, dryRun, &outJson) }
-        try TokuFFI.check(status)
-        defer { toku_free_string(outJson) }
-        guard let ptr = outJson else { throw TokuError.nullPointer }
-        let data = Data(String(cString: ptr).utf8)
-        return try JSONDecoder.toku.decode(ImportReport.self, from: data)
+        try perform {
+            var outJson: UnsafeMutablePointer<CChar>?
+            let status = csvPath.withCString { toku_import_goodreads(db, $0, dryRun, &outJson) }
+            try TokuFFI.check(status)
+            defer { toku_free_string(outJson) }
+            guard let ptr = outJson else { throw TokuError.nullPointer }
+            let data = Data(String(cString: ptr).utf8)
+            return try JSONDecoder.toku.decode(ImportReport.self, from: data)
+        }
     }
 
     // MARK: - Sync
@@ -344,6 +402,12 @@ public final class TokuFFI: @unchecked Sendable {
             throw TokuError.panic(lastError())
         case TOKU_STATUS_ERROR_SYNC:
             throw TokuError.sync(lastError())
+        case TOKU_STATUS_ERROR_CLOSED:
+            throw TokuError.closed
+        case TOKU_STATUS_ERROR_CANCELLED:
+            throw TokuError.cancelled
+        case TOKU_STATUS_ERROR_TIMEOUT:
+            throw TokuError.timeout(lastError())
         default:
             throw TokuError.unknown(Int32(status.rawValue))
         }

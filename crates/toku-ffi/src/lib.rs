@@ -10,26 +10,55 @@
 //! - **Output strings** (`*mut c_char`): Toku allocates. Caller must free with
 //!   [`toku_free_string`]. Passing output strings to any other deallocator is undefined
 //!   behavior. `toku_free_string` accepts null safely.
-//! - **Handles** (`*mut TokuDb`): Created by [`toku_open`], destroyed by [`toku_close`].
-//!   Must not be used after closing. Not thread-safe — use from one thread at a time.
+//! - **Handles** (`*mut TokuDb`): Created by [`toku_open`] / [`toku_open_encrypted`],
+//!   closed by [`toku_close`]. A handle is an opaque token, never a pointer to memory:
+//!   using it after `toku_close` (or passing a made-up value) returns
+//!   [`TokuStatus::ErrorClosed`] instead of undefined behavior.
 //!
 //! # Error Handling
 //!
 //! Every function returns a [`TokuStatus`] code. On error, call [`toku_last_error`] from
-//! the **same thread** to retrieve a human-readable error message. The error string is
-//! valid until the next FFI call on that thread.
+//! the **same thread**, before making another FFI call on it, to retrieve a human-readable
+//! error message. The error string is thread-local and valid until the next FFI call on
+//! that thread.
 //!
 //! # Thread Safety
 //!
-//! `TokuDb` wraps a SQLite connection which is not `Send`. All calls on a given handle
-//! must occur on the same thread. The last-error string is thread-local.
+//! - A handle may be used from any thread. Calls on the same handle are serialized by an
+//!   internal lock; calls on different handles run in parallel.
+//! - [`toku_close`] waits for an in-flight call on that handle to finish, then closes the
+//!   connection. Calls that start after (or are waiting during) the close return
+//!   [`TokuStatus::ErrorClosed`]. This is how an app "locks" an encrypted library.
+//! - Apps should still give each handle a single owner (an actor or serial queue) so that
+//!   operations are ordered and `toku_last_error` is read on the calling thread.
+//!
+//! # Panics
+//!
+//! Every entry point catches panics and returns [`TokuStatus::ErrorPanic`]; the release
+//! profile must keep `panic = "unwind"` for this to hold. A panic while a handle's lock is
+//! held does not poison the handle: later calls proceed (SQLite rolls back any open
+//! transaction when it is dropped during unwinding).
+//!
+//! # Network work
+//!
+//! Network calls (metadata lookup, covers) run on a shared runtime in [`net`] and never
+//! hold a database handle. A call that fetches and then writes does the network part
+//! first and only then acquires the handle, so closing a handle mid-request makes the
+//! write fail with `ErrorClosed` rather than touching a closed database.
+
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+
+pub mod net;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde::Serialize;
 use toku_core::{
@@ -57,14 +86,86 @@ pub enum TokuStatus {
     ErrorPanic = 5,
     /// A sync operation failed (network, auth, configuration, or merge error).
     ErrorSync = 6,
+    /// The handle is closed, was never opened, or is not a handle at all.
+    ErrorClosed = 7,
+    /// The operation was cancelled through its `TokuCancelToken`.
+    ErrorCancelled = 8,
+    /// The operation did not finish within its time limit.
+    ErrorTimeout = 9,
 }
 
 // ── Opaque handle ───────────────────────────────────────────────────────
 
-/// Opaque handle to an open Toku database. Created by `toku_open`, destroyed by
-/// `toku_close`. Do not inspect or modify the contents from C/Swift.
+/// Opaque handle to an open Toku database, created by `toku_open` /
+/// `toku_open_encrypted` and closed by `toku_close`.
+///
+/// The pointer value is a token, not an address: never dereference it. Any thread may
+/// use a handle; calls on one handle are serialized. Calls on a closed or unknown handle
+/// return `TOKU_STATUS_ERROR_CLOSED`.
 pub struct TokuDb {
-    db: Database,
+    _private: [u8; 0],
+}
+
+/// A registered connection. `None` once the handle has been closed.
+type SharedDb = Arc<Mutex<Option<Database>>>;
+
+/// Live handles by token. Tokens start at 1 and are never reused.
+fn registry() -> &'static Mutex<HashMap<usize, SharedDb>> {
+    static HANDLES: OnceLock<Mutex<HashMap<usize, SharedDb>>> = OnceLock::new();
+    HANDLES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+static NEXT_HANDLE: AtomicUsize = AtomicUsize::new(1);
+
+/// Lock a mutex, recovering from poisoning. Panics are caught at the FFI boundary, and
+/// SQLite rolls back an open transaction when it is dropped during unwinding, so the
+/// protected state remains usable.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Register an open database and return its handle token.
+fn register(db: Database) -> *mut TokuDb {
+    let token = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
+    lock(registry()).insert(token, Arc::new(Mutex::new(Some(db))));
+    token as *mut TokuDb
+}
+
+/// Look up a live handle. Holds the registry lock only for the lookup.
+fn lookup(handle: *mut TokuDb) -> Result<SharedDb, TokuStatus> {
+    if handle.is_null() {
+        set_last_error("null database handle");
+        return Err(TokuStatus::ErrorNullPointer);
+    }
+    match lock(registry()).get(&(handle as usize)) {
+        Some(shared) => Ok(Arc::clone(shared)),
+        None => {
+            set_last_error("database handle is closed or invalid");
+            Err(TokuStatus::ErrorClosed)
+        }
+    }
+}
+
+/// Bind `$handle: &Database` for the rest of the enclosing block, holding the handle's
+/// lock until the block ends. Returns early with the right status on a null, closed, or
+/// unknown handle.
+macro_rules! acquire_db {
+    ($db:expr => $handle:ident) => {
+        let __shared = match lookup($db) {
+            Ok(shared) => shared,
+            Err(status) => return status,
+        };
+        let __guard = lock(&__shared);
+        let $handle: &Database = match __guard.as_ref() {
+            Some(database) => database,
+            None => {
+                set_last_error("database handle is closed or invalid");
+                return TokuStatus::ErrorClosed;
+            }
+        };
+    };
 }
 
 // ── FFI-specific DTOs ───────────────────────────────────────────────────
@@ -209,8 +310,7 @@ pub unsafe extern "C" fn toku_open(path: *const c_char, out: *mut *mut TokuDb) -
             }
         };
 
-        let handle = Box::new(TokuDb { db });
-        unsafe { *out = Box::into_raw(handle) };
+        unsafe { *out = register(db) };
         TokuStatus::Ok
     }))
 }
@@ -277,8 +377,7 @@ pub unsafe extern "C" fn toku_open_encrypted(
                     return TokuStatus::ErrorDb;
                 }
             };
-            let handle = Box::new(TokuDb { db });
-            unsafe { *out = Box::into_raw(handle) };
+            unsafe { *out = register(db) };
             TokuStatus::Ok
         }
 
@@ -291,16 +390,29 @@ pub unsafe extern "C" fn toku_open_encrypted(
     }))
 }
 
-/// Close a Toku database handle and free its resources.
-/// After this call, the handle must not be used. Passing null is a safe no-op.
+/// Close a Toku database handle and release its connection.
+///
+/// Waits for an in-flight call on the same handle to finish, then closes the
+/// connection; calls made afterwards (or waiting during the close) return
+/// `TOKU_STATUS_ERROR_CLOSED`. Closing null, an already-closed, or an unknown handle
+/// is a safe no-op.
 ///
 /// # Safety
-/// `db` must be a handle previously returned by `toku_open`, or null.
+/// Safe to call with any value; `db` is treated as an opaque token.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn toku_close(db: *mut TokuDb) {
-    if !db.is_null() {
-        drop(unsafe { Box::from_raw(db) });
-    }
+    // Dropping a connection can't unwind into C: catch any panic and ignore it.
+    let _ = std::panic::catch_unwind(|| {
+        if db.is_null() {
+            return;
+        }
+        let removed = lock(registry()).remove(&(db as usize));
+        if let Some(shared) = removed {
+            // Blocks until any in-flight call on this handle releases the lock.
+            let database = lock(&shared).take();
+            drop(database);
+        }
+    });
 }
 
 /// Add a book with a title and optional author. On success, writes the new book's
@@ -343,8 +455,8 @@ pub unsafe extern "C" fn toku_add_book(
             }
         };
 
-        let handle = unsafe { &*db };
-        let repo = BookRepository::new(&handle.db);
+        acquire_db!(db => handle);
+        let repo = BookRepository::new(handle);
         let book = Book::new(title_str);
 
         if let Err(e) = repo.create_book(&book) {
@@ -385,8 +497,8 @@ pub unsafe extern "C" fn toku_list_books(
             return TokuStatus::ErrorNullPointer;
         }
 
-        let handle = unsafe { &*db };
-        let repo = BookRepository::new(&handle.db);
+        acquire_db!(db => handle);
+        let repo = BookRepository::new(handle);
 
         let books = match repo.list_books() {
             Ok(b) => b,
@@ -457,8 +569,8 @@ pub unsafe extern "C" fn toku_get_book(
             }
         };
 
-        let handle = unsafe { &*db };
-        let repo = BookRepository::new(&handle.db);
+        acquire_db!(db => handle);
+        let repo = BookRepository::new(handle);
 
         let book = match repo.get_book(&uuid) {
             Ok(b) => b,
@@ -545,8 +657,8 @@ pub unsafe extern "C" fn toku_delete_book(db: *mut TokuDb, id: *const c_char) ->
             }
         };
 
-        let handle = unsafe { &*db };
-        let repo = BookRepository::new(&handle.db);
+        acquire_db!(db => handle);
+        let repo = BookRepository::new(handle);
 
         match repo.delete_book(&uuid) {
             Ok(true) => TokuStatus::Ok,
@@ -608,8 +720,8 @@ pub unsafe extern "C" fn toku_update_book_status(
             }
         };
 
-        let handle = unsafe { &*db };
-        let repo = BookRepository::new(&handle.db);
+        acquire_db!(db => handle);
+        let repo = BookRepository::new(handle);
 
         match repo.update_book_status(&uuid, reading_status) {
             Ok(true) => {
@@ -666,8 +778,8 @@ pub unsafe extern "C" fn toku_update_book_rating(
             return TokuStatus::ErrorInvalidUtf8;
         }
 
-        let handle = unsafe { &*db };
-        let repo = BookRepository::new(&handle.db);
+        acquire_db!(db => handle);
+        let repo = BookRepository::new(handle);
 
         // -1 means clear — update to 0 and let the app interpret
         let actual_rating = if rating == -1 { 0 } else { rating };
@@ -755,8 +867,8 @@ pub unsafe extern "C" fn toku_log_progress(
             return TokuStatus::ErrorInvalidUtf8;
         }
 
-        let handle = unsafe { &*db };
-        let repo = BookRepository::new(&handle.db);
+        acquire_db!(db => handle);
+        let repo = BookRepository::new(handle);
 
         // Ensure the book exists so we return NotFound rather than a dangling entry.
         if let Err(e) = repo.get_book(&uuid) {
@@ -804,8 +916,8 @@ pub unsafe extern "C" fn toku_search_books(
             Err(st) => return st,
         };
 
-        let handle = unsafe { &*db };
-        let repo = BookRepository::new(&handle.db);
+        acquire_db!(db => handle);
+        let repo = BookRepository::new(handle);
 
         let books = match repo.search_books(query_str) {
             Ok(b) => b,
@@ -861,8 +973,8 @@ pub unsafe extern "C" fn toku_get_stats(
             return TokuStatus::ErrorNullPointer;
         }
 
-        let handle = unsafe { &*db };
-        let repo = BookRepository::new(&handle.db);
+        acquire_db!(db => handle);
+        let repo = BookRepository::new(handle);
         let year_opt = if year == 0 { None } else { Some(year) };
 
         let stats = match gather_stats_for_ffi(&repo, year_opt) {
@@ -901,8 +1013,8 @@ pub unsafe extern "C" fn toku_list_tags(db: *mut TokuDb, out_json: *mut *mut c_c
             return TokuStatus::ErrorNullPointer;
         }
 
-        let handle = unsafe { &*db };
-        let repo = BookRepository::new(&handle.db);
+        acquire_db!(db => handle);
+        let repo = BookRepository::new(handle);
 
         let tags = match repo.list_tags_with_counts() {
             Ok(t) => t,
@@ -967,8 +1079,8 @@ pub unsafe extern "C" fn toku_get_book_tags(
             }
         };
 
-        let handle = unsafe { &*db };
-        let repo = BookRepository::new(&handle.db);
+        acquire_db!(db => handle);
+        let repo = BookRepository::new(handle);
 
         let tags = match repo.get_book_tags(&uuid) {
             Ok(t) => t,
@@ -1018,8 +1130,8 @@ pub unsafe extern "C" fn toku_list_shelves(
             return TokuStatus::ErrorNullPointer;
         }
 
-        let handle = unsafe { &*db };
-        let repo = BookRepository::new(&handle.db);
+        acquire_db!(db => handle);
+        let repo = BookRepository::new(handle);
 
         let shelves = match repo.list_shelves() {
             Ok(s) => s,
@@ -1084,17 +1196,16 @@ pub unsafe extern "C" fn toku_import_goodreads(
             Err(st) => return st,
         };
 
-        let handle = unsafe { &*db };
+        acquire_db!(db => handle);
         let opts = toku_import::GoodreadsImportOptions { dry_run };
 
-        let report =
-            match toku_import::import_goodreads(&handle.db, Path::new(path_str), &opts, None) {
-                Ok(r) => r,
-                Err(e) => {
-                    set_last_error(&format!("import failed: {e}"));
-                    return TokuStatus::ErrorDb;
-                }
-            };
+        let report = match toku_import::import_goodreads(handle, Path::new(path_str), &opts, None) {
+            Ok(r) => r,
+            Err(e) => {
+                set_last_error(&format!("import failed: {e}"));
+                return TokuStatus::ErrorDb;
+            }
+        };
 
         let ffi_report = FfiImportReport {
             total_rows: report.total_rows,
@@ -1614,8 +1725,14 @@ mod tests {
     use toku_db::SyncRepository;
 
     fn open_memory_db() -> *mut TokuDb {
-        let db = Database::open_in_memory().unwrap();
-        Box::into_raw(Box::new(TokuDb { db }))
+        register(Database::open_in_memory().unwrap())
+    }
+
+    /// Run `f` against a handle's database, holding its lock only for the call.
+    fn with_test_db<R>(db: *mut TokuDb, f: impl FnOnce(&Database) -> R) -> R {
+        let shared = lookup(db).ok().expect("live handle");
+        let guard = lock(&shared);
+        f(guard.as_ref().expect("open database"))
     }
 
     #[test]
@@ -1941,10 +2058,10 @@ mod tests {
         assert!(matches!(result, TokuStatus::Ok));
 
         // Verify the entry was persisted.
-        let handle = unsafe { &*db };
-        let repo = BookRepository::new(&handle.db);
         let book_uuid = uuid::Uuid::parse_str(&id).unwrap();
-        let log = repo.get_reading_log(&book_uuid).unwrap();
+        let log = with_test_db(db, |d| {
+            BookRepository::new(d).get_reading_log(&book_uuid).unwrap()
+        });
         assert_eq!(log.len(), 1);
         assert_eq!(log[0].value, 42);
         assert_eq!(log[0].progress_type, ProgressType::Page);
@@ -1996,16 +2113,18 @@ mod tests {
         let id = add_test_book(db, "Sync Progress", None);
 
         // Configure a device so mutations record ops.
-        let handle = unsafe { &*db };
-        let sync_repo = SyncRepository::new(&handle.db);
-        sync_repo.get_or_create_device("test-device").unwrap();
+        with_test_db(db, |d| {
+            SyncRepository::new(d)
+                .get_or_create_device("test-device")
+                .unwrap()
+        });
 
         let id_c = CString::new(id).unwrap();
         let type_c = CString::new("page").unwrap();
         let result = unsafe { toku_log_progress(db, id_c.as_ptr(), type_c.as_ptr(), 30) };
         assert!(matches!(result, TokuStatus::Ok));
 
-        let ops = sync_repo.get_unpushed_ops().unwrap();
+        let ops = with_test_db(db, |d| SyncRepository::new(d).get_unpushed_ops().unwrap());
         assert!(
             ops.iter().any(|op| op.entity_type == EntityType::Progress),
             "expected a progress sync op to be recorded"
@@ -2019,16 +2138,18 @@ mod tests {
         let db = open_memory_db();
         let id = add_test_book(db, "Sync Status", None);
 
-        let handle = unsafe { &*db };
-        let sync_repo = SyncRepository::new(&handle.db);
-        sync_repo.get_or_create_device("test-device").unwrap();
+        with_test_db(db, |d| {
+            SyncRepository::new(d)
+                .get_or_create_device("test-device")
+                .unwrap()
+        });
 
         let id_c = CString::new(id).unwrap();
         let status_c = CString::new("reading").unwrap();
         let result = unsafe { toku_update_book_status(db, id_c.as_ptr(), status_c.as_ptr()) };
         assert!(matches!(result, TokuStatus::Ok));
 
-        let ops = sync_repo.get_unpushed_ops().unwrap();
+        let ops = with_test_db(db, |d| SyncRepository::new(d).get_unpushed_ops().unwrap());
         assert!(
             ops.iter().any(|op| op.entity_type == EntityType::Book),
             "expected a book sync op to be recorded"
@@ -2047,15 +2168,11 @@ mod tests {
         fn update_op_fields<F: FnOnce(*mut TokuDb, &str)>(mutate: F) -> Option<serde_json::Value> {
             let db = open_memory_db();
             let id = add_test_book(db, "Parity", None);
-            {
-                let handle = unsafe { &*db };
-                SyncRepository::new(&handle.db)
-                    .get_or_create_device("dev")
-                    .unwrap();
-            }
+            with_test_db(db, |d| {
+                SyncRepository::new(d).get_or_create_device("dev").unwrap()
+            });
             mutate(db, &id);
-            let handle = unsafe { &*db };
-            let ops = SyncRepository::new(&handle.db).get_unpushed_ops().unwrap();
+            let ops = with_test_db(db, |d| SyncRepository::new(d).get_unpushed_ops().unwrap());
             let fields = ops
                 .into_iter()
                 .find(|op| op.entity_type == EntityType::Book && op.op_type == OpType::Update)
@@ -2075,13 +2192,12 @@ mod tests {
 
         // CLI-equivalent path: call the repository method directly.
         let repo_fields = update_op_fields(|db, id| {
-            let handle = unsafe { &*db };
-            let repo = BookRepository::new(&handle.db);
             let uuid = uuid::Uuid::parse_str(id).unwrap();
-            assert!(
-                repo.update_book_status(&uuid, ReadingStatus::Reading)
+            assert!(with_test_db(db, |d| {
+                BookRepository::new(d)
+                    .update_book_status(&uuid, ReadingStatus::Reading)
                     .unwrap()
-            );
+            }));
         });
 
         assert_eq!(
@@ -2101,9 +2217,8 @@ mod tests {
         let result = unsafe { toku_log_progress(db, id_c.as_ptr(), type_c.as_ptr(), 15) };
         assert!(matches!(result, TokuStatus::Ok));
 
-        let handle = unsafe { &*db };
-        let sync_repo = SyncRepository::new(&handle.db);
-        assert_eq!(sync_repo.count_unpushed_ops().unwrap(), 0);
+        let unpushed = with_test_db(db, |d| SyncRepository::new(d).count_unpushed_ops().unwrap());
+        assert_eq!(unpushed, 0);
 
         unsafe { toku_close(db) };
     }
@@ -2279,5 +2394,230 @@ mod tests {
             toku_sync_resolve_all_conflicts(dir.as_ptr(), keep.as_ptr(), std::ptr::null_mut())
         };
         assert!(matches!(status, TokuStatus::ErrorNullPointer));
+    }
+
+    // ── Handle ownership, threading, and panic safety (#264) ────────────
+
+    fn try_add_book(db: *mut TokuDb, title: &str) -> TokuStatus {
+        let title_c = CString::new(title).unwrap();
+        let mut out_id: *mut c_char = std::ptr::null_mut();
+        let status = unsafe { toku_add_book(db, title_c.as_ptr(), std::ptr::null(), &mut out_id) };
+        unsafe { toku_free_string(out_id) };
+        status
+    }
+
+    fn try_list_books(db: *mut TokuDb) -> (TokuStatus, usize) {
+        let mut out_json: *mut c_char = std::ptr::null_mut();
+        let status = unsafe { toku_list_books(db, &mut out_json) };
+        let count = if out_json.is_null() {
+            0
+        } else {
+            let json = unsafe { CStr::from_ptr(out_json) }.to_str().unwrap();
+            serde_json::from_str::<Vec<serde_json::Value>>(json)
+                .unwrap()
+                .len()
+        };
+        unsafe { toku_free_string(out_json) };
+        (status, count)
+    }
+
+    /// A file-backed library, so tests exercise real SQLite I/O.
+    fn open_file_db(dir: &tempfile::TempDir) -> *mut TokuDb {
+        let path = CString::new(dir.path().join("toku.db").to_str().unwrap()).unwrap();
+        let mut db: *mut TokuDb = std::ptr::null_mut();
+        assert!(matches!(
+            unsafe { toku_open(path.as_ptr(), &mut db) },
+            TokuStatus::Ok
+        ));
+        db
+    }
+
+    #[test]
+    fn one_handle_shared_across_threads() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let token = open_file_db(&dir) as usize;
+        let threads: Vec<_> = (0..8)
+            .map(|t| {
+                std::thread::spawn(move || {
+                    let db = token as *mut TokuDb;
+                    for i in 0..25 {
+                        assert!(matches!(
+                            try_add_book(db, &format!("t{t}-{i}")),
+                            TokuStatus::Ok
+                        ));
+                        assert!(matches!(try_list_books(db).0, TokuStatus::Ok));
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        let db = token as *mut TokuDb;
+        assert_eq!(try_list_books(db).into_eq(), (TokuStatus::Ok as i32, 200));
+        unsafe { toku_close(db) };
+    }
+
+    #[test]
+    fn close_races_with_in_flight_calls() {
+        for _ in 0..20 {
+            let dir = tempfile::TempDir::new().unwrap();
+            let token = open_file_db(&dir) as usize;
+            let workers: Vec<_> = (0..4)
+                .map(|t| {
+                    std::thread::spawn(move || {
+                        let db = token as *mut TokuDb;
+                        let mut i = 0;
+                        loop {
+                            let status = if i % 2 == 0 {
+                                try_add_book(db, &format!("w{t}-{i}"))
+                            } else {
+                                try_list_books(db).0
+                            };
+                            match status {
+                                TokuStatus::Ok => i += 1,
+                                TokuStatus::ErrorClosed => return i,
+                                other => panic!("unexpected status {}", other as i32),
+                            }
+                        }
+                    })
+                })
+                .collect();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            unsafe { toku_close(token as *mut TokuDb) };
+            for w in workers {
+                w.join().unwrap();
+            }
+            assert!(matches!(
+                try_list_books(token as *mut TokuDb).0,
+                TokuStatus::ErrorClosed
+            ));
+        }
+    }
+
+    #[test]
+    fn close_waits_for_the_in_flight_call() {
+        use std::sync::atomic::AtomicBool;
+
+        let db = open_memory_db();
+        let token = db as usize;
+        let started = Arc::new(AtomicBool::new(false));
+        let finished = Arc::new(AtomicBool::new(false));
+        let (s, f) = (Arc::clone(&started), Arc::clone(&finished));
+        let worker = std::thread::spawn(move || {
+            ffi_guard(AssertUnwindSafe(|| {
+                acquire_db!(token as *mut TokuDb => _handle);
+                s.store(true, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                f.store(true, Ordering::SeqCst);
+                TokuStatus::Ok
+            }))
+        });
+        while !started.load(Ordering::SeqCst) {
+            std::thread::yield_now();
+        }
+        unsafe { toku_close(db) };
+        assert!(
+            finished.load(Ordering::SeqCst),
+            "toku_close returned before the in-flight call finished"
+        );
+        assert!(matches!(worker.join().unwrap(), TokuStatus::Ok));
+        assert!(matches!(try_list_books(db).0, TokuStatus::ErrorClosed));
+    }
+
+    #[test]
+    fn closed_unknown_and_null_handles_fail_cleanly() {
+        let db = open_memory_db();
+        unsafe { toku_close(db) };
+        unsafe { toku_close(db) }; // double close is a no-op
+        assert!(matches!(try_add_book(db, "late"), TokuStatus::ErrorClosed));
+        let msg = unsafe { CStr::from_ptr(toku_last_error()) }
+            .to_str()
+            .unwrap();
+        assert!(msg.contains("closed"), "got: {msg}");
+
+        let bogus = usize::MAX as *mut TokuDb;
+        assert!(matches!(try_list_books(bogus).0, TokuStatus::ErrorClosed));
+        unsafe { toku_close(bogus) };
+
+        assert!(matches!(
+            try_list_books(std::ptr::null_mut()).0,
+            TokuStatus::ErrorNullPointer
+        ));
+        unsafe { toku_close(std::ptr::null_mut()) };
+    }
+
+    #[test]
+    fn handles_are_never_reused() {
+        let first = open_memory_db();
+        unsafe { toku_close(first) };
+        let second = open_memory_db();
+        assert_ne!(first as usize, second as usize);
+        assert!(matches!(try_list_books(first).0, TokuStatus::ErrorClosed));
+        assert!(matches!(try_list_books(second).0, TokuStatus::Ok));
+        unsafe { toku_close(second) };
+    }
+
+    #[test]
+    fn forced_panic_returns_error_status() {
+        let status = ffi_guard(|| -> TokuStatus { panic!("forced test panic") });
+        assert!(matches!(status, TokuStatus::ErrorPanic));
+        let msg = unsafe { CStr::from_ptr(toku_last_error()) }
+            .to_str()
+            .unwrap();
+        assert!(msg.contains("panic"), "got: {msg}");
+    }
+
+    #[test]
+    fn panic_while_holding_the_handle_lock_does_not_poison_it() {
+        let db = open_memory_db();
+        add_test_book(db, "Before", None);
+        let status = ffi_guard(AssertUnwindSafe(|| {
+            acquire_db!(db => _handle);
+            panic!("forced panic while holding the lock");
+        }));
+        assert!(matches!(status, TokuStatus::ErrorPanic));
+        assert_eq!(try_list_books(db).into_eq(), (TokuStatus::Ok as i32, 1));
+        assert!(matches!(try_add_book(db, "After"), TokuStatus::Ok));
+        unsafe { toku_close(db) };
+    }
+
+    /// Locking an encrypted library = closing its handle: in-flight work finishes, later
+    /// calls fail, and reopening needs the key again.
+    #[cfg(feature = "sqlcipher")]
+    #[test]
+    fn encrypted_handle_lock_and_reopen() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = CString::new(dir.path().join("enc.db").to_str().unwrap()).unwrap();
+        let key = [7u8; 32];
+        let open = |key: &[u8]| {
+            let mut db: *mut TokuDb = std::ptr::null_mut();
+            let status =
+                unsafe { toku_open_encrypted(path.as_ptr(), key.as_ptr(), key.len(), &mut db) };
+            (status, db)
+        };
+
+        let (status, db) = open(&key);
+        assert!(matches!(status, TokuStatus::Ok));
+        assert!(matches!(try_add_book(db, "Secret"), TokuStatus::Ok));
+        unsafe { toku_close(db) };
+        assert!(matches!(try_list_books(db).0, TokuStatus::ErrorClosed));
+
+        let (status, _) = open(&[8u8; 32]);
+        assert!(matches!(status, TokuStatus::ErrorDb));
+        let (status, db) = open(&key);
+        assert!(matches!(status, TokuStatus::Ok));
+        assert_eq!(try_list_books(db).into_eq(), (TokuStatus::Ok as i32, 1));
+        unsafe { toku_close(db) };
+    }
+
+    /// `TokuStatus` has no `PartialEq` (it is a C enum); compare by discriminant.
+    trait IntoEq {
+        fn into_eq(self) -> (i32, usize);
+    }
+    impl IntoEq for (TokuStatus, usize) {
+        fn into_eq(self) -> (i32, usize) {
+            (self.0 as i32, self.1)
+        }
     }
 }

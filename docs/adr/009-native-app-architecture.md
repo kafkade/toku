@@ -42,9 +42,15 @@ Three approaches were evaluated:
 | `toku_get_stats` | Get statistics as JSON |
 | `toku_import_goodreads` | Import Goodreads CSV, return report JSON |
 
-**Threading model**: All `TokuFFI` methods must run on the same thread that opened the
-database handle. The Swift layer uses a dedicated serial `DispatchQueue` for all FFI
-calls, with `@MainActor` bridging for UI updates.
+**Threading model** (revised 2026-12-01, #264): a `TokuDb*` is an opaque token in a
+Rust-side registry, not a pointer. Any thread may use it; calls on one handle are
+serialized by a lock, `toku_close` waits for an in-flight call and then closes the
+connection, and calls on a closed or unknown handle return `TOKU_STATUS_ERROR_CLOSED`
+instead of undefined behavior. On the Swift side each `TokuFFI` instance owns its handle
+and runs every handle call on its own private serial `DispatchQueue`, reading
+`toku_last_error` on that same thread, with `@MainActor` bridging for UI updates. Network
+work (#265) runs on a shared Rust runtime with timeouts and `TokuCancelToken`
+cancellation and never holds a handle.
 
 **Shared UI components**: `TokuKitUI` (SwiftUI package) provides reusable views used
 by both macOS and iOS apps: `StarRatingView`, `FlowLayout`, `MetadataRow`, `StatCard`.

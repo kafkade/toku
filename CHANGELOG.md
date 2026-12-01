@@ -128,6 +128,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The minimum supported Rust version is now 1.92 (was 1.88), required by the dependency
   updates that fix the security advisories listed below
 
+### Fixed
+
+- The iPhone, iPad, Mac, and Apple Watch apps no longer risk a crash or inconsistent reads
+  when several screens use the library at the same time, or when the library is closed while
+  an operation is still running; such calls now finish safely or report that the library is
+  closed (#264)
+
 ### Security
 
 - Opening an encrypted library now fails with a clear error if SQLCipher isn't the SQLite

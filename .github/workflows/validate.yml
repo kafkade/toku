@@ -177,6 +177,9 @@ jobs:
           xcodebuild -project Toku.xcodeproj -scheme TokuWatch \
             -destination 'generic/platform=watchOS Simulator' \
             -configuration Debug build CODE_SIGNING_ALLOWED=NO EXCLUDED_ARCHS=x86_64
+      - name: TokuKit tests (FFI ownership + concurrency)
+        working-directory: toku-apple/TokuKit
+        run: swift test -Xlinker -L../../target/release
 
   # ── At-rest encryption (SQLCipher) ────────────────────────────────────────────
   # Proves the off-by-default `sqlcipher` feature (ADR-016) still compiles and its

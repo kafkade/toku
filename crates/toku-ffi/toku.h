@@ -39,11 +39,35 @@ typedef enum TokuStatus {
    * A sync operation failed (network, auth, configuration, or merge error).
    */
   TOKU_STATUS_ERROR_SYNC = 6,
+  /**
+   * The handle is closed, was never opened, or is not a handle at all.
+   */
+  TOKU_STATUS_ERROR_CLOSED = 7,
+  /**
+   * The operation was cancelled through its `TokuCancelToken`.
+   */
+  TOKU_STATUS_ERROR_CANCELLED = 8,
+  /**
+   * The operation did not finish within its time limit.
+   */
+  TOKU_STATUS_ERROR_TIMEOUT = 9,
 } TokuStatus;
 
 /**
- * Opaque handle to an open Toku database. Created by `toku_open`, destroyed by
- * `toku_close`. Do not inspect or modify the contents from C/Swift.
+ * Cancellation token for long-running FFI calls (network lookups). Create with
+ * `toku_cancel_token_new`, pass to a call, cancel from any thread with
+ * `toku_cancel_token_cancel`, and free with `toku_cancel_token_free` once the call has
+ * returned.
+ */
+typedef struct TokuCancelToken TokuCancelToken;
+
+/**
+ * Opaque handle to an open Toku database, created by `toku_open` /
+ * `toku_open_encrypted` and closed by `toku_close`.
+ *
+ * The pointer value is a token, not an address: never dereference it. Any thread may
+ * use a handle; calls on one handle are serialized. Calls on a closed or unknown handle
+ * return `TOKU_STATUS_ERROR_CLOSED`.
  */
 typedef struct TokuDb TokuDb;
 
@@ -92,11 +116,15 @@ enum TokuStatus toku_open_encrypted(const char *path,
                                     struct TokuDb **out);
 
 /**
- * Close a Toku database handle and free its resources.
- * After this call, the handle must not be used. Passing null is a safe no-op.
+ * Close a Toku database handle and release its connection.
+ *
+ * Waits for an in-flight call on the same handle to finish, then closes the
+ * connection; calls made afterwards (or waiting during the close) return
+ * `TOKU_STATUS_ERROR_CLOSED`. Closing null, an already-closed, or an unknown handle
+ * is a safe no-op.
  *
  * # Safety
- * `db` must be a handle previously returned by `toku_open`, or null.
+ * Safe to call with any value; `db` is treated as an opaque token.
  */
 void toku_close(struct TokuDb *db);
 
@@ -375,5 +403,28 @@ enum TokuStatus toku_sync_resolve_all_conflicts(const char *data_dir,
  * Do not pass strings from other allocators.
  */
 void toku_free_string(char *s);
+
+/**
+ * Create a cancellation token. Free it with `toku_cancel_token_free`.
+ */
+struct TokuCancelToken *toku_cancel_token_new(void);
+
+/**
+ * Cancel the operation using `token`. Safe to call from any thread, more than once,
+ * and before or after the operation starts. Null is a no-op.
+ *
+ * # Safety
+ * `token` must be null or a live token from `toku_cancel_token_new`.
+ */
+void toku_cancel_token_cancel(const struct TokuCancelToken *token);
+
+/**
+ * Free a cancellation token. Only call after every operation using it has returned.
+ * Null is a no-op.
+ *
+ * # Safety
+ * `token` must be null or a live token from `toku_cancel_token_new`, freed only once.
+ */
+void toku_cancel_token_free(struct TokuCancelToken *token);
 
 #endif  /* TOKU_H */

@@ -25,5 +25,17 @@ let package = Package(
             dependencies: ["TokuKit"],
             path: "Sources/TokuKitUI"
         ),
+        // Run with the host static library on the linker path:
+        //   cargo build --release -p toku-ffi
+        //   swift test -Xlinker -L../../target/release
+        .testTarget(
+            name: "TokuKitTests",
+            dependencies: ["TokuKit"],
+            path: "Tests/TokuKitTests",
+            linkerSettings: [
+                .linkedFramework("Security"),
+                .linkedFramework("CoreFoundation"),
+            ]
+        ),
     ]
 )

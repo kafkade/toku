@@ -211,6 +211,18 @@ cd FFISmoke && swift test        # link-and-run smoke test (encrypted open) on m
 
 Details and measurements: [docs/validations/apple-xcframework-sqlcipher.md](../docs/validations/apple-xcframework-sqlcipher.md).
 
+### TokuKit tests
+
+`TokuFFI` owns one database handle and runs every handle call on its own serial queue,
+so view models may call it from any queue. The Rust side also serializes calls per
+handle and returns `TokuError.closed` after `close()` (see ADR-009, "Threading model").
+The concurrency tests run against the host static library:
+
+```bash
+cargo build --release -p toku-ffi
+cd toku-apple/TokuKit && swift test -Xlinker -L../../target/release
+```
+
 ## Features
 
 ### macOS app

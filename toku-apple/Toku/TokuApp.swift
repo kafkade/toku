@@ -49,9 +49,14 @@ final class AppState: ObservableObject {
         do {
             let ffi = try TokuFFI(path: dbPath)
             self.ffi = ffi
-            self.libraryVM = LibraryViewModel(ffi: ffi)
+            let libraryVM = LibraryViewModel(ffi: ffi)
+            self.libraryVM = libraryVM
             self.statsVM = StatsViewModel(ffi: ffi)
-            self.importVM = ImportViewModel(ffi: ffi)
+            // App state owns the post-import refresh so it happens even if the
+            // import screen has been left.
+            self.importVM = ImportViewModel(ffi: ffi, onLibraryChanged: { [weak libraryVM] in
+                libraryVM?.loadBooks()
+            })
             self.syncVM = SyncViewModel(ffi: ffi)
         } catch {
             self.ffi = nil

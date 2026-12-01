@@ -3,7 +3,7 @@ use std::path::Path;
 
 use chrono::Utc;
 use csv::ReaderBuilder;
-use rusqlite::params;
+use rusqlite::{Transaction, TransactionBehavior, params};
 use toku_core::{
     Author, Book, BookFormat, ContributorRole, EntityType, Isbn, OpType, ReadingStatus,
 };
@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 use crate::ImportError;
 use crate::common::{
-    ImportObserver, ImportReport, MAX_REPORT_SAMPLES, RowOutcome, RowSummary, count_csv_rows,
-    emit_event, set_provenance,
+    ImportObserver, ImportReport, MAX_REPORT_SAMPLES, RowOutcome, RowSummary, check_cancelled,
+    count_csv_rows, emit_event, set_provenance,
 };
 
 /// Options for a Goodreads import.
@@ -25,12 +25,22 @@ pub struct GoodreadsImportOptions {
 ///
 /// If an `observer` is provided, it will be called with progress events for
 /// each row processed, enabling progress bars and live feedback.
+///
+/// A dry run performs the full import inside a transaction and then rolls it
+/// back, so its report matches what a real import of the same file would do.
+/// Like a real import, it holds SQLite's write lock (`BEGIN IMMEDIATE`) until it
+/// finishes, so other writers on the same database wait or get `SQLITE_BUSY`.
+/// Books whose Goodreads `Book Id` is already in the library are skipped
+/// untouched, so re-importing never overwrites user edits (including tags the
+/// user removed). Rows without a `Book Id` are reported as errors and skipped,
+/// because they could not be de-duplicated on a later import.
 pub fn import_goodreads(
     db: &Database,
     csv_path: &Path,
     opts: &GoodreadsImportOptions,
     observer: Option<&mut dyn ImportObserver>,
 ) -> Result<ImportReport, ImportError> {
+    check_cancelled(&observer)?;
     let total_rows = count_csv_rows(csv_path)?;
     import_goodreads_inner(db, csv_path, opts, observer, total_rows)
 }
@@ -47,68 +57,104 @@ fn import_goodreads_inner(
 
     let import_id = Uuid::now_v7().to_string();
 
-    // Wrap non-dry-run imports in a transaction for atomicity
-    if !opts.dry_run {
-        db.conn.execute_batch("BEGIN IMMEDIATE")?;
+    check_cancelled(&observer)?;
+    // One transaction from the import log to commit. It rolls back when dropped,
+    // so an error, cancellation, panic, or dry run leaves the library unchanged.
+    let tx = Transaction::new_unchecked(&db.conn, TransactionBehavior::Immediate)?;
 
-        // Create import log entry (rows will reference this via FK)
-        db.conn.execute(
-            "INSERT INTO import_logs (id, source, file_path, started_at, total_rows)
-             VALUES (?1, 'goodreads', ?2, ?3, 0)",
-            params![
-                import_id,
-                csv_path.to_string_lossy().to_string(),
-                Utc::now().to_rfc3339()
-            ],
-        )?;
-    }
+    // Create import log entry (rows will reference this via FK)
+    db.conn.execute(
+        "INSERT INTO import_logs (id, source, file_path, started_at, total_rows)
+         VALUES (?1, 'goodreads', ?2, ?3, 0)",
+        params![
+            import_id,
+            csv_path.to_string_lossy().to_string(),
+            Utc::now().to_rfc3339()
+        ],
+    )?;
 
-    let result = import_rows(
+    import_rows(
         db,
         &repo,
         csv_path,
-        opts,
         &mut report,
         &import_id,
         &mut observer,
         total_rows,
-    );
+    )?;
 
-    if !opts.dry_run {
-        match &result {
-            Ok(()) => {
-                // Finalize import log and commit
-                db.conn.execute(
-                    "UPDATE import_logs SET finished_at = ?1, total_rows = ?2,
-                     imported = ?3, skipped = ?4, errors = ?5 WHERE id = ?6",
-                    params![
-                        Utc::now().to_rfc3339(),
-                        report.total_rows as i64,
-                        report.imported as i64,
-                        report.skipped as i64,
-                        report.errors as i64,
-                        import_id,
-                    ],
-                )?;
-                report.import_id = Some(import_id);
-                db.conn.execute_batch("COMMIT")?;
-            }
-            Err(_) => {
-                db.conn.execute_batch("ROLLBACK").ok();
-            }
-        }
+    check_cancelled(&observer)?;
+    if opts.dry_run {
+        drop(tx);
+        return Ok(report);
     }
 
-    result?;
+    db.conn.execute(
+        "UPDATE import_logs SET finished_at = ?1, total_rows = ?2,
+         imported = ?3, skipped = ?4, errors = ?5 WHERE id = ?6",
+        params![
+            Utc::now().to_rfc3339(),
+            report.total_rows as i64,
+            report.imported as i64,
+            report.skipped as i64,
+            report.errors as i64,
+            import_id,
+        ],
+    )?;
+    tx.commit()?;
+    report.import_id = Some(import_id);
     Ok(report)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Goodreads fields Toku doesn't import yet, counted on newly imported books so
+/// the preview can say what will be left behind.
+#[derive(Default)]
+struct UnimportedFields {
+    date_read: usize,
+    date_added: usize,
+    review: usize,
+    private_notes: usize,
+    read_count: usize,
+    publisher: usize,
+    invalid_rating: usize,
+}
+
+impl UnimportedFields {
+    fn into_warnings(self) -> Vec<String> {
+        [
+            (self.date_read, "Date Read"),
+            (self.date_added, "Date Added"),
+            (self.review, "My Review"),
+            (self.private_notes, "Private Notes"),
+            (self.read_count, "Read Count"),
+            (self.publisher, "Publisher"),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, field)| format!("{field} on {n} {} isn't imported yet", books(n)))
+        .chain((self.invalid_rating > 0).then(|| {
+            format!(
+                "{} {} an out-of-range rating that was ignored",
+                self.invalid_rating,
+                if self.invalid_rating == 1 {
+                    "book has"
+                } else {
+                    "books have"
+                }
+            )
+        }))
+        .collect()
+    }
+}
+
+fn books(n: usize) -> &'static str {
+    if n == 1 { "book" } else { "books" }
+}
+
 fn import_rows(
     db: &Database,
     repo: &BookRepository,
     csv_path: &Path,
-    opts: &GoodreadsImportOptions,
     report: &mut ImportReport,
     import_id: &str,
     observer: &mut Option<&mut dyn ImportObserver>,
@@ -130,21 +176,28 @@ fn import_rows(
     let col_isbn = col("ISBN");
     let col_isbn13 = col("ISBN13");
     let col_rating = col("My Rating");
-    let _col_publisher = col("Publisher");
+    let col_publisher = col("Publisher");
     let col_binding = col("Binding");
     let col_pages = col("Number of Pages");
     let col_year_pub = col("Year Published");
     let col_orig_year = col("Original Publication Year");
-    let _col_date_read = col("Date Read");
-    let _col_date_added = col("Date Added");
+    let col_date_read = col("Date Read");
+    let col_date_added = col("Date Added");
     let col_shelves = col("Bookshelves");
     let col_exclusive = col("Exclusive Shelf");
-    let _col_review = col("My Review");
-    let _col_read_count = col("Read Count");
+    let col_review = col("My Review");
+    let col_read_count = col("Read Count");
+    let col_private_notes = col("Private Notes");
 
     if col_title.is_none() {
         return Err(ImportError::Other(
             "CSV does not contain a 'Title' column — is this a Goodreads export?".to_string(),
+        ));
+    }
+    if col_book_id.is_none() {
+        return Err(ImportError::Other(
+            "CSV does not contain a 'Book Id' column — is this a Goodreads library export?"
+                .to_string(),
         ));
     }
 
@@ -164,7 +217,10 @@ fn import_rows(
         }
     }
 
+    let mut unimported = UnimportedFields::default();
+
     for result in rdr.records() {
+        check_cancelled(observer)?;
         report.total_rows += 1;
 
         let record = match result {
@@ -240,62 +296,33 @@ fn import_rows(
             }
         }
 
-        // Dedup: if goodreads_id already exists, apply tags and continue
-        if let Some(ref id) = gr_id
-            && let Some(&existing_book_id) = existing_gr_ids.get(id)
-        {
-            if row_tags.is_empty() {
-                // No tags to apply — pure skip
-                report.skipped += 1;
-                if report.skipped_samples.len() < MAX_REPORT_SAMPLES {
-                    report.skipped_samples.push(RowSummary {
-                        title: title.clone(),
-                        author: author_name.clone(),
-                        status: status_str.clone(),
-                    });
-                }
-                emit_event(
-                    observer,
-                    report.total_rows,
-                    total_rows,
-                    &title,
-                    &author_name,
-                    &status_str,
-                    RowOutcome::Skipped,
-                )?;
-            } else {
-                // Apply tags to existing book
-                if !opts.dry_run {
-                    for tag_name in &row_tags {
-                        repo.add_tag_to_book(&existing_book_id, tag_name)?;
-                    }
-                }
-                report.updated += 1;
-                if report.updated_samples.len() < MAX_REPORT_SAMPLES {
-                    report.updated_samples.push(RowSummary {
-                        title: title.clone(),
-                        author: author_name.clone(),
-                        status: status_str.clone(),
-                    });
-                }
-                emit_event(
-                    observer,
-                    report.total_rows,
-                    total_rows,
-                    &title,
-                    &author_name,
-                    &status_str,
-                    RowOutcome::Updated,
-                )?;
+        // Without a Goodreads id a later re-import could not recognise this book.
+        let Some(gr_id) = gr_id else {
+            report.errors += 1;
+            if report.error_details.len() < MAX_REPORT_SAMPLES {
+                report.error_details.push(format!(
+                    "Row {}: \"{title}\" has no Goodreads Book Id",
+                    report.total_rows
+                ));
             }
+            emit_event(
+                observer,
+                report.total_rows,
+                total_rows,
+                &title,
+                &author_name,
+                &status_str,
+                RowOutcome::Error("missing Goodreads Book Id".to_string()),
+            )?;
             continue;
-        }
+        };
 
-        if opts.dry_run {
-            report.imported += 1;
-            *report.status_counts.entry(status_str.clone()).or_insert(0) += 1;
-            if report.imported_samples.len() < MAX_REPORT_SAMPLES {
-                report.imported_samples.push(RowSummary {
+        // Already in the library (from an earlier import or earlier in this file):
+        // skip untouched so user edits — including removed tags — are preserved.
+        if existing_gr_ids.contains_key(&gr_id) {
+            report.skipped += 1;
+            if report.skipped_samples.len() < MAX_REPORT_SAMPLES {
+                report.skipped_samples.push(RowSummary {
                     title: title.clone(),
                     author: author_name.clone(),
                     status: status_str.clone(),
@@ -308,7 +335,7 @@ fn import_rows(
                 &title,
                 &author_name,
                 &status_str,
-                RowOutcome::Imported,
+                RowOutcome::Skipped,
             )?;
             continue;
         }
@@ -325,12 +352,14 @@ fn import_rows(
             book.status = map_shelf_to_status(&shelf);
         }
 
-        // Rating (Goodreads 0-5 → Toku 0-10)
-        if let Some(rating_str) = get(col_rating)
-            && let Ok(r) = rating_str.parse::<i32>()
-            && r > 0
-        {
-            book.rating = Some(r * 2);
+        // Rating (Goodreads 1-5 → Toku 2-10; 0 means unrated). Anything else is
+        // ignored with a warning instead of failing the whole import.
+        if let Some(rating_str) = get(col_rating) {
+            match rating_str.parse::<i32>() {
+                Ok(0) => {}
+                Ok(r @ 1..=5) => book.rating = Some(r * 2),
+                _ => unimported.invalid_rating += 1,
+            }
         }
 
         // Page count
@@ -442,9 +471,19 @@ fn import_rows(
             Some(toku_db::book_op_fields(&book)),
         )?;
 
-        if let Some(ref id) = gr_id {
-            existing_gr_ids.insert(id.clone(), book.id);
-        }
+        existing_gr_ids.insert(gr_id, book.id);
+
+        let has = |col: Option<usize>| get(col).is_some();
+        unimported.date_read += usize::from(has(col_date_read));
+        unimported.date_added += usize::from(has(col_date_added));
+        unimported.review += usize::from(has(col_review));
+        unimported.private_notes += usize::from(has(col_private_notes));
+        unimported.publisher += usize::from(has(col_publisher));
+        unimported.read_count += usize::from(
+            get(col_read_count)
+                .and_then(|n| n.parse::<u32>().ok())
+                .is_some_and(|n| n > 1),
+        );
 
         let book_status = book.status.as_str().to_string();
         report.imported += 1;
@@ -468,6 +507,7 @@ fn import_rows(
         )?;
     }
 
+    report.warnings.extend(unimported.into_warnings());
     Ok(())
 }
 
@@ -627,10 +667,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(r2.imported, 0);
-        // Dune has shelves "sci-fi, classics", Neuromancer has "cyberpunk" → updated
-        // Project Hail Mary has no shelves → skipped
-        assert_eq!(r2.updated, 2);
-        assert_eq!(r2.skipped, 1);
+        assert_eq!(r2.updated, 0);
+        assert_eq!(r2.skipped, 3);
 
         let repo = BookRepository::new(&db);
         assert_eq!(repo.list_books().unwrap().len(), 3);
@@ -709,40 +747,40 @@ mod tests {
     }
 
     #[test]
-    fn import_goodreads_reimport_updates_tags() {
+    fn import_goodreads_reimport_keeps_user_edits() {
         let tmp = tempfile::TempDir::new().unwrap();
         let csv_path = write_test_csv(tmp.path());
         let db = Database::open_in_memory().unwrap();
+        let commit = GoodreadsImportOptions { dry_run: false };
 
-        // First import
-        import_goodreads(
-            &db,
-            &csv_path,
-            &GoodreadsImportOptions { dry_run: false },
-            None,
-        )
-        .unwrap();
+        import_goodreads(&db, &csv_path, &commit, None).unwrap();
 
+        // The user edits Dune: removes a tag and changes the rating.
         let repo = BookRepository::new(&db);
-        let books = repo.list_books().unwrap();
-        let dune = books.iter().find(|b| b.title == "Dune").unwrap();
-        let tags_before = repo.get_book_tags(&dune.id).unwrap();
-        assert_eq!(tags_before.len(), 2); // sci-fi, classics
+        let dune = repo.find_book_by_title("Dune").unwrap().unwrap();
+        repo.remove_tag_from_book(&dune.id, "classics").unwrap();
+        repo.update_book_rating(&dune.id, 6).unwrap();
 
-        // Re-import — tags should still be there (idempotent)
-        let r2 = import_goodreads(
-            &db,
-            &csv_path,
-            &GoodreadsImportOptions { dry_run: false },
-            None,
-        )
-        .unwrap();
-        assert_eq!(r2.updated, 2); // Dune + Neuromancer have shelves
-        assert_eq!(r2.skipped, 1); // Project Hail Mary has none
+        let sync = SyncRepository::new(&db);
+        sync.get_or_create_device("test-device").unwrap();
+        let ops_before = sync.count_unpushed_ops().unwrap();
 
-        // Tags unchanged (idempotent)
-        let tags_after = repo.get_book_tags(&dune.id).unwrap();
-        assert_eq!(tags_after.len(), 2);
+        let r2 = import_goodreads(&db, &csv_path, &commit, None).unwrap();
+        assert_eq!((r2.imported, r2.updated, r2.skipped), (0, 0, 3));
+
+        let tags: Vec<String> = repo
+            .get_book_tags(&dune.id)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        assert_eq!(tags, vec!["sci-fi".to_string()]);
+        assert_eq!(repo.get_book(&dune.id).unwrap().rating, Some(6));
+        assert_eq!(
+            sync.count_unpushed_ops().unwrap(),
+            ops_before,
+            "re-import must not emit sync ops"
+        );
     }
 
     #[test]
@@ -800,9 +838,182 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(r2.updated, 2); // Would update Dune + Neuromancer
-        assert_eq!(r2.skipped, 1); // PHM has no shelves
+        assert_eq!(r2.updated, 0);
+        assert_eq!(r2.skipped, 3);
         assert_eq!(r2.imported, 0);
+    }
+
+    fn count(db: &Database, table: &str) -> i64 {
+        db.conn
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    }
+
+    const HEADER: &str = "Book Id,Title,Author,My Rating,Exclusive Shelf,Bookshelves";
+
+    fn write_csv(dir: &Path, rows: &[&str]) -> std::path::PathBuf {
+        let path = dir.join("rows.csv");
+        let mut f = std::fs::File::create(&path).unwrap();
+        writeln!(f, "{HEADER}").unwrap();
+        for row in rows {
+            writeln!(f, "{row}").unwrap();
+        }
+        path
+    }
+
+    #[test]
+    fn dry_run_matches_commit_and_writes_nothing() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let csv = write_csv(
+            tmp.path(),
+            &[
+                "1,Dune,Frank Herbert,5,read,sci-fi",
+                "1,Dune (duplicate row),Frank Herbert,5,read,",
+                "2,Bad Rating,Someone,7,to-read,",
+                ",No Id,Nobody,0,to-read,",
+            ],
+        );
+        let db = Database::open_in_memory().unwrap();
+        SyncRepository::new(&db)
+            .get_or_create_device("test-device")
+            .unwrap();
+        let ops_before = SyncRepository::new(&db).count_unpushed_ops().unwrap();
+
+        let preview =
+            import_goodreads(&db, &csv, &GoodreadsImportOptions { dry_run: true }, None).unwrap();
+        assert_eq!(count(&db, "books"), 0);
+        assert_eq!(count(&db, "import_logs"), 0);
+        assert_eq!(count(&db, "book_tags"), 0);
+        assert_eq!(
+            SyncRepository::new(&db).count_unpushed_ops().unwrap(),
+            ops_before
+        );
+        assert!(preview.import_id.is_none());
+
+        let real =
+            import_goodreads(&db, &csv, &GoodreadsImportOptions { dry_run: false }, None).unwrap();
+        let counts = |r: &ImportReport| (r.imported, r.skipped, r.updated, r.errors);
+        assert_eq!(counts(&preview), counts(&real));
+        assert_eq!(counts(&real), (2, 1, 0, 1));
+        assert_eq!(preview.warnings, real.warnings);
+        assert!(
+            real.warnings
+                .iter()
+                .any(|w| w.contains("out-of-range rating")),
+            "{:?}",
+            real.warnings
+        );
+        assert!(real.error_details[0].contains("no Goodreads Book Id"));
+        assert_eq!(count(&db, "books"), 2);
+    }
+
+    #[test]
+    fn warns_about_fields_that_are_not_imported() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let csv_path = write_test_csv(tmp.path());
+        let db = Database::open_in_memory().unwrap();
+        let report = import_goodreads(
+            &db,
+            &csv_path,
+            &GoodreadsImportOptions { dry_run: true },
+            None,
+        )
+        .unwrap();
+        for expected in [
+            "Date Read on 2 books",
+            "Date Added on 3 books",
+            "My Review on 1 book ",
+            "Publisher on 3 books",
+        ] {
+            assert!(
+                report.warnings.iter().any(|w| w.contains(expected)),
+                "missing {expected:?} in {:?}",
+                report.warnings
+            );
+        }
+    }
+
+    #[test]
+    fn csv_without_book_id_column_is_rejected_up_front() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let path = tmp.path().join("no_id.csv");
+        std::fs::write(&path, "Title,Author\nDune,Frank Herbert\n").unwrap();
+        let db = Database::open_in_memory().unwrap();
+        let err = import_goodreads(&db, &path, &GoodreadsImportOptions { dry_run: true }, None)
+            .unwrap_err();
+        assert!(err.to_string().contains("Book Id"), "{err}");
+        assert_eq!(count(&db, "import_logs"), 0);
+    }
+
+    /// Cancels once `after` rows have been processed.
+    struct CancelAfter {
+        after: usize,
+        seen: usize,
+    }
+
+    impl ImportObserver for CancelAfter {
+        fn on_event(&mut self, _event: &crate::ImportEvent) -> Result<(), ImportError> {
+            self.seen += 1;
+            Ok(())
+        }
+        fn is_cancelled(&self) -> bool {
+            self.seen >= self.after
+        }
+    }
+
+    #[test]
+    fn cancelling_mid_import_rolls_everything_back() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let csv_path = write_test_csv(tmp.path());
+        let db = Database::open_in_memory().unwrap();
+        SyncRepository::new(&db)
+            .get_or_create_device("test-device")
+            .unwrap();
+        let ops_before = SyncRepository::new(&db).count_unpushed_ops().unwrap();
+
+        let mut observer = CancelAfter { after: 2, seen: 0 };
+        let result = import_goodreads(
+            &db,
+            &csv_path,
+            &GoodreadsImportOptions { dry_run: false },
+            Some(&mut observer),
+        );
+        assert!(matches!(result, Err(ImportError::Cancelled)));
+        assert_eq!(observer.seen, 2, "stopped right after the second row");
+        for table in ["books", "book_tags", "import_logs", "import_books"] {
+            assert_eq!(count(&db, table), 0, "{table} not rolled back");
+        }
+        assert_eq!(
+            SyncRepository::new(&db).count_unpushed_ops().unwrap(),
+            ops_before
+        );
+
+        // The connection is left usable: a later import commits normally.
+        let report = import_goodreads(
+            &db,
+            &csv_path,
+            &GoodreadsImportOptions { dry_run: false },
+            None,
+        )
+        .unwrap();
+        assert_eq!(report.imported, 3);
+    }
+
+    #[test]
+    fn cancelled_before_start_touches_nothing() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let csv_path = write_test_csv(tmp.path());
+        let db = Database::open_in_memory().unwrap();
+        let mut observer = CancelAfter { after: 0, seen: 0 };
+        let result = import_goodreads(
+            &db,
+            &csv_path,
+            &GoodreadsImportOptions { dry_run: false },
+            Some(&mut observer),
+        );
+        assert!(matches!(result, Err(ImportError::Cancelled)));
+        assert_eq!(observer.seen, 0);
+        assert_eq!(count(&db, "import_logs"), 0);
     }
 
     #[test]

@@ -30,6 +30,23 @@ pub struct ImportEvent {
 /// events during an import (e.g. to drive a progress bar).
 pub trait ImportObserver {
     fn on_event(&mut self, event: &ImportEvent) -> Result<(), ImportError>;
+
+    /// Polled before counting rows, before every row, and right before commit.
+    /// Returning `true` stops the import with [`ImportError::Cancelled`] and
+    /// rolls back everything it wrote.
+    fn is_cancelled(&self) -> bool {
+        false
+    }
+}
+
+/// Return [`ImportError::Cancelled`] if the observer asked to stop.
+pub(crate) fn check_cancelled(
+    observer: &Option<&mut dyn ImportObserver>,
+) -> Result<(), ImportError> {
+    match observer {
+        Some(o) if o.is_cancelled() => Err(ImportError::Cancelled),
+        _ => Ok(()),
+    }
 }
 
 /// A short summary of a skipped or imported row, kept for the final report.

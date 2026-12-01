@@ -99,6 +99,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     admin account is always auto-verified, and with verification off the signup flow is
     identical to before.
 
+- Goodreads import on iPhone and Mac shows an exact preview before anything is added:
+  how many books are new, which are already in your library, which rows can't be
+  imported, and which Goodreads data (such as read dates and reviews) isn't imported yet.
+  Preview and import show progress and can be cancelled; a cancelled import adds nothing.
+  On the Mac you can also drop the CSV onto the import screen (#272)
+
 ### Changed
 
 - Sync error messages now point at the right command. When sync isn't set up, when your
@@ -128,12 +134,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The minimum supported Rust version is now 1.92 (was 1.88), required by the dependency
   updates that fix the security advisories listed below
 
+- Re-importing a Goodreads export leaves books already in your library untouched, so tags
+  you removed stay removed and your edits are kept. New Goodreads shelves on those books
+  are no longer added on re-import (#272)
+
+- Goodreads import previews (`toku import goodreads --dry-run` and the web wizard) now run
+  the full import and roll it back, so their counts match the real import. Rows without a
+  Goodreads Book Id are reported and skipped, and a CSV without a `Book Id` column is
+  rejected with a clear message (#272)
+
 ### Fixed
 
 - The iPhone, iPad, Mac, and Apple Watch apps no longer risk a crash or inconsistent reads
   when several screens use the library at the same time, or when the library is closed while
   an operation is still running; such calls now finish safely or report that the library is
   closed (#264)
+- The Mac app can import after previewing a Goodreads file (the import button was
+  disabled), the iPhone app no longer fails to read the file when importing after a
+  preview, and both apps refresh the library after the import finishes rather than before
+  (#272)
+- A Goodreads row with an out-of-range rating no longer aborts the whole import; the
+  rating is ignored and reported in the preview (#272)
 
 ### Security
 

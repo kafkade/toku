@@ -49,8 +49,10 @@ connection, and calls on a closed or unknown handle return `TOKU_STATUS_ERROR_CL
 instead of undefined behavior. On the Swift side each `TokuFFI` instance owns its handle
 and runs every handle call on its own private serial `DispatchQueue`, reading
 `toku_last_error` on that same thread, with `@MainActor` bridging for UI updates. Network
-work (#265) runs on a shared Rust runtime with timeouts and `TokuCancelToken`
-cancellation and never holds a handle.
+work (#265) runs on a shared Rust runtime with timeouts and never holds a handle.
+Long-running calls (Goodreads import, network lookups) take a `TokuOperation`: the app
+cancels it or polls its progress (`done` of `total`) from any thread, and Rust never calls
+back into Swift, so there is no callback lifetime or reentrancy to manage.
 
 **Shared UI components**: `TokuKitUI` (SwiftUI package) provides reusable views used
 by both macOS and iOS apps: `StarRatingView`, `FlowLayout`, `MetadataRow`, `StatCard`.

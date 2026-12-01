@@ -1,4 +1,9 @@
-# 📚 Toku
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/assets/toku-lockup-horizontal-night.svg">
+    <img alt="Toku" src="brand/assets/toku-lockup-horizontal-paper.svg" width="300">
+  </picture>
+</h1>
 
 **A private, offline-first personal book manager.**
 
@@ -111,6 +116,7 @@ maturity level:
 - [Web dashboard hosted mode & authentication](docs/web-auth.md)
 - [Account recovery: Secret Key & Emergency Kit](docs/recovery.md)
 - [Self-hosting threat model](docs/security/self-host-threat-model.md) — security & privacy analysis
+- [Brand guidelines](brand/brand-guidelines.md) — logo, app icons, colours, and lockups
 
 ## Tech Stack
 

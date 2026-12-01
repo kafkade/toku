@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>toku · icon and wordmark</title>
+<link rel="icon" href="assets/toku-icon-light.svg">
+<link rel="stylesheet" href="fonts/fonts.css">
+<style>
+:root {
+  --paper:#FFFCF0; --paper2:#F2F0E5; --hair:#DAD8CE; --ink:#1C1B1A;
+  --ink2:#575653; --muted:#5F5E59; --teal:#1C6C66; --ember:#AF3029;
+  --night:#100F0F; --night2:#1C1B1A;
+  --display:"Space Grotesk",ui-sans-serif,sans-serif; --body:"IBM Plex Sans",ui-sans-serif,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,monospace;
+}
+* { box-sizing:border-box }
+html { background:var(--paper); color:var(--ink); scrollbar-color:var(--hair) transparent }
+body { margin:0; font:16px/1.6 var(--body); -webkit-font-smoothing:antialiased }
+::selection { background:var(--teal); color:var(--paper) }
+:focus-visible { outline:2px solid var(--ember); outline-offset:3px; border-radius:4px }
+a { color:inherit; text-underline-offset:.2em; text-decoration-color:var(--ember) }
+code { font:500 12px/1 var(--mono); color:var(--muted); font-variant-numeric:tabular-nums }
+.wrap { max-width:1120px; margin:0 auto; padding:0 32px }
+section { padding:88px 0; border-top:1px solid var(--hair) }
+h1,h2 { font-family:var(--display); font-weight:600; letter-spacing:-.02em; text-wrap:balance; margin:0 }
+h2 { font-size:30px; line-height:1.15; margin-bottom:12px }
+.lead { color:var(--ink2); max-width:62ch; margin:0 0 40px }
+
+/* hero */
+.hero { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:64px; align-items:center; padding:96px 0 104px }
+.hero-icon { width:min(100%,420px); aspect-ratio:1; justify-self:center; filter:drop-shadow(0 28px 40px rgba(10,50,46,.25)) drop-shadow(0 4px 8px rgba(28,27,26,.12)) }
+.hero h1 img { height:clamp(64px,9vw,112px); width:auto; display:block }
+.hero p { font-size:19px; line-height:1.55; color:var(--ink2); max-width:40ch; margin:28px 0 0 }
+.hero .by { font:500 13px var(--mono); color:var(--muted); letter-spacing:.04em; margin-top:20px }
+.hero .by b { color:var(--ember); font-weight:500 }
+
+/* appearances */
+.appear { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px }
+.pane { border-radius:16px; padding:36px 24px 22px; display:flex; flex-direction:column; align-items:center; gap:22px; min-height:300px; justify-content:space-between }
+.pane svg, .pane img { width:min(100%,148px); height:auto; filter:drop-shadow(0 12px 18px rgba(0,0,0,.18)) }
+.pane figcaption { text-align:center }
+.pane figcaption b { display:block; font:600 16px var(--display) }
+.pane figcaption small { font-size:13px }
+.p-light { background:var(--paper2) } .p-light small { color:var(--muted) }
+.p-dark { background:var(--night); color:#CECDC3 } .p-dark small { color:#878580 }
+.p-tint { background:#161514; color:#CECDC3; transition:background .5s cubic-bezier(.16,1,.3,1) } .p-tint small { color:#878580 }
+.p-clear { color:var(--paper); background:
+   radial-gradient(120% 90% at 15% 10%, #205EA6 0, transparent 55%),
+   radial-gradient(90% 80% at 90% 90%, #AF3029 0, transparent 60%),
+   linear-gradient(160deg,#1C6C66,#100F0F) }
+.p-clear svg { backdrop-filter:blur(18px) saturate(1.4); -webkit-backdrop-filter:blur(18px) saturate(1.4); border-radius:23% }
+.p-clear small { color:rgba(255,252,240,.75) }
+.tints { display:flex; flex-wrap:wrap; gap:6px; justify-content:center }
+.tints button { all:unset; cursor:pointer; display:inline-flex; align-items:center; gap:6px; font:500 11.5px var(--mono); color:#B7B5AC; padding:5px 9px; border-radius:999px; border:1px solid #343331; transition:border-color .2s, color .2s }
+.tints button span { width:9px; height:9px; border-radius:50% }
+.tints button:hover { color:#fff }
+.tints button[aria-pressed=true] { color:#fff; border-color:#878580 }
+.tints button:focus-visible { outline:2px solid var(--ember) }
+.tinted-svg path, .tinted-svg circle { transition:fill .5s cubic-bezier(.16,1,.3,1), stroke .5s cubic-bezier(.16,1,.3,1) }
+
+/* finish */
+.finish { display:grid; grid-template-columns:1fr 1fr; gap:16px }
+.finish figure { margin:0; background:var(--paper2); border-radius:16px; padding:48px 32px 28px; text-align:center }
+.finish img { width:min(100%,240px); height:auto }
+.finish figcaption { margin-top:24px } .finish b { font:600 16px var(--display); display:block } .finish small { color:var(--muted); font-size:13.5px }
+
+/* sizes */
+.sizes { list-style:none; padding:0; margin:0; display:flex; align-items:flex-end; gap:36px 28px; flex-wrap:wrap }
+.sizes li { display:flex; flex-direction:column; align-items:center; gap:12px }
+.sizes .sz { display:grid; place-items:end center }
+.sizes .sz img { width:var(--s); height:var(--s) }
+
+/* glyph + construction */
+.construct { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:48px; align-items:center }
+.construct figure { margin:0 }
+.construct svg { width:100%; height:auto; display:block }
+.rules { margin:0; padding:0; list-style:none; display:grid; gap:18px }
+.rules li { padding-top:18px; border-top:1px solid var(--hair) }
+.rules b { font:600 16px var(--display); display:block; margin-bottom:2px }
+.rules span { color:var(--ink2); font-size:15px }
+.glyphs { display:flex; gap:16px; margin-top:28px }
+.glyphs div { flex:1; border-radius:12px; display:grid; place-items:center; padding:26px 0 }
+.glyphs img { width:72px }
+
+/* lockups */
+.lockups { display:grid; grid-template-columns:1.4fr 1fr; gap:16px }
+.lk { border-radius:16px; display:grid; place-items:center; padding:64px 40px; min-height:300px }
+.lk img { max-width:100%; height:auto }
+.lk.h img { width:min(100%,460px) } .lk.s img { width:min(100%,210px) }
+.lk.paper { background:var(--paper2) } .lk.night { background:var(--night) } .lk.teal { background:var(--teal) }
+.lk-wide { grid-column:1/-1; display:grid; grid-template-columns:1fr 1fr; gap:16px }
+.lk.wm img { width:min(100%,300px) }
+
+/* palette */
+.palette { list-style:none; padding:0; margin:0; display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:16px }
+.palette li { display:flex; flex-direction:column; gap:4px }
+.chip { aspect-ratio:1.2; border-radius:12px; box-shadow:inset 0 0 0 1px rgba(28,27,26,.08); margin-bottom:10px }
+.palette b { font:600 15px var(--display) }
+.palette small { color:var(--muted); font-size:13px }
+
+/* downloads */
+.dl { columns:3; gap:32px; padding:0; margin:0; list-style:none }
+.dl li { break-inside:avoid; padding:10px 0; border-top:1px solid var(--hair); font-size:15px }
+footer { padding:40px 0 64px; border-top:1px solid var(--hair); font:13px var(--mono); color:var(--muted) }
+
+@media (max-width:900px) {
+  .hero, .construct { grid-template-columns:1fr } .hero { padding-top:56px; gap:40px }
+  .appear { grid-template-columns:1fr 1fr } .palette { grid-template-columns:repeat(3,1fr) }
+  .lockups, .lk-wide { grid-template-columns:1fr } .dl { columns:1 }
+}
+@media (max-width:520px) { .appear, .finish { grid-template-columns:1fr } .wrap { padding:0 20px } .sizes { gap:20px } }
+
+@media (prefers-reduced-motion:no-preference) {
+  .hero-icon { animation:arrive 1.1s cubic-bezier(.16,1,.3,1) both }
+  @keyframes arrive { from { transform:translateY(14px) scale(.97); filter:blur(6px) } }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hero">
+  <div>
+    <h1><img src="assets/toku-wordmark.svg" alt="toku"></h1>
+    <p>A private library for the books you've read, the one you're reading, and the pile you mean to get to. The mark is the pilcrow, the sign for a new paragraph: the next passage of your reading life.</p>
+    <p class="by">a kafkade app · the <b>ember dot</b> is the family signature</p>
+  </div>
+  <img class="hero-icon" src="assets/toku-icon-light.svg" alt="toku app icon: a paper pilcrow with an ember dot set into its bowl, on a deep teal tile">
+</header>
+
+<section>
+  <h2>iOS 26 appearances</h2>
+  <p class="lead">One mark, four renderings. Light is the default. Dark turns the pilcrow light teal so the tile can recede. Tinted is drawn by the system from luminance, so the dot stays the brightest element; pick a tint to see it. Clear sits on the wallpaper as glass.</p>
+  <div class="appear">
+    <figure class="pane p-light"><img src="assets/toku-icon-light.svg" width="148" height="148" alt="Light appearance"><figcaption><b>Light</b><small>deep teal tile · paper ¶</small></figcaption></figure>
+    <figure class="pane p-dark"><img src="assets/toku-icon-dark.svg" width="148" height="148" alt="Dark appearance"><figcaption><b>Dark</b><small>night tile · teal ¶</small></figcaption></figure>
+    <figure class="pane p-tint" id="tintPane"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="toku icon, tinted appearance" class="tinted-svg"><path d="M1024.0,512.0 L1023.9,631.2 L1023.7,669.3 L1023.4,697.0 L1022.9,719.5 L1022.2,738.8 L1021.5,755.8 L1020.6,771.1 L1019.5,785.2 L1018.3,798.1 L1016.9,810.2 L1015.5,821.5 L1013.8,832.1 L1012.0,842.1 L1010.1,851.6 L1008.0,860.7 L1005.8,869.3 L1003.4,877.5 L1000.9,885.3 L998.2,892.8 L995.4,900.0 L992.4,906.9 L989.2,913.5 L985.9,919.9 L982.4,926.0 L978.7,931.8 L974.9,937.4 L970.9,942.8 L966.7,948.0 L962.3,953.0 L957.7,957.7 L953.0,962.3 L948.0,966.7 L942.8,970.9 L937.4,974.9 L931.8,978.7 L926.0,982.4 L919.9,985.9 L913.5,989.2 L906.9,992.4 L900.0,995.4 L892.8,998.2 L885.3,1000.9 L877.5,1003.4 L869.3,1005.8 L860.7,1008.0 L851.6,1010.1 L842.1,1012.0 L832.1,1013.8 L821.5,1015.5 L810.2,1016.9 L798.1,1018.3 L785.2,1019.5 L771.1,1020.6 L755.8,1021.5 L738.8,1022.2 L719.5,1022.9 L697.0,1023.4 L669.3,1023.7 L631.2,1023.9 L512.0,1024.0 L392.8,1023.9 L354.7,1023.7 L327.0,1023.4 L304.5,1022.9 L285.2,1022.2 L268.2,1021.5 L252.9,1020.6 L238.8,1019.5 L225.9,1018.3 L213.8,1016.9 L202.5,1015.5 L191.9,1013.8 L181.9,1012.0 L172.4,1010.1 L163.3,1008.0 L154.7,1005.8 L146.5,1003.4 L138.7,1000.9 L131.2,998.2 L124.0,995.4 L117.1,992.4 L110.5,989.2 L104.1,985.9 L98.0,982.4 L92.2,978.7 L86.6,974.9 L81.2,970.9 L76.0,966.7 L71.0,962.3 L66.3,957.7 L61.7,953.0 L57.3,948.0 L53.1,942.8 L49.1,937.4 L45.3,931.8 L41.6,926.0 L38.1,919.9 L34.8,913.5 L31.6,906.9 L28.6,900.0 L25.8,892.8 L23.1,885.3 L20.6,877.5 L18.2,869.3 L16.0,860.7 L13.9,851.6 L12.0,842.1 L10.2,832.1 L8.5,821.5 L7.1,810.2 L5.7,798.1 L4.5,785.2 L3.4,771.1 L2.5,755.8 L1.8,738.8 L1.1,719.5 L0.6,697.0 L0.3,669.3 L0.1,631.2 L0.0,512.0 L0.1,392.8 L0.3,354.7 L0.6,327.0 L1.1,304.5 L1.8,285.2 L2.5,268.2 L3.4,252.9 L4.5,238.8 L5.7,225.9 L7.1,213.8 L8.5,202.5 L10.2,191.9 L12.0,181.9 L13.9,172.4 L16.0,163.3 L18.2,154.7 L20.6,146.5 L23.1,138.7 L25.8,131.2 L28.6,124.0 L31.6,117.1 L34.8,110.5 L38.1,104.1 L41.6,98.0 L45.3,92.2 L49.1,86.6 L53.1,81.2 L57.3,76.0 L61.7,71.0 L66.3,66.3 L71.0,61.7 L76.0,57.3 L81.2,53.1 L86.6,49.1 L92.2,45.3 L98.0,41.6 L104.1,38.1 L110.5,34.8 L117.1,31.6 L124.0,28.6 L131.2,25.8 L138.7,23.1 L146.5,20.6 L154.7,18.2 L163.3,16.0 L172.4,13.9 L181.9,12.0 L191.9,10.2 L202.5,8.5 L213.8,7.1 L225.9,5.7 L238.8,4.5 L252.9,3.4 L268.2,2.5 L285.2,1.8 L304.5,1.1 L327.0,0.6 L354.7,0.3 L392.8,0.1 L512.0,0.0 L631.2,0.1 L669.3,0.3 L697.0,0.6 L719.5,1.1 L738.8,1.8 L755.8,2.5 L771.1,3.4 L785.2,4.5 L798.1,5.7 L810.2,7.1 L821.5,8.5 L832.1,10.2 L842.1,12.0 L851.6,13.9 L860.7,16.0 L869.3,18.2 L877.5,20.6 L885.3,23.1 L892.8,25.8 L900.0,28.6 L906.9,31.6 L913.5,34.8 L919.9,38.1 L926.0,41.6 L931.8,45.3 L937.4,49.1 L942.8,53.1 L948.0,57.3 L953.0,61.7 L957.7,66.3 L962.3,71.0 L966.7,76.0 L970.9,81.2 L974.9,86.6 L978.7,92.2 L982.4,98.0 L985.9,104.1 L989.2,110.5 L992.4,117.1 L995.4,124.0 L998.2,131.2 L1000.9,138.7 L1003.4,146.5 L1005.8,154.7 L1008.0,163.3 L1010.1,172.4 L1012.0,181.9 L1013.8,191.9 L1015.5,202.5 L1016.9,213.8 L1018.3,225.9 L1019.5,238.8 L1020.6,252.9 L1021.5,268.2 L1022.2,285.2 L1022.9,304.5 L1023.4,327.0 L1023.7,354.7 L1023.9,392.8 Z" style="fill:var(--tbg,#2B2A29)"/><g style="fill:var(--tfg,#D6D4CC)" opacity=".82"><path d="M626.5 220 H430.5 A165.0 165.0 0 0 0 430.5 550 H626.5 Z M318.5 385.0 a120 120 0 1 0 240 0 a120 120 0 1 0 -240 0 Z" fill-rule="evenodd"/><path d="M530.5 549 H626.5 V804 H530.5 Z M625.5 220 H778.5 V316 H625.5 Z M682.5 220 H778.5 V804 H682.5 Z"/></g><circle cx="438.5" cy="385.0" r="100" style="fill:var(--tfg,#D6D4CC);filter:brightness(1.12)"/></svg><div class="tints" role="group" aria-label="Tint colour"><button type="button" data-fg="#D6D4CC" data-bg="#2B2A29" aria-pressed="true"><span style="background:#D6D4CC"></span>Graphite</button><button type="button" data-fg="#E8857B" data-bg="#2E1513" aria-pressed="false"><span style="background:#E8857B"></span>Ember</button><button type="button" data-fg="#6FC5BC" data-bg="#0F2826" aria-pressed="false"><span style="background:#6FC5BC"></span>Teal</button><button type="button" data-fg="#E8C25A" data-bg="#2A2108" aria-pressed="false"><span style="background:#E8C25A"></span>Ochre</button><button type="button" data-fg="#8FB4E8" data-bg="#111C2C" aria-pressed="false"><span style="background:#8FB4E8"></span>Blue</button></div><figcaption><b>Tinted</b><small>dot carries the highlight</small></figcaption></figure>
+    <figure class="pane p-clear"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="toku icon, clear appearance"><path d="M1024.0,512.0 L1023.9,631.2 L1023.7,669.3 L1023.4,697.0 L1022.9,719.5 L1022.2,738.8 L1021.5,755.8 L1020.6,771.1 L1019.5,785.2 L1018.3,798.1 L1016.9,810.2 L1015.5,821.5 L1013.8,832.1 L1012.0,842.1 L1010.1,851.6 L1008.0,860.7 L1005.8,869.3 L1003.4,877.5 L1000.9,885.3 L998.2,892.8 L995.4,900.0 L992.4,906.9 L989.2,913.5 L985.9,919.9 L982.4,926.0 L978.7,931.8 L974.9,937.4 L970.9,942.8 L966.7,948.0 L962.3,953.0 L957.7,957.7 L953.0,962.3 L948.0,966.7 L942.8,970.9 L937.4,974.9 L931.8,978.7 L926.0,982.4 L919.9,985.9 L913.5,989.2 L906.9,992.4 L900.0,995.4 L892.8,998.2 L885.3,1000.9 L877.5,1003.4 L869.3,1005.8 L860.7,1008.0 L851.6,1010.1 L842.1,1012.0 L832.1,1013.8 L821.5,1015.5 L810.2,1016.9 L798.1,1018.3 L785.2,1019.5 L771.1,1020.6 L755.8,1021.5 L738.8,1022.2 L719.5,1022.9 L697.0,1023.4 L669.3,1023.7 L631.2,1023.9 L512.0,1024.0 L392.8,1023.9 L354.7,1023.7 L327.0,1023.4 L304.5,1022.9 L285.2,1022.2 L268.2,1021.5 L252.9,1020.6 L238.8,1019.5 L225.9,1018.3 L213.8,1016.9 L202.5,1015.5 L191.9,1013.8 L181.9,1012.0 L172.4,1010.1 L163.3,1008.0 L154.7,1005.8 L146.5,1003.4 L138.7,1000.9 L131.2,998.2 L124.0,995.4 L117.1,992.4 L110.5,989.2 L104.1,985.9 L98.0,982.4 L92.2,978.7 L86.6,974.9 L81.2,970.9 L76.0,966.7 L71.0,962.3 L66.3,957.7 L61.7,953.0 L57.3,948.0 L53.1,942.8 L49.1,937.4 L45.3,931.8 L41.6,926.0 L38.1,919.9 L34.8,913.5 L31.6,906.9 L28.6,900.0 L25.8,892.8 L23.1,885.3 L20.6,877.5 L18.2,869.3 L16.0,860.7 L13.9,851.6 L12.0,842.1 L10.2,832.1 L8.5,821.5 L7.1,810.2 L5.7,798.1 L4.5,785.2 L3.4,771.1 L2.5,755.8 L1.8,738.8 L1.1,719.5 L0.6,697.0 L0.3,669.3 L0.1,631.2 L0.0,512.0 L0.1,392.8 L0.3,354.7 L0.6,327.0 L1.1,304.5 L1.8,285.2 L2.5,268.2 L3.4,252.9 L4.5,238.8 L5.7,225.9 L7.1,213.8 L8.5,202.5 L10.2,191.9 L12.0,181.9 L13.9,172.4 L16.0,163.3 L18.2,154.7 L20.6,146.5 L23.1,138.7 L25.8,131.2 L28.6,124.0 L31.6,117.1 L34.8,110.5 L38.1,104.1 L41.6,98.0 L45.3,92.2 L49.1,86.6 L53.1,81.2 L57.3,76.0 L61.7,71.0 L66.3,66.3 L71.0,61.7 L76.0,57.3 L81.2,53.1 L86.6,49.1 L92.2,45.3 L98.0,41.6 L104.1,38.1 L110.5,34.8 L117.1,31.6 L124.0,28.6 L131.2,25.8 L138.7,23.1 L146.5,20.6 L154.7,18.2 L163.3,16.0 L172.4,13.9 L181.9,12.0 L191.9,10.2 L202.5,8.5 L213.8,7.1 L225.9,5.7 L238.8,4.5 L252.9,3.4 L268.2,2.5 L285.2,1.8 L304.5,1.1 L327.0,0.6 L354.7,0.3 L392.8,0.1 L512.0,0.0 L631.2,0.1 L669.3,0.3 L697.0,0.6 L719.5,1.1 L738.8,1.8 L755.8,2.5 L771.1,3.4 L785.2,4.5 L798.1,5.7 L810.2,7.1 L821.5,8.5 L832.1,10.2 L842.1,12.0 L851.6,13.9 L860.7,16.0 L869.3,18.2 L877.5,20.6 L885.3,23.1 L892.8,25.8 L900.0,28.6 L906.9,31.6 L913.5,34.8 L919.9,38.1 L926.0,41.6 L931.8,45.3 L937.4,49.1 L942.8,53.1 L948.0,57.3 L953.0,61.7 L957.7,66.3 L962.3,71.0 L966.7,76.0 L970.9,81.2 L974.9,86.6 L978.7,92.2 L982.4,98.0 L985.9,104.1 L989.2,110.5 L992.4,117.1 L995.4,124.0 L998.2,131.2 L1000.9,138.7 L1003.4,146.5 L1005.8,154.7 L1008.0,163.3 L1010.1,172.4 L1012.0,181.9 L1013.8,191.9 L1015.5,202.5 L1016.9,213.8 L1018.3,225.9 L1019.5,238.8 L1020.6,252.9 L1021.5,268.2 L1022.2,285.2 L1022.9,304.5 L1023.4,327.0 L1023.7,354.7 L1023.9,392.8 Z" fill="rgba(255,255,255,.16)" stroke="rgba(255,255,255,.55)" stroke-width="5"/><g><g fill="rgba(255,252,240,.95)" opacity="1.0"><path d="M626.5 220 H430.5 A165.0 165.0 0 0 0 430.5 550 H626.5 Z M318.5 385.0 a120 120 0 1 0 240 0 a120 120 0 1 0 -240 0 Z" fill-rule="evenodd"/><path d="M530.5 549 H626.5 V804 H530.5 Z M625.5 220 H778.5 V316 H625.5 Z M682.5 220 H778.5 V804 H682.5 Z"/></g><circle cx="438.5" cy="385.0" r="100" fill="rgba(255,252,240,.95)"/></g></svg><figcaption><b>Clear</b><small>glass over the wallpaper</small></figcaption></figure>
+  </div>
+</section>
+
+<section>
+  <h2>Finish</h2>
+  <p class="lead">Flat is the master and the source for every other size. The dimensional finish adds a soft top light and a short lift under the glyph, the way Apple's own icons sit on the Home Screen; use it only for the full-colour app icon.</p>
+  <div class="finish">
+    <figure><img src="assets/toku-icon-light.svg" width="240" height="240" alt="Flat finish"><figcaption><b>Flat</b><small>master · marketing · small sizes</small></figcaption></figure>
+    <figure><img src="assets/toku-icon-dimensional.svg" width="240" height="240" alt="Dimensional finish"><figcaption><b>Dimensional</b><small>Home Screen · Dock · App Store</small></figcaption></figure>
+  </div>
+</section>
+
+<section>
+  <h2>Sizes</h2>
+  <p class="lead">One stroke weight, and a dot held by a paper ring, so nothing collapses as the icon shrinks. Sizes in points, from App Store down to the menu bar.</p>
+  <ul class="sizes"><li><span class="sz" style="--s:180px"><img src="assets/toku-icon-light.svg" width="180" height="180" alt="toku icon at 180 points"></span><code>180</code></li><li><span class="sz" style="--s:120px"><img src="assets/toku-icon-light.svg" width="120" height="120" alt="toku icon at 120 points"></span><code>120</code></li><li><span class="sz" style="--s:64px"><img src="assets/toku-icon-light.svg" width="64" height="64" alt="toku icon at 64 points"></span><code>64</code></li><li><span class="sz" style="--s:40px"><img src="assets/toku-icon-light.svg" width="40" height="40" alt="toku icon at 40 points"></span><code>40</code></li><li><span class="sz" style="--s:29px"><img src="assets/toku-icon-light.svg" width="29" height="29" alt="toku icon at 29 points"></span><code>29</code></li><li><span class="sz" style="--s:20px"><img src="assets/toku-icon-light.svg" width="20" height="20" alt="toku icon at 20 points"></span><code>20</code></li><li><span class="sz" style="--s:16px"><img src="assets/toku-icon-light.svg" width="16" height="16" alt="toku icon at 16 points"></span><code>16</code></li></ul>
+</section>
+
+<section>
+  <div class="construct">
+    <figure>
+      <svg viewBox="0 0 1024 1024" role="img" aria-label="Construction grid of the toku glyph">
+        <path d="M1024.0,512.0 L1023.9,631.2 L1023.7,669.3 L1023.4,697.0 L1022.9,719.5 L1022.2,738.8 L1021.5,755.8 L1020.6,771.1 L1019.5,785.2 L1018.3,798.1 L1016.9,810.2 L1015.5,821.5 L1013.8,832.1 L1012.0,842.1 L1010.1,851.6 L1008.0,860.7 L1005.8,869.3 L1003.4,877.5 L1000.9,885.3 L998.2,892.8 L995.4,900.0 L992.4,906.9 L989.2,913.5 L985.9,919.9 L982.4,926.0 L978.7,931.8 L974.9,937.4 L970.9,942.8 L966.7,948.0 L962.3,953.0 L957.7,957.7 L953.0,962.3 L948.0,966.7 L942.8,970.9 L937.4,974.9 L931.8,978.7 L926.0,982.4 L919.9,985.9 L913.5,989.2 L906.9,992.4 L900.0,995.4 L892.8,998.2 L885.3,1000.9 L877.5,1003.4 L869.3,1005.8 L860.7,1008.0 L851.6,1010.1 L842.1,1012.0 L832.1,1013.8 L821.5,1015.5 L810.2,1016.9 L798.1,1018.3 L785.2,1019.5 L771.1,1020.6 L755.8,1021.5 L738.8,1022.2 L719.5,1022.9 L697.0,1023.4 L669.3,1023.7 L631.2,1023.9 L512.0,1024.0 L392.8,1023.9 L354.7,1023.7 L327.0,1023.4 L304.5,1022.9 L285.2,1022.2 L268.2,1021.5 L252.9,1020.6 L238.8,1019.5 L225.9,1018.3 L213.8,1016.9 L202.5,1015.5 L191.9,1013.8 L181.9,1012.0 L172.4,1010.1 L163.3,1008.0 L154.7,1005.8 L146.5,1003.4 L138.7,1000.9 L131.2,998.2 L124.0,995.4 L117.1,992.4 L110.5,989.2 L104.1,985.9 L98.0,982.4 L92.2,978.7 L86.6,974.9 L81.2,970.9 L76.0,966.7 L71.0,962.3 L66.3,957.7 L61.7,953.0 L57.3,948.0 L53.1,942.8 L49.1,937.4 L45.3,931.8 L41.6,926.0 L38.1,919.9 L34.8,913.5 L31.6,906.9 L28.6,900.0 L25.8,892.8 L23.1,885.3 L20.6,877.5 L18.2,869.3 L16.0,860.7 L13.9,851.6 L12.0,842.1 L10.2,832.1 L8.5,821.5 L7.1,810.2 L5.7,798.1 L4.5,785.2 L3.4,771.1 L2.5,755.8 L1.8,738.8 L1.1,719.5 L0.6,697.0 L0.3,669.3 L0.1,631.2 L0.0,512.0 L0.1,392.8 L0.3,354.7 L0.6,327.0 L1.1,304.5 L1.8,285.2 L2.5,268.2 L3.4,252.9 L4.5,238.8 L5.7,225.9 L7.1,213.8 L8.5,202.5 L10.2,191.9 L12.0,181.9 L13.9,172.4 L16.0,163.3 L18.2,154.7 L20.6,146.5 L23.1,138.7 L25.8,131.2 L28.6,124.0 L31.6,117.1 L34.8,110.5 L38.1,104.1 L41.6,98.0 L45.3,92.2 L49.1,86.6 L53.1,81.2 L57.3,76.0 L61.7,71.0 L66.3,66.3 L71.0,61.7 L76.0,57.3 L81.2,53.1 L86.6,49.1 L92.2,45.3 L98.0,41.6 L104.1,38.1 L110.5,34.8 L117.1,31.6 L124.0,28.6 L131.2,25.8 L138.7,23.1 L146.5,20.6 L154.7,18.2 L163.3,16.0 L172.4,13.9 L181.9,12.0 L191.9,10.2 L202.5,8.5 L213.8,7.1 L225.9,5.7 L238.8,4.5 L252.9,3.4 L268.2,2.5 L285.2,1.8 L304.5,1.1 L327.0,0.6 L354.7,0.3 L392.8,0.1 L512.0,0.0 L631.2,0.1 L669.3,0.3 L697.0,0.6 L719.5,1.1 L738.8,1.8 L755.8,2.5 L771.1,3.4 L785.2,4.5 L798.1,5.7 L810.2,7.1 L821.5,8.5 L832.1,10.2 L842.1,12.0 L851.6,13.9 L860.7,16.0 L869.3,18.2 L877.5,20.6 L885.3,23.1 L892.8,25.8 L900.0,28.6 L906.9,31.6 L913.5,34.8 L919.9,38.1 L926.0,41.6 L931.8,45.3 L937.4,49.1 L942.8,53.1 L948.0,57.3 L953.0,61.7 L957.7,66.3 L962.3,71.0 L966.7,76.0 L970.9,81.2 L974.9,86.6 L978.7,92.2 L982.4,98.0 L985.9,104.1 L989.2,110.5 L992.4,117.1 L995.4,124.0 L998.2,131.2 L1000.9,138.7 L1003.4,146.5 L1005.8,154.7 L1008.0,163.3 L1010.1,172.4 L1012.0,181.9 L1013.8,191.9 L1015.5,202.5 L1016.9,213.8 L1018.3,225.9 L1019.5,238.8 L1020.6,252.9 L1021.5,268.2 L1022.2,285.2 L1022.9,304.5 L1023.4,327.0 L1023.7,354.7 L1023.9,392.8 Z" fill="#F2F0E5" stroke="#DAD8CE" stroke-width="3"/>
+        <g stroke="#AF3029" stroke-width="2" stroke-dasharray="8 8" opacity=".7" fill="none">
+          <line x1="0" y1="512" x2="1024" y2="512"/><line x1="512" y1="0" x2="512" y2="1024"/>
+          <rect x="266" y="220" width="513" height="584"/>
+          <line x1="266" y1="550" x2="778" y2="550"/>
+        </g>
+        <g><g fill="#1C6C66" opacity="1.0"><path d="M626.5 220 H430.5 A165.0 165.0 0 0 0 430.5 550 H626.5 Z M318.5 385.0 a120 120 0 1 0 240 0 a120 120 0 1 0 -240 0 Z" fill-rule="evenodd"/><path d="M530.5 549 H626.5 V804 H530.5 Z M625.5 220 H778.5 V316 H625.5 Z M682.5 220 H778.5 V804 H682.5 Z"/></g><circle cx="438.5" cy="385.0" r="100" fill="#AF3029"/></g>
+        <g font-family="IBM Plex Mono" font-size="26" fill="#6F6E69">
+          <text x="266" y="190">bowl 330 · dot r 100 · inset 20</text>
+          <text x="778" y="850" text-anchor="end">stems 96 · gap 56</text>
+        </g>
+      </svg>
+    </figure>
+    <div>
+      <h2>Construction</h2>
+      <ul class="rules">
+        <li><b>The pilcrow</b><span>A typeset ¶: one flat top shared by the bowl and both stems, a bowl round on the left and flat against the stem. Square terminals.</span></li>
+        <li><b>The dot</b><span>The kafkade signature, set into the bowl. A 20-unit inset ring separates it from the paper; it is cut out, so it shows whatever is behind.</span></li>
+        <li><b>Weights</b><span>Stems and bar are 96 units, the same stroke as brega's arrow. The bowl spans the top 330 units, a little over half the height.</span></li>
+        <li><b>Clear space</b><span>Keep at least one dot-diameter clear around any lockup.</span></li>
+      </ul>
+      <div class="glyphs">
+        <div style="background:var(--paper2)"><img src="assets/toku-glyph.svg" alt="Glyph in black, for menu bar and template use"></div>
+        <div style="background:var(--night)"><img src="assets/toku-glyph.svg" alt="Glyph reversed" style="filter:invert(1)"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Wordmark lockups</h2>
+  <p class="lead">Space Grotesk semibold, lowercase, tracked tight at -0.02em: the same voice as kafkade.com. The wordmark is outlined, so it renders the same everywhere. "by kafkade" is the endorsement line, set in IBM Plex Mono.</p>
+  <div class="lockups">
+    <div class="lk h paper"><img src="assets/toku-lockup-horizontal-paper.svg" alt="Horizontal lockup on paper"></div>
+    <div class="lk s paper"><img src="assets/toku-lockup-stacked-paper.svg" alt="Stacked lockup on paper"></div>
+    <div class="lk h night"><img src="assets/toku-lockup-horizontal-night.svg" alt="Horizontal lockup on night"></div>
+    <div class="lk s night"><img src="assets/toku-lockup-stacked-night.svg" alt="Stacked lockup on night"></div>
+    <div class="lk-wide">
+      <div class="lk h teal"><img src="assets/toku-lockup-horizontal-teal.svg" alt="Horizontal lockup on deep teal, dark icon"></div>
+      <div class="lk wm paper"><img src="assets/toku-wordmark.svg" alt="Wordmark only"></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Palette</h2>
+  <p class="lead">Taken from kafkade's Flexoki colours. Deep teal belongs to toku, signal yellow to brega, and ember to kafkade; everything else stays neutral. Never put the ember dot directly on teal: the two are almost equally light, so the paper ring always sits between them.</p>
+  <ul class="palette"><li><span class="chip" style="background:#1C6C66"></span><b>Deep teal</b><code>#1C6C66</code><small>Light tile. toku's own colour</small></li><li><span class="chip" style="background:#3AA99F"></span><b>Light teal</b><code>#3AA99F</code><small>Pilcrow on dark</small></li><li><span class="chip" style="background:#AF3029"></span><b>Ember</b><code>#AF3029</code><small>The kafkade dot · light</small></li><li><span class="chip" style="background:#D14D41"></span><b>Ember, dark</b><code>#D14D41</code><small>The kafkade dot · dark</small></li><li><span class="chip" style="background:#1C1B1A"></span><b>Night</b><code>#1C1B1A</code><small>Dark tile</small></li><li><span class="chip" style="background:#FFFCF0"></span><b>Paper</b><code>#FFFCF0</code><small>Ground · wordmark on dark</small></li></ul>
+</section>
+
+<section>
+  <h2>Files</h2>
+  <p class="lead">Every asset on this page is a standalone SVG in <code>assets/</code>, drawn on a 1024-unit grid. Usage rules: <a href="brand-guidelines.md">brand-guidelines.md</a>.</p>
+  <ul class="dl">
+    <li><a href="assets/app-icon/layers/dot.svg" download>assets/app-icon/layers/dot.svg</a></li><li><a href="assets/app-icon/layers/pilcrow.svg" download>assets/app-icon/layers/pilcrow.svg</a></li><li><a href="assets/app-icon/toku-appicon-dark-1024.svg" download>assets/app-icon/toku-appicon-dark-1024.svg</a></li><li><a href="assets/app-icon/toku-appicon-light-1024.svg" download>assets/app-icon/toku-appicon-light-1024.svg</a></li><li><a href="assets/app-icon/toku-appicon-tinted-1024.svg" download>assets/app-icon/toku-appicon-tinted-1024.svg</a></li><li><a href="assets/toku-glyph.svg" download>assets/toku-glyph.svg</a></li><li><a href="assets/toku-icon-dark.svg" download>assets/toku-icon-dark.svg</a></li><li><a href="assets/toku-icon-dimensional.svg" download>assets/toku-icon-dimensional.svg</a></li><li><a href="assets/toku-icon-light.svg" download>assets/toku-icon-light.svg</a></li><li><a href="assets/toku-icon-tinted.svg" download>assets/toku-icon-tinted.svg</a></li><li><a href="assets/toku-lockup-horizontal-night.svg" download>assets/toku-lockup-horizontal-night.svg</a></li><li><a href="assets/toku-lockup-horizontal-paper.svg" download>assets/toku-lockup-horizontal-paper.svg</a></li><li><a href="assets/toku-lockup-horizontal-teal.svg" download>assets/toku-lockup-horizontal-teal.svg</a></li><li><a href="assets/toku-lockup-stacked-night.svg" download>assets/toku-lockup-stacked-night.svg</a></li><li><a href="assets/toku-lockup-stacked-paper.svg" download>assets/toku-lockup-stacked-paper.svg</a></li><li><a href="assets/toku-wordmark.svg" download>assets/toku-wordmark.svg</a></li><li><a href="social/banner-github-1280x640.png" download>social/banner-github-1280x640.png</a></li><li><a href="social/banner-github-1280x640.svg" download>social/banner-github-1280x640.svg</a></li>
+  </ul>
+</section>
+
+</div>
+<footer><div class="wrap">toku · a kafkade app</div></footer>
+<script>
+const pane = document.getElementById('tintPane');
+pane.querySelectorAll('.tints button').forEach(b => b.addEventListener('click', () => {
+  pane.querySelectorAll('.tints button').forEach(x => x.setAttribute('aria-pressed', x === b));
+  pane.style.setProperty('--tfg', b.dataset.fg);
+  pane.style.setProperty('--tbg', b.dataset.bg);
+  pane.style.background = `color-mix(in oklab, ${b.dataset.bg} 70%, #000)`;
+}));
+</script>
+</body>
+</html>

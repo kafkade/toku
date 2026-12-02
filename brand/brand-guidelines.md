@@ -26,7 +26,8 @@ its bowl. The pilcrow is reading itself: the next passage, where you left off.
 
 ## Name
 
-- The wordmark is lowercase: **toku**. Prose and the current app display names use "Toku"; the rule for display names is being decided in #251.
+- Always lowercase: **toku**, including the wordmark, the app's display name, and prose,
+  like every kafkade app. Docs and app names still written "Toku" are updated in #251.
 - The endorsement line is **by kafkade**, set in IBM Plex Mono.
 
 ## Colour
@@ -109,9 +110,11 @@ Applying the brand is tracked in two milestones:
 - [Brand rollout](https://github.com/kafkade/toku/milestone/11): Apple app icons and
   accent colours (#246), Windows desktop icons (#247), web dashboard theme and favicon
   (#248), OPDS catalog icon (#249), TUI accents (#250), and name casing (#251).
-- [Website — toku.kafkade.com](https://github.com/kafkade/toku/milestone/12): stack
-  and hosting (#252), scaffold (#253), landing page (#254), downloads (#255), privacy
-  and support pages (#256), deployment (#257), and links (#258).
+- The website, toku.kafkade.com, is built in
+  [kafkade/app-sites](https://github.com/kafkade/app-sites) (milestone
+  [toku.kafkade.com](https://github.com/kafkade/app-sites/milestone/2)) alongside the
+  other kafkade app sites. Linking it from this repo stays here (#258).
+- Rules shared by every kafkade app live in [kafkade/brand](https://github.com/kafkade/brand).
 
 ## Regenerating
 

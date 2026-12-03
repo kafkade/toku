@@ -33,6 +33,24 @@ final class TokuLaunchTests: XCTestCase {
         app.terminate()
     }
 
+    #if os(macOS)
+    /// First Mac launch offers the earlier library; starting empty opens the library window.
+    @MainActor
+    func testFirstMacLaunchOffersTheEarlierLibrary() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["TOKU_DATA_DIR"] = "toku-uitest-\(UUID().uuidString)"
+        app.launchEnvironment["TOKU_OFFER_LEGACY_MIGRATION"] = "1"
+        app.launch()
+
+        let startEmpty = app.buttons["migration.startEmpty"]
+        try waitFor(startEmpty, in: app)
+        XCTAssertTrue(app.buttons["migration.choose"].exists)
+        startEmpty.click()
+        try waitFor(app.descendants(matching: .any)["sidebar.import"].firstMatch, in: app)
+        app.terminate()
+    }
+    #endif
+
     /// Wait for `element`; on timeout, attach the accessibility tree and fail.
     @MainActor
     private func waitFor(

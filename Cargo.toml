@@ -14,6 +14,20 @@ members = [
     "crates/toku-sync",
     "crates/toku-sync-client",
 ]
+# Active crates (the iPhone + Mac alpha; docs/release-alpha.md). A bare `cargo build` /
+# `cargo test` at the root builds only these. The CLI (unreleased developer tool) and the
+# dormant crates (toku-web, toku-desktop, toku-sync, toku-files) stay members but build
+# only when named (`-p`) or with `--workspace`. CI uses the same set explicitly
+# (ACTIVE_PACKAGES in .github/workflows/validate.yml) — keep them in sync.
+default-members = [
+    "crates/toku-core",
+    "crates/toku-db",
+    "crates/toku-import",
+    "crates/toku-meta",
+    "crates/toku-export",
+    "crates/toku-sync-client",
+    "crates/toku-ffi",
+]
 
 [workspace.package]
 version = "0.4.0"

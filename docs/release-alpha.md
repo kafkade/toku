@@ -120,7 +120,7 @@ building as an unreleased **developer tool** (OD-1) but stays out of the alpha p
 | `toku-cli` (incl. TUI) | **Developer tool** (OD-1): workspace member outside `default-members`; `publish = false`; no release artifacts; `cargo build -p toku-cli` in a non-gating CI job (it compiles `toku-web` and `toku-files` transitively without bringing them back into scope). Used only on CLI-owned scratch libraries or app backups restored into one; never pointed at the app's live library. |
 | `toku-web` (incl. OPDS), `toku-desktop`, `toku-sync` (relay), `toku-files` | Remove from `default-members`; `publish = false`; a `DORMANT.md` note per crate; no release artifacts; may build in a non-gating CI job. |
 | `TokuWatch`, `TokuWatchComplication`, `TokuWatchShared`; separate `Toku/` and `TokuiOS/` targets | Watch targets removed from the generated project and marked dormant; macOS / iOS sources become the single app target, then the old target folders are deleted. |
-| `release.yml` (CLI binaries, crates.io), `docker.yml` (relay image) | Both triggers (tag push and manual dispatch) disabled before the alpha tag; documented as dormant. Automated crates.io publishing of the library crates is suspended with it. |
+| `release.yml` (CLI binaries, crates.io), `docker.yml` (relay image) | Both triggers (tag push and manual dispatch) disabled before the alpha tag: moved to `.github/dormant-workflows/` (#263). Automated crates.io publishing of the library crates is suspended with it. |
 | Core crates the app uses (`toku-core`, `toku-db`, `toku-import`, `toku-meta`, `toku-export`, `toku-sync-client`, `toku-ffi`) | Stay active. Relay-only capabilities (SRP, HTTP client) stay compiled but are not exposed through the app's FFI surface. |
 | Required status check contexts | Changing a **required check context** must be coordinated with `kafkade/github-infra` (`repos/toku/main.tf`, `required_status_checks`) or PRs block. Renaming a child job while the `Validate` aggregate stays stable needs no IaC change. |
 
@@ -136,8 +136,8 @@ building as an unreleased **developer tool** (OD-1) but stays out of the alpha p
   - CloudKit is eventually consistent with quotas (ops are idempotent by id).
   - Open Library rate limits and gaps for non-English editions (#242).
   - iCloud Keychain puts Apple ID security in the sync trust chain.
-  - Required status checks in `kafkade/github-infra` (`repos/toku/main.tf`) list stale `Rust (...)`
-    contexts that no longer match CI job names; reconcile before applying Terraform.
+  - Required status checks live in `kafkade/github-infra` (`repos/toku/main.tf`); keep them equal
+    to the `Validate` aggregate (stale `Rust (...)` contexts removed in #263).
 
 ## Resolved decisions
 

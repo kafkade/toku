@@ -129,6 +129,14 @@ struct ContentView: View {
             Text(message)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+            Button("Try Again") { appState.launch() }
+                .accessibilityIdentifier("launch.retry")
+            if appState.libraryFileMissing {
+                Button("Start a New Empty Library", role: .destructive) {
+                    appState.startNewLibrary()
+                }
+                .accessibilityIdentifier("launch.startNew")
+            }
         }
         .padding()
     }

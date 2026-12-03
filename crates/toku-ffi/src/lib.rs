@@ -316,6 +316,137 @@ pub unsafe extern "C" fn toku_open(path: *const c_char, out: *mut *mut TokuDb) -
     }))
 }
 
+/// Open an **existing** Toku database at `path` and run migrations. Unlike `toku_open`, a
+/// missing file is never created: it fails with `TokuStatus::ErrorNotFound`. Use it wherever a
+/// library is expected to exist, so it is never silently replaced by an empty one.
+///
+/// # Safety
+/// - `path` must be a valid NUL-terminated UTF-8 string.
+/// - `out` must be a valid pointer to a `*mut TokuDb`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn toku_open_existing(
+    path: *const c_char,
+    out: *mut *mut TokuDb,
+) -> TokuStatus {
+    ffi_guard(AssertUnwindSafe(|| {
+        clear_last_error();
+
+        if out.is_null() {
+            set_last_error("out pointer is null");
+            return TokuStatus::ErrorNullPointer;
+        }
+
+        let path_str = match unsafe { cstr_to_str(path) } {
+            Ok(s) => s,
+            Err(status) => return status,
+        };
+
+        match Database::open_existing(Path::new(path_str)) {
+            Ok(db) => {
+                unsafe { *out = register(db) };
+                TokuStatus::Ok
+            }
+            Err(e) => library_file_error("failed to open database", &e),
+        }
+    }))
+}
+
+/// Map a library-file error to a status, recording the message.
+fn library_file_error(context: &str, e: &toku_db::DbError) -> TokuStatus {
+    set_last_error(&format!("{context}: {e}"));
+    match e {
+        toku_db::DbError::NotFound(_) => TokuStatus::ErrorNotFound,
+        _ => TokuStatus::ErrorDb,
+    }
+}
+
+/// Inspect the library file at `path` read-only, without migrations, and write a JSON report
+/// to `*out_json`: `is_toku_library`, `schema_version`, `current_schema_version`,
+/// `integrity_problems`, `foreign_key_violations`, `counts` (table → rows). A missing file
+/// fails with `TokuStatus::ErrorNotFound` and is not created. Free the JSON with
+/// `toku_free_string`.
+///
+/// # Safety
+/// - `path` must be a valid NUL-terminated UTF-8 string.
+/// - `out_json` must be a valid pointer to a `*mut c_char`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn toku_inspect_library(
+    path: *const c_char,
+    out_json: *mut *mut c_char,
+) -> TokuStatus {
+    ffi_guard(AssertUnwindSafe(|| {
+        clear_last_error();
+
+        if out_json.is_null() {
+            set_last_error("out_json pointer is null");
+            return TokuStatus::ErrorNullPointer;
+        }
+        let path_str = match unsafe { cstr_to_str(path) } {
+            Ok(s) => s,
+            Err(status) => return status,
+        };
+
+        match toku_db::inspect_library(Path::new(path_str)) {
+            Ok(report) => match serde_json::to_string(&report) {
+                Ok(json) => {
+                    unsafe { *out_json = rust_string_to_c(&json) };
+                    TokuStatus::Ok
+                }
+                Err(e) => {
+                    set_last_error(&format!("failed to serialize inspection: {e}"));
+                    TokuStatus::ErrorDb
+                }
+            },
+            Err(e) => library_file_error("failed to inspect library", &e),
+        }
+    }))
+}
+
+/// Write a consistent, self-contained copy of the library at `src` to `dst` (`VACUUM INTO`),
+/// replaying a `-wal` next to `src` first. `src` must be a private copy the caller owns; `dst`
+/// must not exist.
+///
+/// # Safety
+/// - `src` and `dst` must be valid NUL-terminated UTF-8 strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn toku_compact_copy(src: *const c_char, dst: *const c_char) -> TokuStatus {
+    ffi_guard(AssertUnwindSafe(|| {
+        clear_last_error();
+        let src = match unsafe { cstr_to_str(src) } {
+            Ok(s) => s,
+            Err(status) => return status,
+        };
+        let dst = match unsafe { cstr_to_str(dst) } {
+            Ok(s) => s,
+            Err(status) => return status,
+        };
+        match toku_db::compact_copy(Path::new(src), Path::new(dst)) {
+            Ok(()) => TokuStatus::Ok,
+            Err(e) => library_file_error("failed to copy library", &e),
+        }
+    }))
+}
+
+/// Fold the WAL of a **closed** library into its main file and switch it to a single file, so
+/// it can be moved with one rename. Never creates a file.
+///
+/// # Safety
+/// - `path` must be a valid NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn toku_normalize_library(path: *const c_char) -> TokuStatus {
+    ffi_guard(AssertUnwindSafe(|| {
+        clear_last_error();
+        let path = match unsafe { cstr_to_str(path) } {
+            Ok(s) => s,
+            Err(status) => return status,
+        };
+        match toku_db::normalize_to_single_file(Path::new(path)) {
+            Ok(()) => TokuStatus::Ok,
+            Err(e) => library_file_error("failed to prepare library", &e),
+        }
+    }))
+}
+
 /// Open (or create) an **encrypted** Toku database at `path`, unlocking it with
 /// a raw 256-bit key.
 ///
@@ -2375,6 +2506,71 @@ mod tests {
 
         unsafe { toku_free_string(out) };
         unsafe { toku_close(db) };
+    }
+
+    #[test]
+    fn open_existing_never_creates_a_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let c_path = CString::new(path.to_str().unwrap()).unwrap();
+        let mut db: *mut TokuDb = std::ptr::null_mut();
+
+        let status = unsafe { toku_open_existing(c_path.as_ptr(), &mut db) };
+        assert!(matches!(status, TokuStatus::ErrorNotFound));
+        assert!(db.is_null());
+        assert!(!path.exists());
+
+        let mut json: *mut c_char = std::ptr::null_mut();
+        let status = unsafe { toku_inspect_library(c_path.as_ptr(), &mut json) };
+        assert!(matches!(status, TokuStatus::ErrorNotFound));
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn inspect_compact_and_reopen_a_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let c_path = CString::new(path.to_str().unwrap()).unwrap();
+        let mut db: *mut TokuDb = std::ptr::null_mut();
+        assert!(matches!(
+            unsafe { toku_open(c_path.as_ptr(), &mut db) },
+            TokuStatus::Ok
+        ));
+        let title = CString::new("Kept").unwrap();
+        let mut id: *mut c_char = std::ptr::null_mut();
+        unsafe { toku_add_book(db, title.as_ptr(), std::ptr::null(), &mut id) };
+        unsafe { toku_free_string(id) };
+        unsafe { toku_close(db) };
+
+        let copy = dir.path().join("copy.db");
+        let c_copy = CString::new(copy.to_str().unwrap()).unwrap();
+        assert!(matches!(
+            unsafe { toku_compact_copy(c_path.as_ptr(), c_copy.as_ptr()) },
+            TokuStatus::Ok
+        ));
+        assert!(matches!(
+            unsafe { toku_normalize_library(c_path.as_ptr()) },
+            TokuStatus::Ok
+        ));
+
+        let mut json: *mut c_char = std::ptr::null_mut();
+        assert!(matches!(
+            unsafe { toku_inspect_library(c_copy.as_ptr(), &mut json) },
+            TokuStatus::Ok
+        ));
+        let report: serde_json::Value =
+            serde_json::from_str(unsafe { CStr::from_ptr(json) }.to_str().unwrap()).unwrap();
+        unsafe { toku_free_string(json) };
+        assert_eq!(report["is_toku_library"], true);
+        assert_eq!(report["counts"]["books"], 1);
+        assert_eq!(report["integrity_problems"].as_array().unwrap().len(), 0);
+
+        let mut reopened: *mut TokuDb = std::ptr::null_mut();
+        assert!(matches!(
+            unsafe { toku_open_existing(c_copy.as_ptr(), &mut reopened) },
+            TokuStatus::Ok
+        ));
+        unsafe { toku_close(reopened) };
     }
 
     #[test]

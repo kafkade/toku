@@ -3,6 +3,7 @@ mod backfill;
 pub mod crypt_migrate;
 mod database;
 mod error;
+mod library_check;
 mod library_io;
 mod merge;
 mod repo;
@@ -14,6 +15,10 @@ pub use database::Database;
 #[cfg(feature = "sqlcipher")]
 pub use database::{process_db_key, set_process_db_key};
 pub use error::DbError;
+pub use library_check::{
+    LIBRARY_COUNT_TABLES, LibraryInspection, MIN_MOVABLE_SCHEMA_VERSION, compact_copy,
+    current_schema_version, inspect_library, normalize_to_single_file,
+};
 pub use library_io::{LibraryIo, RestoreMode, RestoreResult};
 pub use merge::MergeEngine;
 pub use repo::{

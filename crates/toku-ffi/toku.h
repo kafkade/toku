@@ -93,6 +93,49 @@ const char *toku_last_error(void);
 enum TokuStatus toku_open(const char *path, struct TokuDb **out);
 
 /**
+ * Open an **existing** Toku database at `path` and run migrations. Unlike `toku_open`, a
+ * missing file is never created: it fails with `TokuStatus::ErrorNotFound`. Use it wherever a
+ * library is expected to exist, so it is never silently replaced by an empty one.
+ *
+ * # Safety
+ * - `path` must be a valid NUL-terminated UTF-8 string.
+ * - `out` must be a valid pointer to a `*mut TokuDb`.
+ */
+enum TokuStatus toku_open_existing(const char *path, struct TokuDb **out);
+
+/**
+ * Inspect the library file at `path` read-only, without migrations, and write a JSON report
+ * to `*out_json`: `is_toku_library`, `schema_version`, `current_schema_version`,
+ * `integrity_problems`, `foreign_key_violations`, `counts` (table → rows). A missing file
+ * fails with `TokuStatus::ErrorNotFound` and is not created. Free the JSON with
+ * `toku_free_string`.
+ *
+ * # Safety
+ * - `path` must be a valid NUL-terminated UTF-8 string.
+ * - `out_json` must be a valid pointer to a `*mut c_char`.
+ */
+enum TokuStatus toku_inspect_library(const char *path, char **out_json);
+
+/**
+ * Write a consistent, self-contained copy of the library at `src` to `dst` (`VACUUM INTO`),
+ * replaying a `-wal` next to `src` first. `src` must be a private copy the caller owns; `dst`
+ * must not exist.
+ *
+ * # Safety
+ * - `src` and `dst` must be valid NUL-terminated UTF-8 strings.
+ */
+enum TokuStatus toku_compact_copy(const char *src, const char *dst);
+
+/**
+ * Fold the WAL of a **closed** library into its main file and switch it to a single file, so
+ * it can be moved with one rename. Never creates a file.
+ *
+ * # Safety
+ * - `path` must be a valid NUL-terminated UTF-8 string.
+ */
+enum TokuStatus toku_normalize_library(const char *path);
+
+/**
  * Open (or create) an **encrypted** Toku database at `path`, unlocking it with
  * a raw 256-bit key.
  *

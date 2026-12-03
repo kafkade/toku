@@ -17,6 +17,10 @@ struct TokuCommands: Commands {
             }
             .keyboardShortcut("i", modifiers: .command)
 
+            Button("Bring Library from Earlier toku App…") {
+                NotificationCenter.default.post(name: .tokuBringEarlierLibrary, object: nil)
+            }
+
             Divider()
 
             Button("Refresh Library") {
@@ -33,4 +37,5 @@ extension Notification.Name {
     static let tokuAddBook = Notification.Name("tokuAddBook")
     static let tokuImport = Notification.Name("tokuImport")
     static let tokuRefresh = Notification.Name("tokuRefresh")
+    static let tokuBringEarlierLibrary = Notification.Name("tokuBringEarlierLibrary")
 }

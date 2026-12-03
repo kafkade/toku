@@ -10,7 +10,28 @@ struct ContentView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
-        if let errorMessage = appState.errorMessage {
+        root
+            .onReceive(NotificationCenter.default.publisher(for: .tokuBringEarlierLibrary)) { _ in
+                appState.returnToLegacyMigrationChoice()
+            }
+            .alert(
+                "Can't bring the earlier library",
+                isPresented: Binding(
+                    get: { appState.legacyMigrationNotice != nil },
+                    set: { if !$0 { appState.legacyMigrationNotice = nil } }
+                )
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(appState.legacyMigrationNotice ?? "")
+            }
+    }
+
+    @ViewBuilder
+    private var root: some View {
+        if case .chooseLegacyMigration(let reason) = appState.launchState {
+            LegacyMigrationView(reason: reason)
+        } else if let errorMessage = appState.errorMessage {
             VStack(spacing: 16) {
                 Image(systemName: "exclamationmark.triangle")
                     .font(.largeTitle)
@@ -19,6 +40,9 @@ struct ContentView: View {
                     .font(.headline)
                 Text(errorMessage)
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button("Try Again") { appState.launch() }
+                    .accessibilityIdentifier("launch.retry")
             }
             .padding()
         } else {

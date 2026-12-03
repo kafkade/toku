@@ -12,6 +12,13 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Active crates of the iPhone + Mac alpha (docs/release-alpha.md, "containment"). Gating
+  # Rust jobs build, test, and lint exactly these. Keep in sync with `default-members` in
+  # Cargo.toml (`--workspace` ignores default-members, so the set is passed explicitly).
+  # The CLI developer tool and the dormant crates build in the non-gating `devtool` job.
+  ACTIVE_PACKAGES: >-
+    -p toku-core -p toku-db -p toku-import -p toku-meta -p toku-export
+    -p toku-sync-client -p toku-ffi
 
 jobs:
   # ── Change detection ──────────────────────────────────────────────────────────
@@ -35,6 +42,8 @@ jobs:
             rust:
               - 'crates/**'
               - 'Cargo.*'
+              - 'deny.toml'
+              - '.github/workflows/validate.yml'
             docs:
               - '**/*.md'
               - '.markdownlint*'
@@ -59,7 +68,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace
+      - run: | # ACTIVE_PACKAGES is split into -p flags on purpose
+          # shellcheck disable=SC2086
+          cargo test $ACTIVE_PACKAGES
+        shell: bash
 
   clippy:
     name: Clippy
@@ -72,7 +84,9 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: | # ACTIVE_PACKAGES is split into -p flags on purpose
+          # shellcheck disable=SC2086
+          cargo clippy $ACTIVE_PACKAGES --all-targets -- -D warnings
 
   fmt:
     name: Formatting
@@ -84,6 +98,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
+      # Workspace-wide on purpose: cheap, and keeps dormant code formatted for a later revival.
       - run: cargo fmt --all -- --check
 
   msrv:
@@ -97,8 +112,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: msrv
-      - run: cargo check --workspace
+      - run: | # ACTIVE_PACKAGES is split into -p flags on purpose
+          # shellcheck disable=SC2086
+          cargo check $ACTIVE_PACKAGES
 
+  # Audits the shipped dependency graph only: toku-ffi (the app's XCFramework) with its
+  # `sqlcipher` feature, Apple targets, no dev-dependencies (see deny.toml). Dormant crates
+  # and the CLI are covered by the weekly whole-lockfile audit (audit.yml) and #240.
   audit:
     name: Security audit
     needs: changes
@@ -106,17 +126,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: rustsec/audit-check@v2
+      - uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          # Transitive DoS advisories in `quick-xml`, reachable only through
-          # toku-desktop's Tauri stack (plist / tauri-winrt-notification). No
-          # in-range upgrade exists yet (fixed in quick-xml >= 0.41.0, but the
-          # intermediate crates pin ^0.37 / ^0.39). Mirrors .cargo/audit.toml;
-          # remove both once the Tauri chain adopts quick-xml 0.41. See #160.
-          # RUSTSEC-2026-0502: sqlcipher-src (opt-in `sqlcipher` builds only);
-          # blocked on refinery supporting rusqlite >= 0.42. See #291.
-          ignore: RUSTSEC-2026-0194,RUSTSEC-2026-0195,RUSTSEC-2026-0502
+          manifest-path: crates/toku-ffi/Cargo.toml
+          arguments: --locked
+          command: check advisories
 
   # ── Documentation ─────────────────────────────────────────────────────────────
 
@@ -205,6 +219,25 @@ jobs:
       # CommonCrypto backend is covered by the Apple job's TokuKit tests).
       - run: cargo clippy -p toku-db --features sqlcipher-vendored-openssl --all-targets -- -D warnings
       - run: cargo test -p toku-db --features sqlcipher-vendored-openssl
+
+  # ── CLI developer tool and dormant crates (non-gating) ──────────────────────
+  # The CLI is an unreleased developer tool (OD-1) and must keep compiling; it pulls in the
+  # dormant toku-web and toku-files. The dormant relay (toku-sync) is type-checked.
+  # toku-desktop is not built (Windows-only Tauri deps). Deliberately NOT in `validate.needs`:
+  # a failure here is visible on the PR but never blocks merging.
+  devtool:
+    name: CLI and dormant crates (non-gating)
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: devtool
+      - run: cargo build -p toku-cli
+      - run: cargo check -p toku-sync
 
   # ── Summary gate ──────────────────────────────────────────────────────────────
   # Single required status check for branch protection. Downstream jobs may be

@@ -43,15 +43,11 @@ struct ContentView: View {
             switch iPadSelection {
             case .library:
                 if let vm = appState.libraryVM {
-                    LibraryGridView(viewModel: vm, ffi: appState.ffi)
-                }
-            case .search:
-                if let vm = appState.libraryVM {
-                    SearchView(viewModel: vm, ffi: appState.ffi)
+                    LibraryView(viewModel: vm, ffi: appState.ffi, selection: $selectedBookID)
                 }
             case .stats:
                 if let vm = appState.statsVM {
-                    StatsGlanceView(viewModel: vm)
+                    StatsView(viewModel: vm)
                 }
             case .importBooks:
                 if let vm = appState.importVM {
@@ -83,8 +79,6 @@ struct ContentView: View {
             Section("Library") {
                 Label("All Books", systemImage: "books.vertical")
                     .tag(SidebarItem.library)
-                Label("Search", systemImage: "magnifyingglass")
-                    .tag(SidebarItem.search)
             }
 
             Section("Insights") {
@@ -145,7 +139,6 @@ struct ContentView: View {
 /// Sidebar navigation items for iPad.
 enum SidebarItem: String, Identifiable, CaseIterable {
     case library = "Library"
-    case search = "Search"
     case stats = "Statistics"
     case importBooks = "Import"
     case sync = "Sync"
@@ -187,15 +180,7 @@ private struct PhoneTabsContent: View {
             Tab("Library", systemImage: "books.vertical") {
                 NavigationStack {
                     if let vm = appState.libraryVM {
-                        LibraryGridView(viewModel: vm, ffi: appState.ffi)
-                    }
-                }
-            }
-
-            Tab("Search", systemImage: "magnifyingglass") {
-                NavigationStack {
-                    if let vm = appState.libraryVM {
-                        SearchView(viewModel: vm, ffi: appState.ffi)
+                        LibraryView(viewModel: vm, ffi: appState.ffi)
                     }
                 }
             }
@@ -203,7 +188,7 @@ private struct PhoneTabsContent: View {
             Tab("Stats", systemImage: "chart.bar") {
                 NavigationStack {
                     if let vm = appState.statsVM {
-                        StatsGlanceView(viewModel: vm)
+                        StatsView(viewModel: vm)
                     }
                 }
             }

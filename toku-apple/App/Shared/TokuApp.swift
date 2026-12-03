@@ -96,6 +96,12 @@ final class AppState: ObservableObject {
             return
         }
         #endif
+        #if DEBUG
+        if let failure = seedDemoLibraryIfRequested() {
+            errorMessage = failure
+            return
+        }
+        #endif
         if FileManager.default.fileExists(atPath: AppState.databasePath(in: dataDirectory)) {
             openLibrary(create: false)
         } else if FileManager.default.fileExists(atPath: initializedMarkerURL.path) {
@@ -141,8 +147,10 @@ final class AppState: ObservableObject {
             self.statsVM = StatsViewModel(ffi: ffi)
             // App state owns the post-import refresh so it happens even if the
             // import screen has been left.
-            self.importVM = ImportViewModel(ffi: ffi, onLibraryChanged: { [weak libraryVM] in
+            let statsVM = self.statsVM
+            self.importVM = ImportViewModel(ffi: ffi, onLibraryChanged: { [weak libraryVM, weak statsVM] in
                 libraryVM?.loadBooks()
+                statsVM?.loadStats()
             })
             self.syncVM = SyncViewModel(ffi: ffi)
             self.errorMessage = nil
@@ -336,6 +344,39 @@ final class AppState: ObservableObject {
     /// directory. Debug builds only; UI tests use it to launch against an empty,
     /// throwaway library.
     nonisolated static let dataDirectoryEnvironmentKey = "TOKU_DATA_DIR"
+
+    #if DEBUG
+    /// Environment variable (Debug builds) that seeds the shared demo fixture into a new
+    /// library: `TOKU_FIXTURE=demo`. Only together with a bare-name `TOKU_DATA_DIR` (a folder in
+    /// the app's own temporary directory), only when that library doesn't exist yet; never the
+    /// real library, never on relaunch. UI tests use it.
+    nonisolated static let fixtureEnvironmentKey = "TOKU_FIXTURE"
+
+    /// Seed the demo library if requested; returns an error message on failure.
+    private func seedDemoLibraryIfRequested() -> String? {
+        let env = ProcessInfo.processInfo.environment
+        // Only a single "toku-uitest-…" folder directly in the app's temporary directory.
+        let temp = FileManager.default.temporaryDirectory.standardizedFileURL
+        guard env[Self.fixtureEnvironmentKey] == "demo",
+            let override = env[Self.dataDirectoryEnvironmentKey],
+            override.hasPrefix("toku-uitest-"), !override.contains("/"),
+            !override.contains(".."),
+            dataDirectory.standardizedFileURL
+                == temp.appendingPathComponent(override, isDirectory: true).standardizedFileURL
+        else { return nil }
+        let path = Self.databasePath(in: dataDirectory)
+        // Never reseed: not over a library, nor one that existed before and went missing.
+        guard !FileManager.default.fileExists(atPath: path),
+            !FileManager.default.fileExists(atPath: initializedMarkerURL.path)
+        else { return nil }
+        do {
+            try TokuFFI.createDemoLibrary(atPath: path)
+            return nil
+        } catch {
+            return "Failed to create the demo library: \(error.localizedDescription)"
+        }
+    }
+    #endif
 
     /// `Application Support/com.kafkade.toku/`, which is inside the app container on
     /// iOS and in the sandboxed Mac app.

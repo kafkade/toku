@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The iPhone and Mac library is searchable by title and author (prefix match, accents
+  ignored) and filterable by status, tag, and shelf, including smart shelves; it sorts by
+  title, author, rating, status, pages, or date added and loads large libraries a page at a
+  time. iPhone has a grid and a list, Mac a sortable table and a grid; an empty library offers
+  Goodreads import (#268)
+- Book details show the description, ISBNs and other identifiers, tags, shelves, and the
+  reading history (#268)
+- Statistics show this year's finished books, pages, and books per month, and all-time
+  totals, on iPhone and Mac; `toku stats` prints the same numbers with the same labels
+  (#268)
 - The Mac app moves your library from the earlier toku Mac app on first launch: choose its
   folder, and toku copies the library, checks the copy (integrity and every count), and
   installs it, leaving the original untouched. You can also start with an empty library.
@@ -164,6 +174,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Statistics screen on iPhone and Mac loads again (it couldn't read the statistics), and a
+  book marked Abandoned no longer stops the whole library from loading (#268)
+- Searching for words with quotes, hyphens, or other punctuation no longer fails, and books
+  in libraries created by early versions can be found by author (#268)
+- This year's statistics no longer count a finished book that was later deleted (#268)
 - The iPhone, iPad, Mac, and Apple Watch apps no longer risk a crash or inconsistent reads
   when several screens use the library at the same time, or when the library is closed while
   an operation is still running; such calls now finish safely or report that the library is

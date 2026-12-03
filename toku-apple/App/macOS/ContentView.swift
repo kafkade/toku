@@ -48,47 +48,56 @@ struct ContentView: View {
         } else {
             NavigationSplitView(columnVisibility: $columnVisibility) {
                 SidebarView(selection: $selection)
+                    .navigationSplitViewColumnWidth(min: 160, ideal: 190, max: 260)
             } content: {
-                switch selection {
-                case .library:
-                    if let vm = appState.libraryVM {
-                        LibraryTableView(viewModel: vm, selectedBookID: $selectedBookID)
+                Group {
+                    switch selection {
+                    case .library:
+                        if let vm = appState.libraryVM {
+                            LibraryTableView(
+                                viewModel: vm, selectedBookID: $selectedBookID,
+                                onImport: { selection = .importBooks })
+                        }
+                    case .libraryGrid:
+                        if let vm = appState.libraryVM {
+                            LibraryGridView(
+                                viewModel: vm, selectedBookID: $selectedBookID,
+                                onImport: { selection = .importBooks })
+                        }
+                    case .stats:
+                        if let vm = appState.statsVM {
+                            StatsView(viewModel: vm)
+                        }
+                    case .importBooks:
+                        if let vm = appState.importVM {
+                            GoodreadsImportView(viewModel: vm)
+                        }
+                    case .none:
+                        Text("Select an item from the sidebar")
+                            .foregroundStyle(.secondary)
                     }
-                case .libraryGrid:
-                    if let vm = appState.libraryVM {
-                        LibraryGridView(viewModel: vm, selectedBookID: $selectedBookID)
-                    }
-                case .stats:
-                    if let vm = appState.statsVM {
-                        StatsDashboardView(viewModel: vm)
-                    }
-                case .importBooks:
-                    if let vm = appState.importVM {
-                        GoodreadsImportView(viewModel: vm)
-                    }
-                case .none:
-                    Text("Select an item from the sidebar")
-                        .foregroundStyle(.secondary)
                 }
+                // A fresh window would otherwise give the table only ~200 points.
+                .navigationSplitViewColumnWidth(min: 380, ideal: 600)
             } detail: {
-                if let bookID = selectedBookID, let ffi = appState.ffi {
-                    BookDetailView(bookID: bookID, ffi: ffi)
-                } else {
-                    Text("Select a book to see details")
-                        .foregroundStyle(.secondary)
-                        .frame(minWidth: 250)
+                Group {
+                    if let bookID = selectedBookID, let ffi = appState.ffi {
+                        BookDetailView(bookID: bookID, ffi: ffi)
+                    } else {
+                        Text("Select a book to see details")
+                            .foregroundStyle(.secondary)
+                    }
                 }
+                .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 520)
             }
             .searchable(
                 text: Binding(
                     get: { appState.libraryVM?.searchText ?? "" },
-                    set: { newValue in
-                        appState.libraryVM?.searchText = newValue
-                        appState.libraryVM?.loadBooks()
-                    }
+                    // The view model debounces and queries.
+                    set: { appState.libraryVM?.searchText = $0 }
                 ),
                 placement: .toolbar,
-                prompt: "Search books..."
+                prompt: "Title or author"
             )
             .task {
                 appState.performLaunchSync()

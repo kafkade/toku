@@ -82,8 +82,17 @@ pub struct ReadingStats {
     pub avg_days_to_finish: Option<f64>,
     /// Weighted reading speed in pages per hour, or `None` if no session data.
     pub reading_speed_pages_per_hour: Option<f64>,
-    /// Books finished per month. When scoped to a year, contains all 12 months.
+    /// Finishes per month (UTC), from the first to the last month with a finish in scope
+    /// (gaps filled with zero). Only finishes of books in the library count, so the counts
+    /// add up to `period_finishes`.
     pub monthly_finished: Vec<MonthlyFinished>,
+    /// Dated finishes in scope (UTC year when scoped to a year, otherwise all time): finished
+    /// reading sessions of books in the library. A reread counts each time. Books marked read
+    /// without a finish date (for example imported history) are not included; see `books_read`.
+    pub period_finishes: usize,
+    /// Pages of the books behind `period_finishes`, one book's page count per finish (books
+    /// without a page count add nothing).
+    pub period_finished_pages: i64,
     pub shortest_book: Option<BookStat>,
     pub longest_book: Option<BookStat>,
     /// Mood tag distribution per month (populated only with `--mood-trends`).
@@ -254,8 +263,21 @@ pub fn compute_stats(input: StatsInput<'_>) -> ReadingStats {
     // Reading speed (weighted pages/hour)
     let reading_speed_pages_per_hour = compute_reading_speed(sessions);
 
-    // Monthly finished books
-    let monthly_finished = compute_monthly_finished(&finished_sessions);
+    // Dated finishes of books in the library (sessions of deleted books are ignored here).
+    let pages_by_book: HashMap<uuid::Uuid, Option<i32>> =
+        books.iter().map(|b| (b.id, b.page_count)).collect();
+    let library_finishes: Vec<&ReadingSession> = finished_sessions
+        .iter()
+        .copied()
+        .filter(|s| pages_by_book.contains_key(&s.book_id))
+        .collect();
+    let period_finishes = library_finishes.len();
+    let period_finished_pages: i64 = library_finishes
+        .iter()
+        .filter_map(|s| pages_by_book.get(&s.book_id).copied().flatten())
+        .map(i64::from)
+        .sum();
+    let monthly_finished = compute_monthly_finished(&library_finishes);
 
     // Shortest / longest book (all books in scope with page_count > 0)
     let books_with_pages: Vec<&Book> = books
@@ -302,6 +324,8 @@ pub fn compute_stats(input: StatsInput<'_>) -> ReadingStats {
         avg_days_to_finish,
         reading_speed_pages_per_hour,
         monthly_finished,
+        period_finishes,
+        period_finished_pages,
         shortest_book,
         longest_book,
         mood_trends,
@@ -629,6 +653,98 @@ mod tests {
         assert!(stats.monthly_finished.is_empty());
         assert!(stats.shortest_book.is_none());
         assert!(stats.longest_book.is_none());
+    }
+
+    fn at(s: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+
+    #[test]
+    fn period_finishes_count_rereads_and_skip_deleted_books() {
+        let mut dune = make_book("Dune", ReadingStatus::Read, BookFormat::Physical);
+        dune.page_count = Some(600);
+        let mut short = make_book("Short", ReadingStatus::Read, BookFormat::Ebook);
+        short.page_count = None;
+        let deleted_id = Uuid::now_v7();
+        let books = [dune.clone(), short.clone()];
+        let sessions = [
+            make_session(
+                dune.id,
+                at("2026-01-02T00:00:00Z"),
+                Some(at("2026-01-20T00:00:00Z")),
+            ),
+            make_session(
+                dune.id,
+                at("2026-03-01T00:00:00Z"),
+                Some(at("2026-03-10T00:00:00Z")),
+            ),
+            make_session(
+                short.id,
+                at("2026-03-01T00:00:00Z"),
+                Some(at("2026-03-02T00:00:00Z")),
+            ),
+            make_session(short.id, at("2026-04-01T00:00:00Z"), None),
+            make_session(
+                deleted_id,
+                at("2026-05-01T00:00:00Z"),
+                Some(at("2026-05-02T00:00:00Z")),
+            ),
+        ];
+        let input = StatsInput {
+            books: &books,
+            sessions: &sessions,
+            ..empty_input(at("2026-06-01T00:00:00Z"))
+        };
+        let stats = compute_stats(input);
+        assert_eq!(
+            stats.period_finishes, 3,
+            "a reread counts twice; deleted book ignored"
+        );
+        assert_eq!(stats.period_finished_pages, 1200);
+        let months: Vec<(u32, usize)> = stats
+            .monthly_finished
+            .iter()
+            .map(|m| (m.month, m.count))
+            .collect();
+        assert_eq!(months, vec![(1, 1), (2, 0), (3, 2)]);
+        assert_eq!(
+            stats
+                .monthly_finished
+                .iter()
+                .map(|m| m.count)
+                .sum::<usize>(),
+            stats.period_finishes
+        );
+        assert_eq!(stats.books_read, 2, "status-based count is unchanged");
+    }
+
+    #[test]
+    fn monthly_finishes_use_utc_month_boundaries() {
+        let book = make_book("B", ReadingStatus::Read, BookFormat::Physical);
+        let books = [book.clone()];
+        let sessions = [
+            make_session(
+                book.id,
+                at("2025-12-01T00:00:00Z"),
+                Some(at("2025-12-31T23:59:59Z")),
+            ),
+            make_session(
+                book.id,
+                at("2025-12-01T00:00:00Z"),
+                Some(at("2026-01-01T00:00:00Z")),
+            ),
+        ];
+        let stats = compute_stats(StatsInput {
+            books: &books,
+            sessions: &sessions,
+            ..empty_input(at("2026-02-01T00:00:00Z"))
+        });
+        let months: Vec<(i32, u32, usize)> = stats
+            .monthly_finished
+            .iter()
+            .map(|m| (m.year, m.month, m.count))
+            .collect();
+        assert_eq!(months, vec![(2025, 12, 1), (2026, 1, 1)]);
     }
 
     #[test]

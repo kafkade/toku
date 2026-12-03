@@ -30,13 +30,16 @@ struct SidebarView: View {
         List(selection: $selection) {
             Section("Library") {
                 Label("All Books", systemImage: SidebarItem.library.systemImage)
+                    .accessibilityIdentifier("sidebar.library")
                     .tag(SidebarItem.library)
                 Label("Grid View", systemImage: SidebarItem.libraryGrid.systemImage)
+                    .accessibilityIdentifier("sidebar.grid")
                     .tag(SidebarItem.libraryGrid)
             }
 
             Section("Insights") {
                 Label("Statistics", systemImage: SidebarItem.stats.systemImage)
+                    .accessibilityIdentifier("sidebar.stats")
                     .tag(SidebarItem.stats)
             }
 

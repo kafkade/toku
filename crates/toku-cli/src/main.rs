@@ -4238,6 +4238,8 @@ fn cmd_stats(
             println!("books_want_to_read,{}", stats.books_want_to_read);
             println!("books_abandoned,{}", stats.books_abandoned);
             println!("total_pages_read,{}", stats.total_pages_read);
+            println!("period_finishes,{}", stats.period_finishes);
+            println!("period_finished_pages,{}", stats.period_finished_pages);
             println!(
                 "average_rating,{}",
                 stats
@@ -4304,7 +4306,17 @@ fn cmd_stats(
             println!("\n{header}\n");
 
             // --- Library overview ---
-            println!("  Books read:        {:>5}", stats.books_read);
+            // Same numbers and labels as the app's Statistics screen (R-10).
+            let finished_label = match year {
+                Some(y) => format!("Finished in {y}:"),
+                None => "Finishes with dates:".to_string(),
+            };
+            println!(
+                "  {finished_label:<19}{:>5} books, {} pages (UTC dates; rereads count each time)",
+                stats.period_finishes,
+                format_number(stats.period_finished_pages)
+            );
+            println!("  Marked read:       {:>5}", stats.books_read);
             println!("  Currently reading: {:>5}", stats.books_reading);
             println!("  Want to read:      {:>5}", stats.books_want_to_read);
             println!("  Abandoned:         {:>5}", stats.books_abandoned);
@@ -4312,7 +4324,7 @@ fn cmd_stats(
 
             // --- Reading metrics ---
             println!(
-                "  Pages read:        {:>5}",
+                "  Pages (marked read): {:>3}",
                 format_number(stats.total_pages_read)
             );
             println!(

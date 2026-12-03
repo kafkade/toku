@@ -2190,7 +2190,21 @@ fn normalize_title_for_grouping(title: &str, author: &str) -> String {
     }
 }
 
-fn row_to_book(row: &rusqlite::Row<'_>) -> Result<Book, String> {
+/// Recompute `search_text` (title, subtitle, description, author names) for every book.
+pub(crate) fn refresh_all_search_text(conn: &rusqlite::Connection) -> Result<(), DbError> {
+    conn.execute(
+        "UPDATE books SET search_text = TRIM(
+            COALESCE(title, '') || ' ' || COALESCE(subtitle, '') || ' ' ||
+            COALESCE(description, '') || ' ' ||
+            COALESCE((SELECT GROUP_CONCAT(a.name, ' ')
+                      FROM book_authors ba JOIN authors a ON a.id = ba.author_id
+                      WHERE ba.book_id = books.id), ''))",
+        [],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn row_to_book(row: &rusqlite::Row<'_>) -> Result<Book, String> {
     let id_str: String = row.get(0).map_err(|e| e.to_string())?;
     let format_str: String = row.get(7).map_err(|e| e.to_string())?;
     let status_str: String = row.get(11).map_err(|e| e.to_string())?;
@@ -2228,7 +2242,7 @@ fn row_to_book(row: &rusqlite::Row<'_>) -> Result<Book, String> {
     })
 }
 
-fn row_to_reading_progress(row: &rusqlite::Row<'_>) -> Result<ReadingProgress, String> {
+pub(crate) fn row_to_reading_progress(row: &rusqlite::Row<'_>) -> Result<ReadingProgress, String> {
     let id_str: String = row.get(0).map_err(|e| e.to_string())?;
     let book_id_str: String = row.get(1).map_err(|e| e.to_string())?;
     let session_id_str: Option<String> = row.get(2).map_err(|e| e.to_string())?;
@@ -2257,7 +2271,7 @@ fn row_to_reading_progress(row: &rusqlite::Row<'_>) -> Result<ReadingProgress, S
     })
 }
 
-fn row_to_reading_session(row: &rusqlite::Row<'_>) -> Result<ReadingSession, String> {
+pub(crate) fn row_to_reading_session(row: &rusqlite::Row<'_>) -> Result<ReadingSession, String> {
     let id_str: String = row.get(0).map_err(|e| e.to_string())?;
     let book_id_str: String = row.get(1).map_err(|e| e.to_string())?;
     let started_str: String = row.get(2).map_err(|e| e.to_string())?;
@@ -2296,7 +2310,7 @@ fn escape_like_value(value: &str) -> String {
 
 /// Recursively build a SQL WHERE clause from a filter expression tree.
 /// Appends parameterized values to `params` and increments `param_idx`.
-fn build_filter_sql(
+pub(crate) fn build_filter_sql(
     expr: &FilterExpr,
     params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
     param_idx: &mut u32,

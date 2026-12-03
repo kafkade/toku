@@ -1,118 +1,254 @@
 import Foundation
 
-/// ViewModel for the library screen (table and grid views).
+/// The library screen's state: search, filters, sort, and the loaded pages (R-07).
 ///
-/// Manages the book list, search, sorting, and status filtering.
-/// All FFI calls happen on a dedicated serial queue to respect
-/// SQLite's single-thread constraint.
+/// Queries run in Rust (`toku_query_books`), one page at a time, off the main actor. Every
+/// change of input starts a new query generation at once (search text is debounced), and a
+/// response from an older generation is dropped, so the list never shows stale results.
 @MainActor
 public final class LibraryViewModel: ObservableObject {
-    @Published public var books: [Book] = []
-    @Published public var searchText = ""
-    @Published public var sortOrder: SortOrder = .title
-    @Published public var isLoading = false
+    /// Books per page.
+    public static let pageSize = 100
+
+    @Published public var searchText = "" {
+        didSet { if searchText != oldValue { inputsChanged(debounce: true) } }
+    }
+    @Published public var statusFilter: ReadingStatus? {
+        didSet { if statusFilter != oldValue { inputsChanged() } }
+    }
+    @Published public var tagFilter: Tag? {
+        didSet { if tagFilter != oldValue { inputsChanged() } }
+    }
+    @Published public var shelfFilter: Shelf? {
+        didSet { if shelfFilter != oldValue { inputsChanged() } }
+    }
+    @Published public var sort: BookSort = .title {
+        didSet { if sort != oldValue { inputsChanged() } }
+    }
+    @Published public var descending = false {
+        didSet { if descending != oldValue { inputsChanged() } }
+    }
+
+    /// Loaded books (the first pages of the current query).
+    @Published public private(set) var books: [Book] = []
+    /// Books matching the current query across all pages.
+    @Published public private(set) var total = 0
+    /// Whether the search text had searchable words.
+    @Published public private(set) var textApplied = false
+    /// A first page is loading.
+    @Published public private(set) var isLoading = false
+    /// The next page is loading.
+    @Published public private(set) var isLoadingMore = false
+    /// Whether a query has completed at least once (empty states wait for it).
+    @Published public private(set) var hasLoaded = false
+    /// The current query failed.
     @Published public var errorMessage: String?
+    /// An edit (status, rating, progress, delete) failed.
+    @Published public var actionError: String?
+    /// All tags and shelves, for the filter menus.
+    @Published public private(set) var tags: [Tag] = []
+    @Published public private(set) var shelves: [Shelf] = []
 
     private let ffi: TokuFFI
     private let queue = DispatchQueue(label: "dev.toku.library", qos: .userInitiated)
-
-    public enum SortOrder: String, CaseIterable, Identifiable {
-        case title, author, rating, status, dateAdded
-
-        public var id: String { rawValue }
-
-        public var displayName: String {
-            switch self {
-            case .title: return "Title"
-            case .author: return "Author"
-            case .rating: return "Rating"
-            case .status: return "Status"
-            case .dateAdded: return "Date Added"
-            }
-        }
-    }
+    private var generation = 0
+    private var debounce: Task<Void, Never>?
+    /// Offset of the page being fetched, so each next page is requested once.
+    private var pendingOffset: Int?
+    /// The query (and its generation) behind the rows shown; next pages continue exactly it.
+    private var displayed: (generation: Int, query: BookQuery)?
+    /// Whether filters narrowed the rows shown (from the accepted query, not the inputs).
+    @Published private var displayedFiltered = false
+    /// How long search typing settles before querying.
+    var searchDebounce: Duration = .milliseconds(250)
 
     public init(ffi: TokuFFI) {
         self.ffi = ffi
     }
 
-    /// Load all books from the database.
-    public func loadBooks() {
-        isLoading = true
-        errorMessage = nil
+    // MARK: - Derived state
 
+    /// More books exist beyond the loaded pages.
+    public var canLoadMore: Bool { books.count < total }
+
+    /// A filter or search narrows the list.
+    public var hasActiveQuery: Bool {
+        statusFilter != nil || tagFilter != nil || shelfFilter != nil
+            || !searchText.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    /// The library itself is empty (first run): the shown query had no filters and no
+    /// searchable words (punctuation alone doesn't count) and found nothing.
+    public var isLibraryEmpty: Bool {
+        hasLoaded && total == 0 && !displayedFiltered && !textApplied && errorMessage == nil
+    }
+
+    /// The shown query matched nothing because of its filters or search words.
+    public var hasNoResults: Bool {
+        hasLoaded && total == 0 && (displayedFiltered || textApplied) && errorMessage == nil
+    }
+
+    public func clearFilters() {
+        statusFilter = nil
+        tagFilter = nil
+        shelfFilter = nil
+        searchText = ""
+    }
+
+    /// The query for the current inputs at `offset`.
+    public func currentQuery(offset: Int = 0) -> BookQuery {
+        let text = searchText.trimmingCharacters(in: .whitespaces)
+        return BookQuery(
+            text: text.isEmpty ? nil : text, status: statusFilter, tag: tagFilter?.name,
+            tagType: tagFilter?.tagType, shelf: shelfFilter?.name, sort: sort,
+            descending: descending, limit: Self.pageSize, offset: offset)
+    }
+
+    // MARK: - Loading
+
+    /// Reload the first page and the filter menus (after an import, sync, or edit).
+    public func loadBooks() {
+        reload()
+        loadFilters()
+    }
+
+    /// Set the sort key and direction together (one query).
+    public func setSort(_ sort: BookSort, descending: Bool) {
+        guard sort != self.sort || descending != self.descending else { return }
+        batching = true
+        self.sort = sort
+        self.descending = descending
+        batching = false
+        inputsChanged()
+    }
+
+    private var batching = false
+
+    private func inputsChanged(debounce useDebounce: Bool = false) {
+        if batching { return }
+        generation += 1  // Invalidate in-flight responses right away.
+        debounce?.cancel()
+        guard useDebounce else {
+            reload()
+            return
+        }
+        let delay = searchDebounce
+        debounce = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.reload()
+        }
+    }
+
+    /// Load the first page of the current query.
+    public func reload() {
+        debounce?.cancel()
+        generation += 1
+        let gen = generation
+        let query = currentQuery()
+        pendingOffset = nil
+        isLoadingMore = false
+        isLoading = true
+        let ffi = self.ffi
         queue.async { [weak self] in
-            guard let self else { return }
-            do {
-                let result: [Book]
-                if self.searchText.isEmpty {
-                    result = try self.ffi.listBooks()
-                } else {
-                    result = try self.ffi.searchBooks(query: self.searchText)
-                }
-                let sorted = self.sorted(result)
-                Task { @MainActor in
-                    self.books = sorted
-                    self.isLoading = false
-                }
-            } catch {
-                Task { @MainActor in
+            let result = Result { try ffi.queryBooks(query) }
+            Task { @MainActor in
+                guard let self, gen == self.generation else { return }
+                self.isLoading = false
+                self.hasLoaded = true
+                switch result {
+                case .success(let page):
+                    self.books = page.books
+                    self.total = page.total
+                    self.textApplied = page.textApplied
+                    self.displayedFiltered =
+                        query.status != nil || query.tag != nil || query.shelf != nil
+                    self.displayed = (gen, query)
+                    self.errorMessage = nil
+                case .failure(let error):
+                    self.books = []
+                    self.total = 0
+                    self.displayed = nil
                     self.errorMessage = error.localizedDescription
-                    self.isLoading = false
                 }
             }
         }
     }
 
-    /// Delete a book by ID.
-    public func deleteBook(id: String) {
+    /// Load the next page when `book` is one of the last rows shown.
+    public func loadMoreIfNeeded(current book: Book) {
+        guard let index = books.firstIndex(where: { $0.id == book.id }),
+            index >= books.count - 20
+        else { return }
+        loadMore()
+    }
+
+    /// Load the next page of the query that produced the rows shown (once per offset). While
+    /// new input waits for its first page, there is nothing to continue.
+    public func loadMore() {
+        guard !isLoading, canLoadMore, pendingOffset == nil,
+            let displayed, displayed.generation == generation
+        else { return }
+        let offset = books.count
+        let gen = generation
+        var query = displayed.query
+        query.offset = offset
+        pendingOffset = offset
+        isLoadingMore = true
+        let ffi = self.ffi
         queue.async { [weak self] in
-            guard let self else { return }
-            do {
-                try self.ffi.deleteBook(id: id)
-                Task { @MainActor in
-                    self.books.removeAll { $0.id == id }
+            let result = Result { try ffi.queryBooks(query) }
+            Task { @MainActor in
+                guard let self, gen == self.generation, self.pendingOffset == offset else {
+                    return
                 }
-            } catch {
-                Task { @MainActor in
+                self.pendingOffset = nil
+                self.isLoadingMore = false
+                switch result {
+                case .success(let page):
+                    let known = Set(self.books.map(\.id))
+                    self.books += page.books.filter { !known.contains($0.id) }
+                    self.total = page.total
+                    self.errorMessage = nil
+                case .failure(let error):
                     self.errorMessage = error.localizedDescription
                 }
             }
         }
+    }
+
+    /// Load tags and shelves for the filter menus.
+    public func loadFilters() {
+        let ffi = self.ffi
+        queue.async { [weak self] in
+            let tags = (try? ffi.listTags()) ?? []
+            let shelves = (try? ffi.listShelves()) ?? []
+            Task { @MainActor in
+                self?.tags = tags
+                self?.shelves = shelves
+            }
+        }
+    }
+
+    // MARK: - Edits
+
+    /// Delete a book by ID.
+    public func deleteBook(id: String) {
+        write { try $0.deleteBook(id: id) }
     }
 
     /// Update a book's reading status.
     public func updateStatus(id: String, status: ReadingStatus) {
-        queue.async { [weak self] in
-            guard let self else { return }
-            do {
-                try self.ffi.updateBookStatus(id: id, status: status)
-                Task { @MainActor in self.loadBooks() }
-            } catch {
-                Task { @MainActor in
-                    self.errorMessage = error.localizedDescription
-                }
-            }
-        }
+        write { try $0.updateBookStatus(id: id, status: status) }
     }
 
     /// Update a book's rating.
     public func updateRating(id: String, rating: Int?) {
-        queue.async { [weak self] in
-            guard let self else { return }
-            do {
-                try self.ffi.updateBookRating(id: id, rating: rating)
-                Task { @MainActor in self.loadBooks() }
-            } catch {
-                Task { @MainActor in
-                    self.errorMessage = error.localizedDescription
-                }
-            }
-        }
+        write { try $0.updateBookRating(id: id, rating: rating) }
     }
 
     /// Log a reading-progress entry for a book. `completion` runs on the main actor
-    /// after the reload settles. Callers that also want to advance the book's status
+    /// after the write (and, on success, once the reload has started). Callers that also want to advance the book's status
     /// (e.g. to `.reading`) should call `updateStatus` alongside this.
     public func logProgress(
         id: String,
@@ -120,35 +256,27 @@ public final class LibraryViewModel: ObservableObject {
         value: Int,
         completion: (@MainActor () -> Void)? = nil
     ) {
-        queue.async { [weak self] in
-            guard let self else { return }
-            do {
-                try self.ffi.logProgress(id: id, type: type, value: value)
-                Task { @MainActor in
-                    self.loadBooks()
-                    completion?()
-                }
-            } catch {
-                Task { @MainActor in
-                    self.errorMessage = error.localizedDescription
-                    completion?()
-                }
-            }
-        }
+        write({ try $0.logProgress(id: id, type: type, value: value) }, completion: completion)
     }
 
-    private func sorted(_ books: [Book]) -> [Book] {
-        switch sortOrder {
-        case .title:
-            return books.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-        case .author:
-            return books.sorted { $0.authorDisplay.localizedCaseInsensitiveCompare($1.authorDisplay) == .orderedAscending }
-        case .rating:
-            return books.sorted { ($0.rating ?? 0) > ($1.rating ?? 0) }
-        case .status:
-            return books.sorted { $0.status.rawValue < $1.status.rawValue }
-        case .dateAdded:
-            return books // already in insertion order
+    /// Run a write off the main actor, then reload from the first page.
+    private func write(
+        _ body: @escaping @Sendable (TokuFFI) throws -> Void,
+        completion: (@MainActor () -> Void)? = nil
+    ) {
+        let ffi = self.ffi
+        queue.async { [weak self] in
+            let result = Result { try body(ffi) }
+            Task { @MainActor in
+                guard let self else { return }
+                switch result {
+                case .success:
+                    self.loadBooks()
+                case .failure(let error):
+                    self.actionError = error.localizedDescription
+                }
+                completion?()
+            }
         }
     }
 }

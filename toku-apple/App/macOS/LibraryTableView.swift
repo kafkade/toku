@@ -2,11 +2,31 @@ import SwiftUI
 import TokuKit
 import TokuKitUI
 
-/// Multi-column table view for the library with sortable columns.
+extension Book {
+    // Sort keys for the table's column headers; the actual sort runs in Rust.
+    var statusSortKey: String { status.rawValue }
+    var ratingSortKey: Int { rating ?? -1 }
+    var pagesSortKey: Int { pageCount ?? -1 }
+    var addedSortKey: String { createdAt ?? "" }
+}
+
+/// The Mac library table: sortable columns (sorted by the query, across all pages), filters
+/// in the toolbar, and more rows loaded as you scroll (R-07).
 struct LibraryTableView: View {
     @ObservedObject var viewModel: LibraryViewModel
     @Binding var selectedBookID: String?
-    @State private var sortOrder = [KeyPathComparator(\Book.title)]
+    var onImport: () -> Void
+    @State private var sortOrder: [KeyPathComparator<Book>]
+
+    init(
+        viewModel: LibraryViewModel, selectedBookID: Binding<String?>,
+        onImport: @escaping () -> Void
+    ) {
+        self.viewModel = viewModel
+        _selectedBookID = selectedBookID
+        self.onImport = onImport
+        _sortOrder = State(initialValue: [Self.comparator(viewModel.sort, viewModel.descending)])
+    }
 
     var body: some View {
         Table(viewModel.books, selection: $selectedBookID, sortOrder: $sortOrder) {
@@ -20,95 +40,122 @@ struct LibraryTableView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("book.\(book.title)")
+                .onAppear { viewModel.loadMoreIfNeeded(current: book) }
             }
             .width(min: 150, ideal: 250)
 
             TableColumn("Author", value: \.authorDisplay)
                 .width(min: 100, ideal: 180)
 
-            TableColumn("Status") { book in
+            TableColumn("Status", value: \.statusSortKey) { book in
                 Label(book.status.displayName, systemImage: book.status.systemImage)
-                    .foregroundStyle(statusColor(book.status))
+                    .foregroundStyle(book.status.tint)
             }
             .width(min: 80, ideal: 120)
 
-            TableColumn("Rating") { book in
+            TableColumn("Rating", value: \.ratingSortKey) { book in
                 if let stars = book.starRating {
                     StarRatingView(rating: stars)
                 } else {
-                    Text("—")
-                        .foregroundStyle(.tertiary)
+                    Text("—").foregroundStyle(.tertiary)
                 }
             }
             .width(min: 80, ideal: 100)
 
-            TableColumn("Format") { book in
-                Text(book.format.displayName)
-                    .foregroundStyle(.secondary)
-            }
-            .width(min: 60, ideal: 80)
-
-            TableColumn("Pages") { book in
+            TableColumn("Pages", value: \.pagesSortKey) { book in
                 if let pages = book.pageCount {
-                    Text("\(pages)")
-                        .monospacedDigit()
+                    Text("\(pages)").monospacedDigit()
                 } else {
-                    Text("—")
-                        .foregroundStyle(.tertiary)
+                    Text("—").foregroundStyle(.tertiary)
                 }
             }
             .width(min: 50, ideal: 60)
+
+            TableColumn("Added", value: \.addedSortKey) { book in
+                Text(book.createdAt.map { String($0.prefix(10)) } ?? "—")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            .width(min: 80, ideal: 90)
         }
-        .onChange(of: sortOrder) { _, _ in
-            viewModel.books.sort(using: sortOrder)
+        .onChange(of: sortOrder) { _, order in
+            guard let first = order.first else { return }
+            viewModel.setSort(Self.sort(for: first.keyPath), descending: first.order == .reverse)
         }
+        // Keep the column header in step when the sort changes elsewhere (grid menu).
+        .onChange(of: viewModel.sort) { _, _ in syncHeader() }
+        .onChange(of: viewModel.descending) { _, _ in syncHeader() }
+        .libraryActionAlert(viewModel)
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first {
+                Menu("Status") {
+                    ForEach(ReadingStatus.allCases) { status in
+                        Button(status.displayName) { viewModel.updateStatus(id: id, status: status) }
+                    }
+                }
+                Divider()
                 Button("Delete Book", role: .destructive) {
                     viewModel.deleteBook(id: id)
                 }
             }
         }
-        .overlay {
-            if viewModel.isLoading {
-                ProgressView("Loading…")
-            } else if viewModel.books.isEmpty {
-                ContentUnavailableView(
-                    "No Books",
-                    systemImage: "books.vertical",
-                    description: Text(viewModel.searchText.isEmpty
-                        ? "Add books to get started."
-                        : "No results for \"\(viewModel.searchText)\".")
-                )
-            }
+        .overlay { LibraryEmptyState(viewModel: viewModel, firstRunActions: AnyView(firstRunActions)) }
+        .safeAreaInset(edge: .top) { filtersBar }
+        .safeAreaInset(edge: .bottom) {
+            if viewModel.canLoadMore { LoadMoreFooter(viewModel: viewModel).background(.bar) }
         }
         .navigationTitle("Library")
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    ForEach(LibraryViewModel.SortOrder.allCases) { order in
-                        Button(order.displayName) {
-                            viewModel.sortOrder = order
-                            viewModel.loadBooks()
-                        }
-                    }
-                } label: {
-                    Label("Sort", systemImage: "arrow.up.arrow.down")
-                }
+            ToolbarItemGroup(placement: .primaryAction) {
+                LibraryFilterMenu(viewModel: viewModel)
             }
         }
         .onAppear {
-            viewModel.loadBooks()
+            if !viewModel.hasLoaded { viewModel.loadBooks() }
         }
     }
 
-    private func statusColor(_ status: ReadingStatus) -> Color {
-        switch status {
-        case .wantToRead: return .blue
-        case .reading: return .green
-        case .read: return .secondary
-        case .onHold: return .orange
-        case .didNotFinish: return .red
+    private var filtersBar: some View {
+        ActiveFiltersBar(viewModel: viewModel)
+            .padding(.horizontal)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.bar)
+    }
+
+    private var firstRunActions: some View {
+        Button("Import from Goodreads…", action: onImport)
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("library.firstRun.import")
+    }
+
+    private func syncHeader() {
+        let wanted = Self.comparator(viewModel.sort, viewModel.descending)
+        if sortOrder.first != wanted { sortOrder = [wanted] }
+    }
+
+    private static func comparator(_ sort: BookSort, _ descending: Bool) -> KeyPathComparator<Book> {
+        let order: SortOrder = descending ? .reverse : .forward
+        switch sort {
+        case .title: return KeyPathComparator(\Book.title, order: order)
+        case .author: return KeyPathComparator(\Book.authorDisplay, order: order)
+        case .status: return KeyPathComparator(\Book.statusSortKey, order: order)
+        case .rating: return KeyPathComparator(\Book.ratingSortKey, order: order)
+        case .pages: return KeyPathComparator(\Book.pagesSortKey, order: order)
+        case .dateAdded: return KeyPathComparator(\Book.addedSortKey, order: order)
+        }
+    }
+
+    private static func sort(for keyPath: PartialKeyPath<Book>) -> BookSort {
+        switch keyPath {
+        case \Book.authorDisplay: return .author
+        case \Book.statusSortKey: return .status
+        case \Book.ratingSortKey: return .rating
+        case \Book.pagesSortKey: return .pages
+        case \Book.addedSortKey: return .dateAdded
+        default: return .title
         }
     }
 }

@@ -3,8 +3,10 @@ mod backfill;
 pub mod crypt_migrate;
 mod database;
 mod error;
+pub mod fixtures;
 mod library_check;
 mod library_io;
+mod library_query;
 mod merge;
 mod repo;
 mod snapshot;
@@ -20,6 +22,11 @@ pub use library_check::{
     current_schema_version, inspect_library, normalize_to_single_file,
 };
 pub use library_io::{LibraryIo, RestoreMode, RestoreResult};
+pub use library_query::{
+    BookDetail, BookListItem, BookPage, BookQuery, BookSort, BookTag, Contributor,
+    DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, ProgressEntry, SessionEntry, ShelfSummary, book_detail,
+    fts_expression, list_shelves_with_counts, query_books,
+};
 pub use merge::MergeEngine;
 pub use repo::{
     BookRepository, book_op_fields, progress_op_fields, session_op_fields, tag_op_fields,

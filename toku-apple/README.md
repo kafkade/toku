@@ -12,13 +12,13 @@ SwiftUI views → TokuKit view models → TokuFFI (Swift) → TokuFFI.xcframewor
 | Path | What |
 |---|---|
 | `project.yml` | XcodeGen spec (the `.xcodeproj` is generated, not committed) |
-| `App/Shared/` | App entry point, `AppState`, book detail, progress sheet — both platforms |
-| `App/iOS/` | iPhone/iPad navigation (tabs, split view), search, barcode scanner, stats glance |
-| `App/macOS/` | Mac sidebar, library table and grid, stats dashboard, menu commands |
+| `App/Shared/` | App entry point, `AppState`, library components, book detail, statistics, progress sheet — both platforms |
+| `App/iOS/` | iPhone/iPad navigation (tabs, split view), library grid/list, barcode scanner |
+| `App/macOS/` | Mac sidebar, library table and grid, menu commands |
 | `App/*.entitlements` | Per-platform entitlements (see [Signing](#signing)) |
 | `TokuKit/` | Swift package: `TokuKit` (FFI wrapper, models, view models), `TokuKitUI` (shared views) |
 | `Tests/TokuTests/` | App unit tests (library location, `AppState`, earlier-library migration) |
-| `Tests/TokuUITests/` | Launch smoke tests (fresh library; Mac first-launch choice) |
+| `Tests/TokuUITests/` | Launch smoke tests; browse, search, filter, detail, and statistics on the demo fixture |
 | `build-xcframework.sh` | Builds `build/TokuFFI.xcframework` (git-ignored) |
 | `TokuWatch*/` | **Dormant** watchOS app sources (`DORMANT.md`); not in the project or CI (see below) |
 
@@ -57,7 +57,25 @@ container (iOS; sandboxed Mac app). On iOS the folder uses
 `completeUntilFirstUserAuthentication` file protection. Debug builds accept
 `TOKU_DATA_DIR` (an absolute path, or a name resolved in the app's temporary
 directory) to use another library; the UI tests use it (`TOKU_OFFER_LEGACY_MIGRATION=1`
-keeps the Mac's earlier-library offer on with an override).
+keeps the Mac's earlier-library offer on with an override). With a bare-name
+`TOKU_DATA_DIR`, Debug builds also accept `TOKU_FIXTURE=demo`, which seeds the shared demo
+library (`crates/toku-db/src/fixtures.rs`) into that new, empty folder; it never touches an
+existing library.
+
+## Library and statistics (R-07, R-10)
+
+- **Library** (iPhone grid or list; Mac table or grid): full-text search over titles,
+  subtitles, descriptions, and authors (prefix match), filters by status, tag, and shelf
+  (regular or smart), and sort by title, author, rating, status, pages, or date added. The
+  query runs in Rust (`toku_query_books`) one page of 100 at a time; more load as you scroll.
+  An empty library offers Goodreads import (and ISBN scanning on iPhone).
+- **Book detail**: metadata, description, identifiers (ISBN, Goodreads, Calibre), tags,
+  shelves, reading sessions, and recent progress (`toku_get_book_detail`). Covers are a
+  generated placeholder until #267.
+- **Statistics**: *This year* shows dated finishes (UTC; a reread counts each time), their
+  pages, and books per month; *All time* shows books marked Read and their pages, plus all
+  dated finishes. These are the same numbers `toku stats` prints for the same library. Books
+  imported without a read date count only in *All time* until read dates are imported (#293).
 
 ## Moving the earlier Mac library (R-14)
 

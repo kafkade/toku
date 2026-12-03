@@ -744,13 +744,6 @@ struct FfiTag {
 }
 
 #[derive(Serialize)]
-struct FfiShelf {
-    name: String,
-    is_smart: bool,
-    book_count: usize,
-}
-
-#[derive(Serialize)]
 struct FfiImportReport {
     dry_run: bool,
     total_rows: usize,
@@ -1135,6 +1128,136 @@ pub unsafe extern "C" fn toku_search_books(
     }))
 }
 
+/// Query one page of the library: search text, filters, sort, and paging, as JSON.
+///
+/// `query_json` is a `BookQuery` object (every field optional): `text`, `status`, `tag`,
+/// `tag_type`, `shelf`, `sort` (`title`, `author`, `rating`, `status`, `pages`, `date_added`),
+/// `descending`, `limit` (default 100, max 500), `offset`. The result is a `BookPage`:
+/// `total`, `offset`, `books`, `text_applied`. Free it with `toku_free_string`.
+///
+/// # Safety
+/// - `db` must be a valid handle from `toku_open`.
+/// - `query_json` must be a valid NUL-terminated UTF-8 string.
+/// - `out_json` must be a valid pointer to a `*mut c_char`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn toku_query_books(
+    db: *mut TokuDb,
+    query_json: *const c_char,
+    out_json: *mut *mut c_char,
+) -> TokuStatus {
+    ffi_guard(AssertUnwindSafe(|| {
+        clear_last_error();
+        if db.is_null() || out_json.is_null() {
+            set_last_error("null db or out_json pointer");
+            return TokuStatus::ErrorNullPointer;
+        }
+        let query_str = match unsafe { cstr_to_str(query_json) } {
+            Ok(s) => s,
+            Err(st) => return st,
+        };
+        let query: toku_db::BookQuery = match serde_json::from_str(query_str) {
+            Ok(q) => q,
+            Err(e) => {
+                set_last_error(&format!("invalid query: {e}"));
+                return TokuStatus::ErrorDb;
+            }
+        };
+        acquire_db!(db => handle);
+        match toku_db::query_books(handle, &query) {
+            Ok(page) => write_json(&page, out_json),
+            Err(e) => {
+                set_last_error(&format!("query failed: {e}"));
+                TokuStatus::ErrorDb
+            }
+        }
+    }))
+}
+
+/// Everything the book screen shows, as JSON: the book's list fields plus `description`,
+/// `duration_minutes`, `contributors` (name, role), `isbns`, `goodreads_id`, `calibre_id`,
+/// `tags` (name, tag_type), `shelves`, `sessions` (newest first), and `recent_progress`
+/// (newest first, at most 200). `ErrorNotFound` for an unknown or deleted book.
+///
+/// # Safety
+/// - `db` must be a valid handle from `toku_open`.
+/// - `id` must be a valid NUL-terminated UUID string.
+/// - `out_json` must be a valid pointer to a `*mut c_char`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn toku_get_book_detail(
+    db: *mut TokuDb,
+    id: *const c_char,
+    out_json: *mut *mut c_char,
+) -> TokuStatus {
+    ffi_guard(AssertUnwindSafe(|| {
+        clear_last_error();
+        if db.is_null() || out_json.is_null() {
+            set_last_error("null db or out_json pointer");
+            return TokuStatus::ErrorNullPointer;
+        }
+        let id_str = match unsafe { cstr_to_str(id) } {
+            Ok(s) => s,
+            Err(st) => return st,
+        };
+        let Ok(uuid) = uuid::Uuid::parse_str(id_str) else {
+            set_last_error("invalid UUID format");
+            return TokuStatus::ErrorInvalidUtf8;
+        };
+        acquire_db!(db => handle);
+        match toku_db::book_detail(handle, &uuid) {
+            Ok(detail) => write_json(&detail, out_json),
+            Err(toku_db::DbError::NotFound(_)) => {
+                set_last_error("book not found");
+                TokuStatus::ErrorNotFound
+            }
+            Err(e) => {
+                set_last_error(&format!("failed to load book: {e}"));
+                TokuStatus::ErrorDb
+            }
+        }
+    }))
+}
+
+/// Create a NEW demo library file at `path` (the shared test fixture: 129 books, tags,
+/// shelves, finishes this year and last year). Fails if `path` exists; never touches an
+/// existing library, and leaves nothing behind on failure. For tests and UI tests.
+///
+/// # Safety
+/// - `path` must be a valid NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn toku_create_demo_library(path: *const c_char) -> TokuStatus {
+    ffi_guard(AssertUnwindSafe(|| {
+        clear_last_error();
+        let path = match unsafe { cstr_to_str(path) } {
+            Ok(s) => s,
+            Err(st) => return st,
+        };
+        match toku_db::fixtures::create_demo_library(
+            Path::new(path),
+            chrono::Utc::now().date_naive(),
+        ) {
+            Ok(()) => TokuStatus::Ok,
+            Err(e) => {
+                set_last_error(&format!("failed to create demo library: {e}"));
+                TokuStatus::ErrorDb
+            }
+        }
+    }))
+}
+
+/// Serialize `value` into `*out_json`.
+fn write_json<T: Serialize>(value: &T, out_json: *mut *mut c_char) -> TokuStatus {
+    match serde_json::to_string(value) {
+        Ok(json) => {
+            unsafe { *out_json = rust_string_to_c(&json) };
+            TokuStatus::Ok
+        }
+        Err(e) => {
+            set_last_error(&format!("failed to serialize result: {e}"));
+            TokuStatus::ErrorDb
+        }
+    }
+}
+
 /// Get reading statistics as a JSON object. Pass `year = 0` for all-time stats,
 /// or a specific year (e.g. 2025) for year-scoped stats.
 ///
@@ -1313,30 +1436,14 @@ pub unsafe extern "C" fn toku_list_shelves(
         }
 
         acquire_db!(db => handle);
-        let repo = BookRepository::new(handle);
 
-        let shelves = match repo.list_shelves() {
+        let ffi_shelves = match toku_db::list_shelves_with_counts(handle) {
             Ok(s) => s,
             Err(e) => {
                 set_last_error(&format!("failed to list shelves: {e}"));
                 return TokuStatus::ErrorDb;
             }
         };
-
-        let ffi_shelves: Vec<FfiShelf> = shelves
-            .into_iter()
-            .map(|s| {
-                let count = repo
-                    .list_books_in_shelf(&s.name)
-                    .map(|b| b.len())
-                    .unwrap_or(0);
-                FfiShelf {
-                    name: s.name,
-                    is_smart: s.is_smart,
-                    book_count: count,
-                }
-            })
-            .collect();
 
         let json = match serde_json::to_string(&ffi_shelves) {
             Ok(j) => j,
@@ -2505,6 +2612,97 @@ mod tests {
         assert!(shelves.is_empty());
 
         unsafe { toku_free_string(out) };
+        unsafe { toku_close(db) };
+    }
+
+    fn json_of(status: TokuStatus, out: *mut c_char) -> serde_json::Value {
+        assert!(matches!(status, TokuStatus::Ok), "{:?}", unsafe {
+            CStr::from_ptr(toku_last_error())
+        });
+        let v = serde_json::from_str(unsafe { CStr::from_ptr(out) }.to_str().unwrap()).unwrap();
+        unsafe { toku_free_string(out) };
+        v
+    }
+
+    /// The demo fixture through the FFI: R-10 numbers for this year and all time, the paged
+    /// query, and the detail.
+    #[test]
+    fn demo_library_stats_query_and_detail() {
+        use chrono::Datelike;
+        let dir = tempfile::tempdir().unwrap();
+        let path = CString::new(dir.path().join("library.db").to_str().unwrap()).unwrap();
+        assert!(matches!(
+            unsafe { toku_create_demo_library(path.as_ptr()) },
+            TokuStatus::Ok
+        ));
+        assert!(matches!(
+            unsafe { toku_create_demo_library(path.as_ptr()) },
+            TokuStatus::ErrorDb
+        ));
+        let mut db: *mut TokuDb = std::ptr::null_mut();
+        assert!(matches!(
+            unsafe { toku_open_existing(path.as_ptr(), &mut db) },
+            TokuStatus::Ok
+        ));
+
+        let year = chrono::Utc::now().year();
+        let mut out: *mut c_char = std::ptr::null_mut();
+        let this_year = json_of(unsafe { toku_get_stats(db, year, &mut out) }, out);
+        assert_eq!(this_year["period_finishes"], 2);
+        assert_eq!(this_year["period_finished_pages"], 1792);
+        let months: Vec<(i64, i64)> = this_year["monthly_finished"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| (m["month"].as_i64().unwrap(), m["count"].as_i64().unwrap()))
+            .collect();
+        assert_eq!(months, [(1, 1), (2, 0), (3, 1)]);
+
+        let all_time = json_of(unsafe { toku_get_stats(db, 0, &mut out) }, out);
+        assert_eq!(all_time["books_read"], 3);
+        assert_eq!(all_time["total_pages_read"], 1325);
+        assert_eq!(all_time["period_finishes"], 3);
+        assert_eq!(all_time["period_finished_pages"], 1921);
+        assert_eq!(all_time["total_books"], 129);
+
+        let query = CString::new(r#"{"text":"gibson","shelf":"Favorites"}"#).unwrap();
+        let page = json_of(
+            unsafe { toku_query_books(db, query.as_ptr(), &mut out) },
+            out,
+        );
+        assert_eq!(page["total"], 1);
+        assert_eq!(page["books"][0]["title"], "Neuromancer");
+        assert_eq!(page["books"][0]["authors"][0], "William Gibson");
+        let bad = CString::new("not json").unwrap();
+        assert!(matches!(
+            unsafe { toku_query_books(db, bad.as_ptr(), &mut out) },
+            TokuStatus::ErrorDb
+        ));
+
+        let query = CString::new(r#"{"text":"dune"}"#).unwrap();
+        let page = json_of(
+            unsafe { toku_query_books(db, query.as_ptr(), &mut out) },
+            out,
+        );
+        let id = CString::new(page["books"][0]["id"].as_str().unwrap()).unwrap();
+        let detail = json_of(
+            unsafe { toku_get_book_detail(db, id.as_ptr(), &mut out) },
+            out,
+        );
+        assert_eq!(detail["title"], "Dune");
+        assert_eq!(detail["status"], "read");
+        assert_eq!(detail["isbns"][0], "9780441172719");
+        assert_eq!(detail["sessions"].as_array().unwrap().len(), 2);
+
+        let shelves = json_of(unsafe { toku_list_shelves(db, &mut out) }, out);
+        assert_eq!(shelves[1]["name"], "Long reads");
+        assert_eq!(shelves[1]["book_count"], 2);
+
+        let missing = CString::new(uuid::Uuid::now_v7().to_string()).unwrap();
+        assert!(matches!(
+            unsafe { toku_get_book_detail(db, missing.as_ptr(), &mut out) },
+            TokuStatus::ErrorNotFound
+        ));
         unsafe { toku_close(db) };
     }
 

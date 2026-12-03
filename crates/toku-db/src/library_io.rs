@@ -610,15 +610,7 @@ impl<'a> LibraryIo<'a> {
         }
 
         // Recompute FTS search_text (including author names) for restored books.
-        tx.execute(
-            "UPDATE books SET search_text = TRIM(
-                COALESCE(title, '') || ' ' || COALESCE(subtitle, '') || ' ' ||
-                COALESCE(description, '') || ' ' ||
-                COALESCE((SELECT GROUP_CONCAT(a.name, ' ')
-                          FROM book_authors ba JOIN authors a ON a.id = ba.author_id
-                          WHERE ba.book_id = books.id), ''))",
-            [],
-        )?;
+        crate::repo::refresh_all_search_text(&tx)?;
 
         tx.commit()?;
         Ok(result)

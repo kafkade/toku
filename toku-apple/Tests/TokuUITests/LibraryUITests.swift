@@ -48,9 +48,16 @@ final class LibraryUITests: XCTestCase {
         try waitFor(countLabel("3 books"))
         XCTAssertTrue(element("book.Imported Classic").waitForExistence(timeout: 10))
 
-        // Detail: identifiers, tags, shelves, history.
+        // Detail: identifiers, tags, shelves, history. On the Mac, at a small window width
+        // (like CI's 1024-point screen), the detail pane must still be on screen.
         open(element("book.Dune"))
+        #if os(macOS)
+        // If the window wasn't key (as on CI runners after a menu), AppKit tables use the first
+        // click only to activate the window; select with a second click.
+        if !element("detail.title").waitForExistence(timeout: 5) { open(element("book.Dune")) }
+        #endif
         try waitFor(element("detail.title"))
+        XCTAssertTrue(element("detail.title").isHittable, "the detail pane is on screen")
         try waitFor(element("detail.identifiers"))
         for text in ["9780441172719", "Favorites", "dark (mood)"] {
             try waitFor(app.staticTexts.matching(showing(text)).firstMatch)

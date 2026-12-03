@@ -52,15 +52,19 @@ struct ContentView: View {
                 switch selection {
                 case .library:
                     if let vm = appState.libraryVM {
-                        LibraryTableView(viewModel: vm, selectedBookID: $selectedBookID)
+                        LibraryTableView(
+                            viewModel: vm, selectedBookID: $selectedBookID,
+                            onImport: { selection = .importBooks })
                     }
                 case .libraryGrid:
                     if let vm = appState.libraryVM {
-                        LibraryGridView(viewModel: vm, selectedBookID: $selectedBookID)
+                        LibraryGridView(
+                            viewModel: vm, selectedBookID: $selectedBookID,
+                            onImport: { selection = .importBooks })
                     }
                 case .stats:
                     if let vm = appState.statsVM {
-                        StatsDashboardView(viewModel: vm)
+                        StatsView(viewModel: vm)
                     }
                 case .importBooks:
                     if let vm = appState.importVM {
@@ -82,13 +86,11 @@ struct ContentView: View {
             .searchable(
                 text: Binding(
                     get: { appState.libraryVM?.searchText ?? "" },
-                    set: { newValue in
-                        appState.libraryVM?.searchText = newValue
-                        appState.libraryVM?.loadBooks()
-                    }
+                    // The view model debounces and queries.
+                    set: { appState.libraryVM?.searchText = $0 }
                 ),
                 placement: .toolbar,
-                prompt: "Search books..."
+                prompt: "Title or author"
             )
             .task {
                 appState.performLaunchSync()

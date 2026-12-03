@@ -1,39 +1,47 @@
 import Foundation
 
-/// ViewModel for the book detail inspector panel.
+/// The book screen's state: the book with identifiers, tags, shelves, and history.
 @MainActor
 public final class BookDetailViewModel: ObservableObject {
-    @Published public var book: Book?
-    @Published public var tags: [Tag] = []
-    @Published public var isLoading = false
+    @Published public private(set) var detail: BookDetail?
+    @Published public private(set) var isLoading = false
     @Published public var errorMessage: String?
+
+    /// The book last asked for (the one on screen, or loading).
+    @Published public private(set) var requestedID: String?
+
+    /// The detail, only while it belongs to the requested book.
+    public var current: BookDetail? { detail?.book.id == requestedID ? detail : nil }
+    public var book: Book? { current?.book }
+    public var tags: [Tag] { detail?.tags ?? [] }
 
     private let ffi: TokuFFI
     private let queue = DispatchQueue(label: "dev.toku.bookdetail", qos: .userInitiated)
+    private var generation = 0
 
     public init(ffi: TokuFFI) {
         self.ffi = ffi
     }
 
-    /// Load a book and its tags by ID.
+    /// Load a book's detail by ID; a newer request (another book) wins.
     public func loadBook(id: String) {
-        isLoading = true
+        generation += 1
+        let gen = generation
+        requestedID = id
+        isLoading = detail?.book.id != id
         errorMessage = nil
-
+        let ffi = self.ffi
         queue.async { [weak self] in
-            guard let self else { return }
-            do {
-                let book = try self.ffi.getBook(id: id)
-                let tags = try self.ffi.getBookTags(id: id)
-                Task { @MainActor in
-                    self.book = book
-                    self.tags = tags
-                    self.isLoading = false
-                }
-            } catch {
-                Task { @MainActor in
+            let result = Result { try ffi.getBookDetail(id: id) }
+            Task { @MainActor in
+                guard let self, gen == self.generation else { return }
+                self.isLoading = false
+                switch result {
+                case .success(let detail):
+                    self.detail = detail
+                case .failure(let error):
+                    self.detail = nil
                     self.errorMessage = error.localizedDescription
-                    self.isLoading = false
                 }
             }
         }

@@ -237,6 +237,9 @@ impl<'a> SnapshotRepository<'a> {
             )?;
         }
 
+        // Author links were inserted directly: make the books findable by author.
+        crate::repo::refresh_all_search_text(&tx)?;
+
         // Sessions
         for session in &snapshot.library.sessions {
             let obj = session.as_object().ok_or_else(|| {

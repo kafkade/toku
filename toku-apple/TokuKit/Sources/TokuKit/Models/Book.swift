@@ -1,7 +1,7 @@
 import Foundation
 
 /// A book in the user's library.
-public struct Book: Codable, Identifiable, Hashable {
+public struct Book: Codable, Identifiable, Hashable, Sendable {
     public let id: String
     public let title: String
     public let subtitle: String?
@@ -12,6 +12,27 @@ public struct Book: Codable, Identifiable, Hashable {
     public let pubDate: String?
     public let language: String?
     public let authors: [String]
+    /// When the book was added (RFC 3339); present in library query results.
+    public let createdAt: String?
+
+    public init(
+        id: String, title: String, subtitle: String? = nil, status: ReadingStatus,
+        rating: Int? = nil, pageCount: Int? = nil, format: BookFormat = .physical,
+        pubDate: String? = nil, language: String? = nil, authors: [String] = [],
+        createdAt: String? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.status = status
+        self.rating = rating
+        self.pageCount = pageCount
+        self.format = format
+        self.pubDate = pubDate
+        self.language = language
+        self.authors = authors
+        self.createdAt = createdAt
+    }
 
     /// Display-friendly author string (comma-separated).
     public var authorDisplay: String {
@@ -25,12 +46,12 @@ public struct Book: Codable, Identifiable, Hashable {
 }
 
 /// Reading status matching the Rust `ReadingStatus` enum's serialized form.
-public enum ReadingStatus: String, Codable, CaseIterable, Identifiable {
+public enum ReadingStatus: String, Codable, CaseIterable, Identifiable, Sendable {
     case wantToRead = "want-to-read"
     case reading = "reading"
     case read = "read"
     case onHold = "on-hold"
-    case didNotFinish = "did-not-finish"
+    case abandoned = "abandoned"
 
     public var id: String { rawValue }
 
@@ -40,7 +61,7 @@ public enum ReadingStatus: String, Codable, CaseIterable, Identifiable {
         case .reading: return "Reading"
         case .read: return "Read"
         case .onHold: return "On Hold"
-        case .didNotFinish: return "Did Not Finish"
+        case .abandoned: return "Abandoned"
         }
     }
 
@@ -50,13 +71,13 @@ public enum ReadingStatus: String, Codable, CaseIterable, Identifiable {
         case .reading: return "book.fill"
         case .read: return "checkmark.circle.fill"
         case .onHold: return "pause.circle"
-        case .didNotFinish: return "xmark.circle"
+        case .abandoned: return "xmark.circle"
         }
     }
 }
 
 /// Book format matching the Rust `BookFormat` enum.
-public enum BookFormat: String, Codable, CaseIterable {
+public enum BookFormat: String, Codable, CaseIterable, Sendable {
     case physical = "physical"
     case ebook = "ebook"
     case audiobook = "audiobook"
@@ -72,7 +93,7 @@ public enum BookFormat: String, Codable, CaseIterable {
 
 /// Type of a reading-progress entry, matching the Rust `ProgressType` enum's
 /// serialized form. `value` in a progress entry is interpreted accordingly.
-public enum ProgressType: String, Codable, CaseIterable {
+public enum ProgressType: String, Codable, CaseIterable, Sendable {
     /// Page number.
     case page = "page"
     /// Percentage complete (0–100).

@@ -237,6 +237,35 @@ public final class TokuFFI: @unchecked Sendable {
         }
     }
 
+    // MARK: - Library queries
+
+    /// One page of the library: search text, filters, sort, and paging (R-07).
+    public func queryBooks(_ query: BookQuery) throws -> BookPage {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let queryJson = String(decoding: try encoder.encode(query), as: UTF8.self)
+        return try perform {
+            let json = try queryJson.withCString { q in
+                try callJson { toku_query_books(db, q, &$0) }
+            }
+            return try JSONDecoder.toku.decode(BookPage.self, from: json)
+        }
+    }
+
+    /// A book's full detail: identifiers, tags, shelves, and reading history.
+    public func getBookDetail(id: String) throws -> BookDetail {
+        try perform {
+            let json = try callJsonWithId(id) { toku_get_book_detail(db, $0, &$1) }
+            return try JSONDecoder.toku.decode(BookDetail.self, from: json)
+        }
+    }
+
+    /// Create a NEW demo library at `path` (the shared test fixture); fails if the file
+    /// exists. For tests and UI tests only.
+    public static func createDemoLibrary(atPath path: String) throws {
+        try check(path.withCString { toku_create_demo_library($0) })
+    }
+
     // MARK: - Statistics
 
     /// Get reading statistics. Pass nil for all-time, or a year for scoped stats.

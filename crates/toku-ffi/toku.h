@@ -271,6 +271,44 @@ enum TokuStatus toku_log_progress(struct TokuDb *db,
 enum TokuStatus toku_search_books(struct TokuDb *db, const char *query, char **out_json);
 
 /**
+ * Query one page of the library: search text, filters, sort, and paging, as JSON.
+ *
+ * `query_json` is a `BookQuery` object (every field optional): `text`, `status`, `tag`,
+ * `tag_type`, `shelf`, `sort` (`title`, `author`, `rating`, `status`, `pages`, `date_added`),
+ * `descending`, `limit` (default 100, max 500), `offset`. The result is a `BookPage`:
+ * `total`, `offset`, `books`, `text_applied`. Free it with `toku_free_string`.
+ *
+ * # Safety
+ * - `db` must be a valid handle from `toku_open`.
+ * - `query_json` must be a valid NUL-terminated UTF-8 string.
+ * - `out_json` must be a valid pointer to a `*mut c_char`.
+ */
+enum TokuStatus toku_query_books(struct TokuDb *db, const char *query_json, char **out_json);
+
+/**
+ * Everything the book screen shows, as JSON: the book's list fields plus `description`,
+ * `duration_minutes`, `contributors` (name, role), `isbns`, `goodreads_id`, `calibre_id`,
+ * `tags` (name, tag_type), `shelves`, `sessions` (newest first), and `recent_progress`
+ * (newest first, at most 200). `ErrorNotFound` for an unknown or deleted book.
+ *
+ * # Safety
+ * - `db` must be a valid handle from `toku_open`.
+ * - `id` must be a valid NUL-terminated UUID string.
+ * - `out_json` must be a valid pointer to a `*mut c_char`.
+ */
+enum TokuStatus toku_get_book_detail(struct TokuDb *db, const char *id, char **out_json);
+
+/**
+ * Create a NEW demo library file at `path` (the shared test fixture: 129 books, tags,
+ * shelves, finishes this year and last year). Fails if `path` exists; never touches an
+ * existing library, and leaves nothing behind on failure. For tests and UI tests.
+ *
+ * # Safety
+ * - `path` must be a valid NUL-terminated UTF-8 string.
+ */
+enum TokuStatus toku_create_demo_library(const char *path);
+
+/**
  * Get reading statistics as a JSON object. Pass `year = 0` for all-time stats,
  * or a specific year (e.g. 2025) for year-scoped stats.
  *

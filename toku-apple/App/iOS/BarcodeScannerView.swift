@@ -9,6 +9,7 @@ import TokuKit
 /// or simulator use.
 struct BarcodeScannerView: View {
     let ffi: TokuFFI?
+    @EnvironmentObject private var appState: AppState
     @State private var scannedISBN: String?
     @State private var manualISBN = ""
     @State private var showManualEntry = false
@@ -186,6 +187,8 @@ struct BarcodeScannerView: View {
             let title = "ISBN: \(isbn)"
             let _ = try ffi.addBook(title: title)
             addedMessage = "Book added to library. Edit details to complete metadata."
+            appState.libraryVM?.loadBooks()
+            appState.statsVM?.loadStats()
         } catch {
             errorMessage = "Failed to add book: \(error.localizedDescription)"
         }

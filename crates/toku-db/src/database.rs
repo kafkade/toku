@@ -10,6 +10,11 @@ use toku_core::SyncKey;
 
 embed_migrations!("migrations");
 
+/// The embedded schema migrations (for checks that compare schema versions).
+pub(crate) fn migration_runner() -> refinery::Runner {
+    migrations::runner()
+}
+
 /// Wraps a SQLite connection with schema migrations and configuration.
 pub struct Database {
     pub conn: Connection,
@@ -105,6 +110,31 @@ impl Database {
         }
 
         let mut conn = Connection::open(path)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+
+        migrations::runner().run(&mut conn)?;
+
+        Ok(Self { conn })
+    }
+
+    /// Open an **existing** database and run migrations; never creates a file.
+    ///
+    /// Use this wherever a library is expected to exist, so a missing file is reported
+    /// instead of silently replaced by an empty library.
+    pub fn open_existing(path: &Path) -> Result<Self, DbError> {
+        if !path.is_file() {
+            return Err(DbError::NotFound(format!(
+                "no library file at {}",
+                path.display()
+            )));
+        }
+        let mut conn = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+                | rusqlite::OpenFlags::SQLITE_OPEN_URI
+                | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
 

@@ -32,7 +32,10 @@ Be respectful, constructive, and inclusive. We're building a tool for readers â€
 1. Fork the repository
 2. Create a feature branch (`git checkout -b feature/my-feature`)
 3. Make your changes
-4. Ensure all checks pass: `cargo fmt --check && cargo clippy --workspace -- -D warnings && cargo test --workspace`
+4. Ensure all checks pass: `cargo fmt --all --check && cargo clippy --all-targets -- -D warnings && cargo test`
+   (at the workspace root these cover the active crates, the workspace `default-members`; CI
+   runs the same set). If you touched the CLI or a dormant crate, also run
+   `cargo build -p toku-cli`.
 5. Submit a pull request with a clear description
 
 ### Security Vulnerabilities
@@ -46,17 +49,15 @@ If you discover a security vulnerability, **do not open a public issue**. Instea
 git clone https://github.com/kafkade/toku.git
 cd toku
 
-# Build all crates
+# Build and test the active crates (the workspace default-members)
+cargo build
+cargo test
+
+# The CLI is an unreleased developer tool: build it by name; use scratch libraries only
+cargo run -p toku-cli -- --data-dir /tmp/toku-scratch --help
+
+# Everything, including dormant crates (web, desktop, relay, files)
 cargo build --workspace
-
-# Run tests
-cargo test --workspace
-
-# Run the CLI
-cargo run -p toku-cli -- --help
-
-# Run the web dashboard locally
-cargo run -p toku-cli -- serve
 ```
 
 ### Web UI Development

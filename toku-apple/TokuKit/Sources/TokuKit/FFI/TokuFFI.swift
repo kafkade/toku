@@ -63,10 +63,23 @@ public final class TokuFFI: @unchecked Sendable {
     public let dataDir: String
 
     /// Open (or create) a Toku database at the given path.
-    public init(path: String) throws {
+    public convenience init(path: String) throws {
+        try self.init(path: path, open: toku_open)
+    }
+
+    /// Open an existing Toku database; a missing file throws `TokuError.notFound` and is
+    /// never created. Use it wherever a library is expected to exist.
+    public convenience init(existingPath path: String) throws {
+        try self.init(path: path, open: toku_open_existing)
+    }
+
+    private init(
+        path: String,
+        open: (UnsafePointer<CChar>?, UnsafeMutablePointer<OpaquePointer?>?) -> TokuStatus
+    ) throws {
         var handle: OpaquePointer?
         let status = path.withCString { cPath in
-            toku_open(cPath, &handle)
+            open(cPath, &handle)
         }
         try TokuFFI.check(status)
         guard let h = handle else {
@@ -74,6 +87,37 @@ public final class TokuFFI: @unchecked Sendable {
         }
         self.db = h
         self.dataDir = (path as NSString).deletingLastPathComponent
+    }
+
+    // MARK: - Library files (no open handle)
+
+    /// Inspect the library file at `path` read-only, without migrations. A missing file
+    /// throws `TokuError.notFound` and is not created. Use on files the app owns (a WAL-mode
+    /// file can get empty `-wal`/`-shm` files next to it).
+    public static func inspectLibrary(atPath path: String) throws -> LibraryInspection {
+        var outJson: UnsafeMutablePointer<CChar>?
+        let status = path.withCString { toku_inspect_library($0, &outJson) }
+        try check(status)
+        defer { toku_free_string(outJson) }
+        guard let ptr = outJson else { throw TokuError.nullPointer }
+        // A plain decoder: snake-case conversion would also rewrite the table names in `counts`.
+        return try JSONDecoder().decode(
+            LibraryInspection.self, from: Data(String(cString: ptr).utf8))
+    }
+
+    /// Write a consistent, self-contained copy of the library at `source` to `destination`,
+    /// replaying a `-wal` next to `source` first. `source` must be a private copy;
+    /// `destination` must not exist.
+    public static func compactCopy(fromPath source: String, toPath destination: String) throws {
+        let status = source.withCString { s in
+            destination.withCString { d in toku_compact_copy(s, d) }
+        }
+        try check(status)
+    }
+
+    /// Fold the WAL of a closed library into its main file so the file can be moved alone.
+    public static func normalizeLibrary(atPath path: String) throws {
+        try check(path.withCString { toku_normalize_library($0) })
     }
 
     deinit {

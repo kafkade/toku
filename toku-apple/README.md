@@ -17,10 +17,10 @@ SwiftUI views → TokuKit view models → TokuFFI (Swift) → TokuFFI.xcframewor
 | `App/macOS/` | Mac sidebar, library table and grid, stats dashboard, menu commands |
 | `App/*.entitlements` | Per-platform entitlements (see [Signing](#signing)) |
 | `TokuKit/` | Swift package: `TokuKit` (FFI wrapper, models, view models), `TokuKitUI` (shared views) |
-| `Tests/TokuTests/` | App unit tests (library location, `AppState`) |
-| `Tests/TokuUITests/` | Launch smoke test |
+| `Tests/TokuTests/` | App unit tests (library location, `AppState`, earlier-library migration) |
+| `Tests/TokuUITests/` | Launch smoke tests (fresh library; Mac first-launch choice) |
 | `build-xcframework.sh` | Builds `build/TokuFFI.xcframework` (git-ignored) |
-| `TokuWatch*/` | **Dormant** watchOS app sources; not in the project or CI (see below) |
+| `TokuWatch*/` | **Dormant** watchOS app sources (`DORMANT.md`); not in the project or CI (see below) |
 
 There is one app target, `Toku` (bundle ID `com.kafkade.toku`), with
 `supportedDestinations: [iOS, macOS]`. Platform-specific code lives in `App/iOS` and
@@ -56,8 +56,39 @@ The library lives in `Application Support/com.kafkade.toku/library.db` inside th
 container (iOS; sandboxed Mac app). On iOS the folder uses
 `completeUntilFirstUserAuthentication` file protection. Debug builds accept
 `TOKU_DATA_DIR` (an absolute path, or a name resolved in the app's temporary
-directory) to use another library; the UI test uses it. Moving the library from the
-earlier Mac beta (`~/Library/Application Support/dev.toku.app/`) is #283.
+directory) to use another library; the UI tests use it (`TOKU_OFFER_LEGACY_MIGRATION=1`
+keeps the Mac's earlier-library offer on with an override).
+
+## Moving the earlier Mac library (R-14)
+
+The earlier, unsandboxed Mac beta (`com.kafkade.toku.mac`) kept its library in
+`~/Library/Application Support/dev.toku.app/library.db`, which the sandboxed app can't read
+on its own. On first launch, while the app has no library (or only an empty one) and no
+earlier decision, the Mac app asks:
+
+- **Choose Earlier Library…** opens a folder picker on the old folder (choosing the folder
+  grants access to `library.db` and its `-wal`/`-shm` files). The earlier app must be quit.
+  `LegacyLibraryMigrator` copies the files into a private staging folder, keeps the copy
+  only if no source file changed during the copy, compacts it, checks it (toku schema
+  version 10 or later, integrity, row counts of every library table before and after the
+  schema upgrade, foreign keys), and then installs it. The earlier folder is only read.
+- **Start with an Empty Library** opens (or creates) an empty library and is remembered.
+- Cancelling the picker or a failed migration keeps the choice screen so it can be retried;
+  an empty library is never opened silently. *Library → Bring Library from Earlier toku
+  App…* reopens the choice while the library is still empty.
+
+Whatever sat at the destination (an empty library, or leftover `-wal`/`-shm` files) is kept
+in `pre-migration-<date>/` next to `library.db`. A journal
+(`.legacy-migration-pending.json`) lets the next launch, or **Try Again** on the error
+screen, finish or undo an interrupted migration; the moved library is committed
+(`legacy-migration.json`) before it is shown. One lock (`.legacy-migration.lock`) keeps
+windows and app instances from migrating, recovering, or starting empty at the same time.
+The earlier app's relay-sync settings are not migrated (the relay is dormant), and it had no
+cover cache.
+
+iPhone: no signed beta existed (OD-2), so a fresh install starts empty. On both platforms,
+once a library has been created (`.library-initialized`), a missing `library.db` is
+reported instead of silently recreated; starting a new empty library is an explicit choice.
 
 ## Tests
 

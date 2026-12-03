@@ -37,23 +37,104 @@ struct TokuApp: App {
     }
 }
 
+/// Whether launch offers to bring over the earlier Mac beta's library (R-14).
+enum LegacyMigrationPolicy: Equatable {
+    case disabled
+    /// Offer it, preselecting `legacyFolder` in the open panel (macOS only).
+    case offer(legacyFolder: URL)
+}
+
+/// What the app shows at launch.
+enum LaunchState: Equatable {
+    /// A library is open (or failed to open; see `errorMessage`).
+    case ready
+    /// Mac: bring the earlier library or start empty. No library is open.
+    case chooseLegacyMigration(reason: String?)
+}
+
 /// App-level state: the open library and the view models that use it.
 @MainActor
 final class AppState: ObservableObject {
-    let ffi: TokuFFI?
+    private(set) var ffi: TokuFFI?
     /// Directory holding `library.db` (and sync configuration).
     let dataDirectory: URL
+    let legacyMigration: LegacyMigrationPolicy
+    @Published private(set) var launchState: LaunchState = .ready
     @Published var libraryVM: LibraryViewModel?
     @Published var statsVM: StatsViewModel?
     @Published var importVM: ImportViewModel?
     @Published var syncVM: SyncViewModel?
     @Published var errorMessage: String?
+    /// The library file is missing although one was created before; the user may explicitly
+    /// start a new empty library (it is never recreated silently).
+    @Published private(set) var libraryFileMissing = false
+    /// A migration is running (guards every window's buttons).
+    @Published private(set) var isMigrating = false
 
-    init(dataDirectory: URL = AppState.defaultDataDirectory()) {
+    init(
+        dataDirectory: URL = AppState.defaultDataDirectory(),
+        legacyMigration: LegacyMigrationPolicy = AppState.defaultLegacyMigrationPolicy()
+    ) {
         self.dataDirectory = dataDirectory
+        self.legacyMigration = legacyMigration
         do {
             try AppState.prepare(dataDirectory)
-            let ffi = try TokuFFI(path: AppState.databasePath(in: dataDirectory))
+        } catch {
+            self.errorMessage = "Failed to open the library: \(error.localizedDescription)"
+            return
+        }
+        launch()
+    }
+
+    /// Decide what to open at launch (or on "Try Again").
+    func launch() {
+        errorMessage = nil
+        libraryFileMissing = false
+        #if os(macOS)
+        if case .offer = legacyMigration {
+            launchWithLegacyMigration()
+            return
+        }
+        #endif
+        if FileManager.default.fileExists(atPath: AppState.databasePath(in: dataDirectory)) {
+            openLibrary(create: false)
+        } else if FileManager.default.fileExists(atPath: initializedMarkerURL.path) {
+            libraryFileMissing = true
+            errorMessage = "Your library file is missing from \(dataDirectory.path). "
+                + "Nothing was created or deleted."
+        } else {
+            // Fresh install (R-01).
+            openLibrary(create: true)
+        }
+    }
+
+    /// Explicitly start a new, empty library after the old file went missing.
+    func startNewLibrary() {
+        openLibrary(create: true)
+    }
+
+    /// Written after the first successful open, so a later missing file is reported.
+    var initializedMarkerURL: URL { dataDirectory.appendingPathComponent(".library-initialized") }
+
+    /// Open the library and build the view models. `create` is only passed for an explicitly
+    /// authorized fresh library; otherwise a missing file is reported, never replaced.
+    /// `beforeShowing` runs after the file opened and before any view model exists (so nothing
+    /// can edit it yet); if it throws, the library is closed and the error shown.
+    @discardableResult
+    func openLibrary(create: Bool, beforeShowing: ((TokuFFI) throws -> Void)? = nil) -> Bool {
+        let path = AppState.databasePath(in: dataDirectory)
+        do {
+            if create { try AppState.setAsideOrphanSidecars(of: URL(fileURLWithPath: path)) }
+            let ffi = create ? try TokuFFI(path: path) : try TokuFFI(existingPath: path)
+            do {
+                try beforeShowing?(ffi)
+            } catch {
+                ffi.close()
+                throw error
+            }
+            if !FileManager.default.fileExists(atPath: initializedMarkerURL.path) {
+                try? Data().write(to: initializedMarkerURL)
+            }
             self.ffi = ffi
             let libraryVM = LibraryViewModel(ffi: ffi)
             self.libraryVM = libraryVM
@@ -64,11 +145,173 @@ final class AppState: ObservableObject {
                 libraryVM?.loadBooks()
             })
             self.syncVM = SyncViewModel(ffi: ffi)
+            self.errorMessage = nil
+            self.libraryFileMissing = false
+            self.launchState = .ready
+            return true
         } catch {
             self.ffi = nil
             self.errorMessage = "Failed to open the library: \(error.localizedDescription)"
+            self.launchState = .ready
+            return false
         }
     }
+
+    /// Before creating `library.db`, move leftover `-wal`/`-shm` files (from a library that is
+    /// gone) aside so SQLite can't replay them into the new library. Nothing is deleted.
+    nonisolated static func setAsideOrphanSidecars(of library: URL) throws {
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: library.path) else { return }
+        let orphans = ["-wal", "-shm"].map { URL(fileURLWithPath: library.path + $0) }
+            .filter { fm.fileExists(atPath: $0.path) }
+        guard !orphans.isEmpty else { return }
+        let folder = library.deletingLastPathComponent()
+            .appendingPathComponent("orphaned-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        for url in orphans {
+            try fm.moveItem(at: url, to: folder.appendingPathComponent(url.lastPathComponent))
+        }
+    }
+
+    /// Close the library and drop the view models.
+    private func closeLibrary() {
+        libraryVM = nil
+        statsVM = nil
+        importVM = nil
+        syncVM = nil
+        ffi?.close()
+        ffi = nil
+    }
+
+    #if os(macOS)
+    var migrator: LegacyLibraryMigrator { LegacyLibraryMigrator(dataDirectory: dataDirectory) }
+
+    /// Resolve an interrupted migration, then open the library or show the choice. Holds the
+    /// data-directory lock throughout.
+    private func launchWithLegacyMigration() {
+        let lock: LegacyLibraryMigrator.MigrationLock
+        do {
+            lock = try migrator.acquireLock()
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        defer { withExtendedLifetime(lock) {} }
+        do {
+            switch try migrator.resolvePendingMigration(holding: lock) {
+            case .installed(let report):
+                // Commit before showing it; on failure the journal stays and Try Again retries.
+                openLibrary(create: false) { _ in try self.migrator.commit(report) }
+                return
+            case .none, .rolledBack:
+                break
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        switch migrator.launchDecision() {
+        case .openExisting:
+            openLibrary(create: false)
+        case .choose(let reason):
+            let missing =
+                reason == nil && FileManager.default.fileExists(atPath: initializedMarkerURL.path)
+                ? "Your library file is missing from \(dataDirectory.path). "
+                    + "Nothing was created or deleted."
+                : nil
+            launchState = .chooseLegacyMigration(reason: reason ?? missing)
+        }
+    }
+
+    /// "Start with an empty library": open the existing empty library, or create one.
+    func startWithEmptyLibrary() {
+        guard !isMigrating else { return }
+        let lock: LegacyLibraryMigrator.MigrationLock
+        do {
+            lock = try migrator.acquireLock()
+        } catch {
+            legacyMigrationNotice = error.localizedDescription
+            return
+        }
+        defer { withExtendedLifetime(lock) {} }
+        // Another window or instance may have migrated (or crashed mid-way) since this choice
+        // screen appeared: settle that first, and only start empty if that is still the choice.
+        do {
+            switch try migrator.resolvePendingMigration(holding: lock) {
+            case .installed(let report):
+                openLibrary(create: false) { _ in try self.migrator.commit(report) }
+                return
+            case .none, .rolledBack:
+                break
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            launchState = .ready
+            return
+        }
+        guard case .choose = migrator.launchDecision() else {
+            openLibrary(create: false)
+            return
+        }
+        let exists = FileManager.default.fileExists(atPath: AppState.databasePath(in: dataDirectory))
+        openLibrary(create: !exists) { _ in
+            try self.migrator.writeMarker(.init(outcome: .declined, date: Date()))
+        }
+    }
+
+    /// Move the earlier library in `folder` into this app, then open it. Runs the file work off
+    /// the main thread and holds the data-directory lock until the library is committed and
+    /// shown; the library must not be open (it isn't on the choice screen).
+    func migrateLegacyLibrary(
+        from folder: URL, using migrator: LegacyLibraryMigrator? = nil
+    ) async throws -> LegacyLibraryMigrator.Report {
+        let migrator = migrator ?? self.migrator
+        guard ffi == nil else { throw LegacyLibraryMigrator.MigrationError.destinationNotEmpty }
+        guard !isMigrating else { throw LegacyLibraryMigrator.MigrationError.alreadyInProgress }
+        isMigrating = true
+        defer { isMigrating = false }
+        let lock = try migrator.acquireLock()
+        defer { withExtendedLifetime(lock) {} }
+        let report = try await Task.detached(priority: .userInitiated) {
+            let scoped = folder.startAccessingSecurityScopedResource()
+            defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+            return try migrator.migrate(from: folder, holding: lock)
+        }.value
+        // Installed and verified. Commit before showing it; if opening or committing fails,
+        // the error screen offers Try Again, which finishes the pending migration.
+        guard openLibrary(create: false, beforeShowing: { _ in try migrator.commit(report) })
+        else {
+            throw LegacyLibraryMigrator.MigrationError.interruptedMigrationNeedsAttention(
+                errorMessage ?? "the moved library didn't open")
+        }
+        return report
+    }
+
+    /// Shown when the menu command can't offer the migration.
+    @Published var legacyMigrationNotice: String?
+
+    /// Menu command: if the open library is empty, close it and show the migration choice.
+    func returnToLegacyMigrationChoice() {
+        guard case .offer = legacyMigration, launchState == .ready else { return }
+        let inspection = try? TokuFFI.inspectLibrary(
+            atPath: AppState.databasePath(in: dataDirectory))
+        guard let inspection, !inspection.hasUserData else {
+            legacyMigrationNotice = LegacyLibraryMigrator.MigrationError.destinationNotEmpty
+                .localizedDescription
+            return
+        }
+        guard let lock = try? migrator.acquireLock() else {
+            legacyMigrationNotice = LegacyLibraryMigrator.MigrationError.alreadyInProgress
+                .localizedDescription
+            return
+        }
+        defer { withExtendedLifetime(lock) {} }
+        closeLibrary()
+        errorMessage = nil
+        try? migrator.removeMarker()
+        launchState = .chooseLegacyMigration(reason: nil)
+    }
+    #endif
 
     /// Run a best-effort sync at launch and refresh the library and stats if
     /// remote changes were applied. Safe to call when sync is not configured.
@@ -111,6 +354,29 @@ final class AppState: ObservableObject {
             FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         return base.appendingPathComponent("com.kafkade.toku", isDirectory: true)
+    }
+
+    /// Environment variable (Debug builds) that turns the earlier-library offer on even with
+    /// `TOKU_DATA_DIR` set; UI tests use it.
+    nonisolated static let offerLegacyMigrationEnvironmentKey = "TOKU_OFFER_LEGACY_MIGRATION"
+
+    /// On the Mac, offer to bring over the earlier beta's library; never on iOS (no beta
+    /// existed, OD-2). Debug builds pointed elsewhere with `TOKU_DATA_DIR` skip the offer
+    /// unless `TOKU_OFFER_LEGACY_MIGRATION=1`.
+    nonisolated static func defaultLegacyMigrationPolicy() -> LegacyMigrationPolicy {
+        #if os(macOS)
+        #if DEBUG
+        let env = ProcessInfo.processInfo.environment
+        if env[offerLegacyMigrationEnvironmentKey] != "1",
+            let override = env[dataDirectoryEnvironmentKey], !override.isEmpty
+        {
+            return .disabled
+        }
+        #endif
+        return .offer(legacyFolder: LegacyLibraryMigrator.defaultLegacyFolder())
+        #else
+        return .disabled
+        #endif
     }
 
     nonisolated static func databasePath(in directory: URL) -> String {

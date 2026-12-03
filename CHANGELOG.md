@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Mac app moves your library from the earlier toku Mac app on first launch: choose its
+  folder, and toku copies the library, checks the copy (integrity and every count), and
+  installs it, leaving the original untouched. You can also start with an empty library.
+  An interrupted move is finished or undone on the next launch, and an empty library is
+  never opened silently (#283)
 - Canonical, lossless backups. `toku export backup` now writes a versioned,
   self-describing archive (JSON-in-ZIP) that captures your **entire** library —
   books (including audiobook durations, works, and soft-delete tombstones),
@@ -107,6 +112,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The CLI is an unreleased developer tool and the web dashboard, OPDS, Windows app, sync
+  relay, and ebook file management are dormant: none of them is released any more (no CLI
+  binaries, relay images, or crates.io packages; `publish = false`). Tagging a version no
+  longer publishes release artifacts (#263)
 - Sync error messages now point at the right command. When sync isn't set up, when your
   device has no auth token, after `toku sync disable`, or when a library key hasn't been
   unlocked, Toku now tells you to run `toku sync signup`, `toku sync login`, or

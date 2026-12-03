@@ -106,16 +106,18 @@ their ever-growing libraries.
 ## Platform support
 
 Toku ships several interfaces built on the same Rust core library. Not all are at the same
-maturity level:
+maturity level. Dormant surfaces stay in the repository but are not released or part of the
+gating CI (see each crate's `DORMANT.md`):
 
 | Platform | Status | Notes |
 |---|---|---|
-| **CLI** (`toku`) | 🛠️ Developer tool | Unreleased; builds on the shared core for development and scripting; not part of the alpha ([ADR-017](docs/adr/017-iphone-mac-first-product-direction.md)). |
+| **CLI** (`toku`) | 🛠️ Developer tool | Unreleased (no binaries, not on crates.io); build with `cargo build -p toku-cli`; scratch libraries only ([DEVTOOL.md](crates/toku-cli/DEVTOOL.md), [ADR-017](docs/adr/017-iphone-mac-first-product-direction.md)). |
 | **Web dashboard** (`toku serve`) | 💤 Dormant | Statistics, import wizard, library views, dark mode. Loopback-only by default; [hosted mode & auth](docs/web-auth.md) for network access. |
 | **OPDS catalog** (`toku opds serve`) | 💤 Dormant | Serves associated ebook files to e-reader apps over the local network. |
 | **Sync relay** (`toku-sync`) | 💤 Dormant | Optional, self-hostable, end-to-end encrypted. See the [self-hosting guide](docs/self-hosting.md). |
 | **macOS app** (SwiftUI) | 🚧 Alpha in progress | Primary platform; see [docs/release-alpha.md](docs/release-alpha.md). |
 | **iOS app** (iPhone) | 🚧 Alpha in progress | Primary platform; see [docs/release-alpha.md](docs/release-alpha.md). |
+| **Ebook file management** (`toku-files`) | 💤 Dormant | File association, integrity checks, organization, conversion. |
 | **Windows desktop** (Tauri v2) | 💤 Dormant | Wraps the web UI in a native window with system tray. |
 | **watchOS app** | 💤 Dormant | Not yet shipped — tracked in [#178](https://github.com/kafkade/toku/issues/178). |
 

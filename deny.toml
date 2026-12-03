@@ -1,0 +1,28 @@
+# cargo-deny configuration for the gating "Security audit" job (.github/workflows/validate.yml).
+#
+# The gate audits only the shipped dependency graph: `toku-ffi` (the Rust core inside the
+# iPhone + Mac app's XCFramework) with the XCFramework's `sqlcipher` feature, for the Apple
+# targets, without dev-dependencies. Dormant crates (toku-web, toku-desktop, toku-sync,
+# toku-files) and the CLI developer tool are outside that graph; their advisories are tracked
+# by the weekly whole-lockfile `cargo audit` (.github/workflows/audit.yml, .cargo/audit.toml)
+# and #240.
+#
+# Only advisories are checked (licenses, bans, and sources are not configured here).
+
+[graph]
+targets = ["aarch64-apple-ios", "aarch64-apple-ios-sim", "aarch64-apple-darwin"]
+features = ["sqlcipher"]
+exclude-dev = true
+
+[advisories]
+# Like the previous cargo-audit gate, only vulnerabilities fail: unmaintained notices are left
+# to the weekly cargo audit (#240), and yanked versions are reported without failing.
+unmaintained = "none"
+yanked = "warn"
+ignore = [
+    # C SQLite CVE bundled in `sqlcipher-src` 419.0.6 (the app's SQLCipher build). Fixed in
+    # sqlcipher-src >= 420, which needs rusqlite >= 0.42, but refinery (<= 0.10.1) caps
+    # rusqlite at 0.41. Exploitation needs a database + `-wal` written by a less-trusted
+    # party. Remove once refinery supports rusqlite >= 0.42 (#291). Mirrors .cargo/audit.toml.
+    { id = "RUSTSEC-2026-0502", reason = "sqlcipher-src fix blocked on refinery/rusqlite 0.42 (#291)" },
+]

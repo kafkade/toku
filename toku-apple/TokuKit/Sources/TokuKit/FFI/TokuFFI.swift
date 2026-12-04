@@ -75,24 +75,32 @@ public final class TokuFFI: @unchecked Sendable {
     /// configuration and credentials here, independent of the open database handle.
     public let dataDir: String
 
-    /// The network calls behind metadata lookups. Tests replace it before first use.
-    var metadataSource = MetadataSource.live
+    /// The network calls behind metadata lookups; fixed for the handle's lifetime. Tests (and
+    /// Debug UI-test builds) pass another one when opening.
+    let metadataSource: MetadataSource
 
     /// Open (or create) a Toku database at the given path.
     public convenience init(path: String) throws {
-        try self.init(path: path, open: toku_open)
+        try self.init(path: path, open: toku_open, metadataSource: .live)
     }
 
     /// Open an existing Toku database; a missing file throws `TokuError.notFound` and is
     /// never created. Use it wherever a library is expected to exist.
     public convenience init(existingPath path: String) throws {
-        try self.init(path: path, open: toku_open_existing)
+        try self.init(path: path, open: toku_open_existing, metadataSource: .live)
     }
 
-    private init(
+    /// Open (or create) with another metadata source (tests).
+    convenience init(path: String, metadataSource: MetadataSource) throws {
+        try self.init(path: path, open: toku_open, metadataSource: metadataSource)
+    }
+
+    init(
         path: String,
-        open: (UnsafePointer<CChar>?, UnsafeMutablePointer<OpaquePointer?>?) -> TokuStatus
+        open: (UnsafePointer<CChar>?, UnsafeMutablePointer<OpaquePointer?>?) -> TokuStatus,
+        metadataSource: MetadataSource
     ) throws {
+        self.metadataSource = metadataSource
         var handle: OpaquePointer?
         let status = path.withCString { cPath in
             open(cPath, &handle)

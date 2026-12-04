@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add books on iPhone and Mac: scan the barcode (iPhone), type an ISBN, or search by title or
+  author, see the edition before adding it, and choose whether you want to read it, are
+  reading it, or have read it. A book you already have opens instead of being added twice.
+  Enter a book by hand, also offline: when Open Library can't be reached, the add screen says
+  so and offers manual entry with the ISBN filled in. On the Mac, Add Book is ⌘N (#270)
 - Look up books in Open Library from the iPhone and Mac core: by ISBN (an ISBN you already
   have opens your copy without going online) or by title and author, with results in your
   language. The preview shows that exact edition (title, authors, page count, language,

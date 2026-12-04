@@ -109,6 +109,47 @@ final class LegacyLibraryMigrationTests: XCTestCase {
         XCTAssertTrue(exists(data.appendingPathComponent(kept[0]).appendingPathComponent("library.db")))
     }
 
+    func testTheEarlierLibraryWaitsWhileABookIsBeingAdded() throws {
+        let app = launch()
+        app.startWithEmptyLibrary()
+        let screen = UUID()
+        app.beginAddFlow(screen)
+        app.beginAddFlow(screen)  // A repeated appearance counts once.
+        app.returnToLegacyMigrationChoice()
+        XCTAssertEqual(app.launchState, .ready, "an add may still be saved")
+        XCTAssertEqual(app.legacyMigrationNotice, "Finish adding the book first.")
+        XCTAssertNotNil(app.ffi)
+
+        // The screen closed, but its save is still running.
+        let finishSave = app.beginAddSave()
+        app.endAddFlow(screen)
+        app.legacyMigrationNotice = nil
+        app.returnToLegacyMigrationChoice()
+        XCTAssertEqual(app.launchState, .ready)
+        XCTAssertNotNil(app.legacyMigrationNotice)
+
+        finishSave()
+        finishSave()  // Idempotent.
+        app.legacyMigrationNotice = nil
+        app.returnToLegacyMigrationChoice()
+        XCTAssertEqual(app.launchState, .chooseLegacyMigration(reason: nil))
+    }
+
+    func testAddScreensReportTheirSavesToAppState() async throws {
+        let app = launch()
+        app.startWithEmptyLibrary()
+        let vm = try XCTUnwrap(app.makeAddBookViewModel(mode: .manual))
+        vm.draft.title = "Saved"
+        vm.saveDraft()
+        XCTAssertTrue(app.isAddingBook, "held from before the save starts")
+        let deadline = Date().addingTimeInterval(5)
+        while app.isAddingBook && Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertFalse(app.isAddingBook)
+        XCTAssertEqual(try XCTUnwrap(app.ffi).listBooks().map(\.title), ["Saved"])
+    }
+
     // MARK: - Refusals (nothing changes)
 
     func testRefusesWhileTheEarlierAppRuns() throws {

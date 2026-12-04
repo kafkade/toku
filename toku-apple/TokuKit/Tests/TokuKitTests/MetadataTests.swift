@@ -16,38 +16,7 @@ final class MetadataTests: XCTestCase {
     }
 
     private func openLibrary(source: MetadataSource = .failing) throws -> TokuFFI {
-        let ffi = try TokuFFI(path: dir.appendingPathComponent("toku.db").path)
-        ffi.metadataSource = source
-        return ffi
-    }
-
-    /// A preview as `toku_meta_lookup_*` writes it.
-    private static let previewJSON = """
-        {"source":"open_library","edition_key":"/books/OL22597282M","work_key":"/works/OL893414W",
-         "title":"Dune","subtitle":null,"authors":["Frank Herbert"],"authors_from_work":false,
-         "page_count":535,"publishers":["Ace Books"],"publish_date":"1990","language":"eng",
-         "isbns":["9780441172719","0441172660","0441172717"],"isbn_matched_by":"edition",
-         "cover_id":8231856,"cover_url":"https://covers.openlibrary.org/b/id/8231856-M.jpg",
-         "description":null,
-         "new_book":{"title":"Dune","subtitle":null,"authors":["Frank Herbert"],
-           "authors_from_work":false,"page_count":535,"duration_minutes":null,"format":null,
-           "pub_date":"1990","language":"eng","description":null,
-           "isbns":["9780441172719","0441172660","0441172717"],"status":null,
-           "source":"open_library","user_edited":[],
-           "openlibrary_edition_key":"/books/OL22597282M",
-           "openlibrary_work_key":"/works/OL893414W"}}
-        """
-
-    private static func preview(isbns: [String]? = nil) throws -> MetadataPreview {
-        var object = try JSONSerialization.jsonObject(with: Data(previewJSON.utf8)) as! [String: Any]
-        if let isbns {
-            object["isbns"] = isbns
-            var newBook = object["new_book"] as! [String: Any]
-            newBook["isbns"] = isbns
-            object["new_book"] = newBook
-        }
-        return try JSONDecoder().decode(
-            MetadataPreview.self, from: JSONSerialization.data(withJSONObject: object))
+        try TokuFFI(path: dir.appendingPathComponent("toku.db").path, metadataSource: source)
     }
 
     func testManualAddWorksOfflineAndDuplicatesReturnTheExistingBook() throws {
@@ -87,7 +56,7 @@ final class MetadataTests: XCTestCase {
     }
 
     func testPreviewAddsTheEditionAndNotesTheLibrarysCopy() async throws {
-        let preview = try Self.preview()
+        let preview = try MetadataFixtures.preview()
         var source = MetadataSource.failing
         source.lookupISBN = { _, _ in preview }
         source.lookupEdition = { _, _ in preview }
@@ -145,7 +114,7 @@ final class MetadataTests: XCTestCase {
         let release = DispatchSemaphore(value: 0)
         let started = expectation(description: "lookup started")
         // No ISBNs: the result is still checked against the (closed) library.
-        let preview = try Self.preview(isbns: [])
+        let preview = try MetadataFixtures.preview(isbns: [])
         var source = MetadataSource.failing
         source.lookupEdition = { _, _ in
             started.fulfill()
@@ -173,7 +142,7 @@ final class MetadataTests: XCTestCase {
     func testCancellingTheTaskDiscardsALateResponse() async throws {
         let release = DispatchSemaphore(value: 0)
         let started = expectation(description: "lookup started")
-        let preview = try Self.preview()
+        let preview = try MetadataFixtures.preview()
         var source = MetadataSource.failing
         source.lookupEdition = { _, _ in
             started.fulfill()
@@ -193,7 +162,7 @@ final class MetadataTests: XCTestCase {
     }
 
     func testISBNsOwnedByDifferentBooksAreNotTreatedAsOneCopy() async throws {
-        let preview = try Self.preview(isbns: ["9780441172719", "9780002235730"])
+        let preview = try MetadataFixtures.preview(isbns: ["9780441172719", "9780002235730"])
         var source = MetadataSource.failing
         source.lookupEdition = { _, _ in preview }
         let ffi = try openLibrary(source: source)
@@ -225,22 +194,4 @@ final class MetadataTests: XCTestCase {
         } catch TokuError.cancelled {
         }
     }
-}
-
-extension MetadataSource {
-    /// Fails any network call a test didn't expect.
-    static let failing = MetadataSource(
-        lookupISBN: { _, _ in
-            XCTFail("unexpected ISBN lookup")
-            throw TokuError.network("unexpected")
-        },
-        lookupEdition: { _, _ in
-            XCTFail("unexpected edition lookup")
-            throw TokuError.network("unexpected")
-        },
-        search: { _, _, _, _ in
-            XCTFail("unexpected search")
-            throw TokuError.network("unexpected")
-        }
-    )
 }

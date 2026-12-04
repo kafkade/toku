@@ -212,6 +212,36 @@ struct MetadataSource: Sendable {
     }
 }
 
+#if DEBUG
+/// Canned metadata answers for UI tests of Debug app builds. Compiled out of Release.
+@_spi(Testing) public struct MetadataStub: Sendable {
+    let source: MetadataSource
+
+    public init(
+        lookupISBN: @escaping @Sendable (_ isbn: String) throws -> MetadataPreview,
+        lookupEdition: @escaping @Sendable (_ key: String) throws -> MetadataPreview,
+        search: @escaping @Sendable (_ query: String) throws -> [MetadataSearchHit]
+    ) {
+        source = MetadataSource(
+            lookupISBN: { isbn, _ in try lookupISBN(isbn) },
+            lookupEdition: { key, _ in try lookupEdition(key) },
+            search: { query, _, _, _ in try search(query) })
+    }
+}
+
+extension TokuFFI {
+    /// Open (or create, unless `existingOnly`) a library that answers metadata requests from
+    /// `stub` instead of Open Library. Debug builds only.
+    @_spi(Testing) public convenience init(
+        path: String, existingOnly: Bool, metadataStub stub: MetadataStub
+    ) throws {
+        try self.init(
+            path: path, open: existingOnly ? toku_open_existing : toku_open,
+            metadataSource: stub.source)
+    }
+}
+#endif
+
 // MARK: - Metadata API
 
 extension TokuFFI {

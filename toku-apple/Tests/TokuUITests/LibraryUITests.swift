@@ -3,8 +3,7 @@ import XCTest
 /// Browse, search, filter, detail, and statistics over the shared demo fixture (R-07, R-10).
 /// The app seeds it into a fresh library in its temporary directory (`TOKU_FIXTURE=demo`,
 /// Debug builds only). Expected numbers are documented in `crates/toku-db/src/fixtures.rs`.
-final class LibraryUITests: XCTestCase {
-    private var app: XCUIApplication!
+final class LibraryUITests: TokuUITestCase {
     private var libraryName = ""
 
     override func setUpWithError() throws {
@@ -211,41 +210,10 @@ final class LibraryUITests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func element(_ identifier: String) -> XCUIElement {
-        app.descendants(matching: .any)[identifier].firstMatch
-    }
-
-    /// Static text is exposed as `label` on iOS and as `value` on macOS.
-    private func showing(_ text: String) -> NSPredicate {
-        NSPredicate(format: "label == %@ OR value == %@", text, text)
-    }
-
-    private func countLabel(_ text: String) -> XCUIElement {
-        app.staticTexts.matching(identifier: "library.count").matching(showing(text)).firstMatch
-    }
-
     /// The number shown on a statistics card.
     private func statValue(_ identifier: String, _ value: Int) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
             .staticTexts.matching(showing(value.formatted())).firstMatch
-    }
-
-    private func openLibrary() {
-        #if os(iOS)
-        let tab = app.tabBars.buttons["Library"]
-        if tab.waitForExistence(timeout: 30) { tab.tap() }
-        #else
-        let item = app.descendants(matching: .any)["sidebar.library"].firstMatch
-        if item.waitForExistence(timeout: 30) { item.click() }
-        #endif
-    }
-
-    private func open(_ element: XCUIElement) {
-        #if os(iOS)
-        element.tap()
-        #else
-        element.click()
-        #endif
     }
 
     private func loadMore() throws {
@@ -312,39 +280,5 @@ final class LibraryUITests: XCTestCase {
         menu.click()
         app.menuItems[name].firstMatch.click()
         #endif
-    }
-
-    /// Wait for `element` to disappear; on timeout, attach the accessibility tree and fail.
-    @MainActor
-    private func waitForGone(
-        _ element: XCUIElement, timeout: TimeInterval = 30,
-        file: StaticString = #filePath, line: UInt = #line
-    ) throws {
-        let gone = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == false"), object: element)
-        if XCTWaiter().wait(for: [gone], timeout: timeout) == .completed { return }
-        let tree = XCTAttachment(string: app.debugDescription)
-        tree.name = "Accessibility tree"
-        tree.lifetime = .keepAlways
-        add(tree)
-        print(app.debugDescription)
-        XCTFail("Still showing after \(Int(timeout)) s: \(element)", file: file, line: line)
-        throw NSError(domain: "LibraryUITests", code: 2)
-    }
-
-    /// Wait for `element`; on timeout, attach the accessibility tree and fail.
-    @MainActor
-    private func waitFor(
-        _ element: XCUIElement, timeout: TimeInterval = 30,
-        file: StaticString = #filePath, line: UInt = #line
-    ) throws {
-        if element.waitForExistence(timeout: timeout) { return }
-        let tree = XCTAttachment(string: app.debugDescription)
-        tree.name = "Accessibility tree"
-        tree.lifetime = .keepAlways
-        add(tree)
-        print(app.debugDescription)
-        XCTFail("Timed out waiting for \(element)", file: file, line: line)
-        throw NSError(domain: "LibraryUITests", code: 1)
     }
 }

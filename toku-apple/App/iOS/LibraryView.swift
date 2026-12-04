@@ -10,9 +10,14 @@ struct LibraryView: View {
     let ffi: TokuFFI?
     /// iPad: selecting a book shows it in the detail column instead of pushing it.
     var selection: Binding<String?>?
+    /// iPhone: push a book (after adding it, or opening the copy already in the library).
+    var openBook: ((String) -> Void)?
 
     @AppStorage("library.layout") private var layout = Layout.grid
     @State private var progressBook: Book?
+    @State private var addRequest: AddBookRequest?
+    /// The book to open once the add sheet has closed.
+    @State private var bookToOpen: String?
 
     enum Layout: String {
         case grid, list
@@ -31,6 +36,15 @@ struct LibraryView: View {
             }
             .searchable(text: $viewModel.searchText, prompt: "Title or author")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        addRequest = AddBookRequest()
+                    } label: {
+                        Label("Add Book", systemImage: "plus")
+                    }
+                    .disabled(appState.ffi == nil)
+                    .accessibilityIdentifier("library.add")
+                }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
                         layout = layout == .grid ? .list : .grid
@@ -46,6 +60,15 @@ struct LibraryView: View {
             }
             .refreshable { viewModel.loadBooks() }
             .libraryActionAlert(viewModel)
+            .sheet(item: $addRequest, onDismiss: openAddedBook) { request in
+                if let addVM = appState.makeAddBookViewModel(mode: request.mode) {
+                    AddBookView(viewModel: addVM, presentationID: request.id) { outcome in
+                        bookToOpen = outcome.bookID
+                        addRequest = nil
+                    }
+                    .environmentObject(appState)
+                }
+            }
             .sheet(item: $progressBook) { book in
                 if let ffi {
                     ProgressSheet(bookID: book.id, ffi: ffi)
@@ -148,12 +171,24 @@ struct LibraryView: View {
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("library.firstRun.import")
             }
-            NavigationLink {
-                BarcodeScannerView(ffi: ffi)
+            Button {
+                addRequest = AddBookRequest()
             } label: {
-                Label("Scan an ISBN", systemImage: "barcode.viewfinder")
+                Label("Add a Book", systemImage: "plus")
             }
             .buttonStyle(.bordered)
+            .accessibilityIdentifier("library.firstRun.add")
+        }
+    }
+
+    /// After the add sheet closed: show the added (or already owned) book.
+    private func openAddedBook() {
+        guard let id = bookToOpen else { return }
+        bookToOpen = nil
+        if let selection {
+            selection.wrappedValue = id
+        } else {
+            openBook?(id)
         }
     }
 }

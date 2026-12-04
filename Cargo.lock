@@ -6124,6 +6124,7 @@ dependencies = [
  "toku-core",
  "toku-db",
  "toku-import",
+ "toku-meta",
  "toku-sync-client",
  "uuid",
 ]

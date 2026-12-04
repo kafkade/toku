@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Look up books in Open Library from the iPhone and Mac core: by ISBN (an ISBN you already
+  have opens your copy without going online) or by title and author, with results in your
+  language. The preview shows that exact edition (title, authors, page count, language,
+  publisher, cover), and adding it saves its ISBNs, authors, and where each detail came from.
+  Manual entry works offline, and adding a book you already have returns your copy instead of
+  a duplicate (#265)
 - Reading tracking on iPhone and Mac: start, put on hold, abandon, resume, or read a book again
   from its screen (only the changes the reading rules allow are offered); log progress in pages,
   percent, or minutes (a quick sheet on iPhone, inline on the Mac); finish with a date, a
@@ -182,6 +188,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `toku lookup` shows the ISBN and language of the edition it lists, instead of an ISBN from
+  any edition of the work; its JSON output adds `edition_key` and `edition_language` (#242)
 - `toku reading finish` now closes the reading with its finish date, so finished books count
   in the year's statistics; a reread no longer shows the previous reading's progress as
   current (#269)

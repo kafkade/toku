@@ -15,6 +15,10 @@ public enum TokuError: LocalizedError {
     /// The request was rejected and can be corrected; the message is user-facing (for example
     /// a status change the reading state machine doesn't allow).
     case invalid(String)
+    /// Offline, or the metadata provider can't be reached.
+    case network(String)
+    /// The metadata provider answered with an error (for example throttling) or unreadable data.
+    case provider(String)
     case unknown(Int32)
 
     public var errorDescription: String? {
@@ -39,6 +43,10 @@ public enum TokuError: LocalizedError {
             return "Timed out: \(msg)"
         case .invalid(let msg):
             return msg
+        case .network:
+            return "You're offline, or Open Library can't be reached."
+        case .provider:
+            return "Open Library couldn't answer right now. Try again later."
         case .unknown(let code):
             return "Unknown error (code \(code))"
         }
@@ -58,7 +66,7 @@ public enum TokuError: LocalizedError {
 /// the handle, and run on the caller's thread so a slow network sync never blocks
 /// library reads.
 public final class TokuFFI: @unchecked Sendable {
-    private let db: OpaquePointer
+    let db: OpaquePointer
 
     /// Serial owner of `db`: every handle call runs here.
     private let queue = DispatchQueue(label: "dev.toku.ffi.owner", qos: .userInitiated)
@@ -66,6 +74,9 @@ public final class TokuFFI: @unchecked Sendable {
     /// Directory containing `toku.db` and `config.toml`. Sync operations read and write
     /// configuration and credentials here, independent of the open database handle.
     public let dataDir: String
+
+    /// The network calls behind metadata lookups. Tests replace it before first use.
+    var metadataSource = MetadataSource.live
 
     /// Open (or create) a Toku database at the given path.
     public convenience init(path: String) throws {
@@ -137,7 +148,7 @@ public final class TokuFFI: @unchecked Sendable {
     }
 
     /// Run `body` on the owner queue and return its result or rethrow its error.
-    private func perform<T>(_ body: () throws -> T) rethrows -> T {
+    func perform<T>(_ body: () throws -> T) rethrows -> T {
         try queue.sync(execute: body)
     }
 
@@ -525,7 +536,7 @@ public final class TokuFFI: @unchecked Sendable {
     }
 
     /// Map a TokuStatus to a Swift error (no-op for OK).
-    private static func check(_ status: TokuStatus) throws {
+    static func check(_ status: TokuStatus) throws {
         switch status {
         case TOKU_STATUS_OK:
             return
@@ -549,6 +560,10 @@ public final class TokuFFI: @unchecked Sendable {
             throw TokuError.timeout(lastError())
         case TOKU_STATUS_ERROR_INVALID_ARGUMENT:
             throw TokuError.invalid(lastError())
+        case TOKU_STATUS_ERROR_NETWORK:
+            throw TokuError.network(lastError())
+        case TOKU_STATUS_ERROR_PROVIDER:
+            throw TokuError.provider(lastError())
         default:
             throw TokuError.unknown(Int32(status.rawValue))
         }

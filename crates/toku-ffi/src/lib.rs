@@ -97,6 +97,11 @@ pub enum TokuStatus {
     /// state machine doesn't allow, or a finish date before the start date). The message from
     /// `toku_last_error` is user-facing.
     ErrorInvalidArgument = 10,
+    /// The network is unavailable: offline, or the metadata provider can't be reached.
+    ErrorNetwork = 11,
+    /// The metadata provider answered with an error (for example throttling or a server error)
+    /// or with data Toku couldn't read.
+    ErrorProvider = 12,
 }
 
 // ── Opaque handle ───────────────────────────────────────────────────────
@@ -172,6 +177,8 @@ macro_rules! acquire_db {
         };
     };
 }
+
+pub mod metadata;
 
 // ── FFI-specific DTOs ───────────────────────────────────────────────────
 

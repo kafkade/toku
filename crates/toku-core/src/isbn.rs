@@ -41,6 +41,38 @@ impl Isbn {
         }
     }
 
+    /// Parse an ISBN typed or scanned by the user: digits with optional hyphens or spaces, an
+    /// `X` only as an ISBN-10 check digit, and an ISBN-13 only with the `978` or `979` prefix.
+    /// [`Isbn::parse`] stays lenient for imported data.
+    pub fn parse_strict(input: &str) -> Result<Self, TokuError> {
+        let invalid = || TokuError::InvalidIsbn(format!("not an ISBN: {input}"));
+        let compact: String = input
+            .trim()
+            .chars()
+            .filter(|c| *c != '-' && *c != ' ')
+            .map(|c| c.to_ascii_uppercase())
+            .collect();
+        if !compact.is_ascii() {
+            return Err(invalid());
+        }
+        let (body, last) = compact.split_at(compact.len().saturating_sub(1));
+        let well_formed = match compact.len() {
+            10 => {
+                body.bytes().all(|b| b.is_ascii_digit())
+                    && (last == "X" || last.bytes().all(|b| b.is_ascii_digit()))
+            }
+            13 => {
+                compact.bytes().all(|b| b.is_ascii_digit())
+                    && (compact.starts_with("978") || compact.starts_with("979"))
+            }
+            _ => false,
+        };
+        if !well_formed {
+            return Err(invalid());
+        }
+        Self::parse(&compact)
+    }
+
     /// Convert this ISBN to ISBN-13. ISBN-13 returns itself.
     /// Only 978-prefixed ISBN-10s can be converted.
     pub fn to_isbn13(&self) -> String {
@@ -150,6 +182,34 @@ fn compute_isbn10_check(first_9: &str) -> char {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strict_parsing_accepts_only_well_formed_isbns() {
+        for ok in [
+            "978-0-441-17271-9",
+            "0 441 17271 7",
+            "080442957x",
+            "979-10-347-3019-3",
+        ] {
+            assert!(Isbn::parse_strict(ok).is_ok(), "{ok}");
+        }
+        assert_eq!(
+            Isbn::parse_strict("080442957x").unwrap().as_str(),
+            "080442957X"
+        );
+        // Lenient parsing would strip the letters or accept these.
+        for bad in [
+            "044117271é",
+            "978044117271é",
+            "isbn 0441172717",
+            "04411X2717",
+            "9770441172712",
+            "0441172717!",
+            "",
+        ] {
+            assert!(Isbn::parse_strict(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn valid_isbn13() {

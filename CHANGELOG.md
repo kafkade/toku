@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Reading tracking on iPhone and Mac: start, put on hold, abandon, resume, or read a book again
+  from its screen (only the changes the reading rules allow are offered); log progress in pages,
+  percent, or minutes (a quick sheet on iPhone, inline on the Mac); finish with a date, a
+  half-star rating, and a note; see each reading in the book's history and delete a mistaken
+  progress entry. Reading dates are UTC days, like the statistics (#269)
 - The iPhone and Mac library is searchable by title and author (prefix match, accents
   ignored) and filterable by status, tag, and shelf, including smart shelves; it sorts by
   title, author, rating, status, pages, or date added and loads large libraries a page at a
@@ -122,6 +127,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Changing a book's status follows the reading rules everywhere: for example, a book you
+  want to read must be started before it can be finished, and progress can only be logged
+  while reading (#269)
 - The CLI is an unreleased developer tool and the web dashboard, OPDS, Windows app, sync
   relay, and ebook file management are dormant: none of them is released any more (no CLI
   binaries, relay images, or crates.io packages; `publish = false`). Tagging a version no
@@ -174,6 +182,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `toku reading finish` now closes the reading with its finish date, so finished books count
+  in the year's statistics; a reread no longer shows the previous reading's progress as
+  current (#269)
 - The Statistics screen on iPhone and Mac loads again (it couldn't read the statistics), and a
   book marked Abandoned no longer stops the whole library from loading (#268)
 - Searching for words with quotes, hyphens, or other punctuation no longer fails, and books

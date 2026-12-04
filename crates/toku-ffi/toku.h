@@ -51,6 +51,12 @@ typedef enum TokuStatus {
    * The operation did not finish within its time limit.
    */
   TOKU_STATUS_ERROR_TIMEOUT = 9,
+  /**
+   * The request was rejected and can be corrected (for example a status change the reading
+   * state machine doesn't allow, or a finish date before the start date). The message from
+   * `toku_last_error` is user-facing.
+   */
+  TOKU_STATUS_ERROR_INVALID_ARGUMENT = 10,
 } TokuStatus;
 
 /**
@@ -229,6 +235,43 @@ enum TokuStatus toku_delete_book(struct TokuDb *db, const char *id);
  * - `status` must be a valid NUL-terminated status string.
  */
 enum TokuStatus toku_update_book_status(struct TokuDb *db, const char *id, const char *status);
+
+/**
+ * Start reading a book (R-08): from Want to Read or Read (a reread) a new reading begins;
+ * from On Hold or Abandoned the open reading resumes. `started_at` is an RFC 3339 date, or
+ * null for now; dates are UTC days and can't be after today. A status change the reading state
+ * machine doesn't allow returns `ErrorInvalidArgument` with a user-facing message.
+ *
+ * # Safety
+ * - `db` must be a valid handle from `toku_open`.
+ * - `id` must be a valid NUL-terminated UUID string; `started_at` null or a valid string.
+ */
+enum TokuStatus toku_start_reading(struct TokuDb *db, const char *id, const char *started_at);
+
+/**
+ * Finish reading a book (R-08): Reading → Read, closing the reading with its finish date
+ * (RFC 3339, null for now), a rating 0–10 in half stars (-1 for none; mirrored to the book),
+ * and an optional note (null or empty for none).
+ *
+ * # Safety
+ * - `db` must be a valid handle from `toku_open`.
+ * - `id` must be a valid NUL-terminated UUID string; `finished_at` and `notes` null or valid
+ *   strings.
+ */
+enum TokuStatus toku_finish_reading(struct TokuDb *db,
+                                    const char *id,
+                                    const char *finished_at,
+                                    int32_t rating,
+                                    const char *notes);
+
+/**
+ * Delete a mistaken progress entry by its id. Emits a Progress Delete sync op.
+ *
+ * # Safety
+ * - `db` must be a valid handle from `toku_open`.
+ * - `id` must be a valid NUL-terminated UUID string.
+ */
+enum TokuStatus toku_delete_progress(struct TokuDb *db, const char *id);
 
 /**
  * Update a book's rating (0–10 scale). Pass -1 to clear the rating.

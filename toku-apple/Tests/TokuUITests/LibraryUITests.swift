@@ -119,6 +119,87 @@ final class LibraryUITests: XCTestCase {
         try waitFor(statValue("stats.periodFinishes", 3))
     }
 
+    /// R-08: start a want-to-read book, log progress, finish with a half-star rating and a
+    /// note, see the history, delete the progress entry, and see the finish in statistics.
+    @MainActor
+    func testStartLogFinishAndDeleteProgress() throws {
+        app.launch()
+        openLibrary()
+        try waitFor(element("book.Dune"))
+        search("neuromancer")
+        try waitFor(countLabel("1 book"))
+        open(element("book.Neuromancer"))
+        #if os(macOS)
+        if !element("detail.title").waitForExistence(timeout: 5) { open(element("book.Neuromancer")) }
+        #endif
+        try waitFor(element("action.start"))
+        XCTAssertFalse(element("action.finish").exists, "Want to Read can't be finished")
+        open(element("action.start"))
+
+        // Progress: a quick sheet on iPhone, inline on the Mac.
+        #if os(iOS)
+        try waitFor(element("action.progress"))
+        open(element("action.progress"))
+        app.segmentedControls["progress.type"].buttons["Percent"].tap()
+        #else
+        try waitFor(element("progress.log"))
+        #endif
+        let value = app.textFields["progress.value"]
+        try waitFor(value)
+        open(value)
+        #if os(macOS)
+        value.typeKey("a", modifierFlags: .command)
+        #else
+        if let current = value.value as? String, !current.isEmpty {
+            value.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
+        }
+        #endif
+        value.typeText("40")
+        open(element("progress.log"))
+        #if os(iOS)
+        try waitFor(app.staticTexts.matching(showing("40%")).firstMatch)
+        #else
+        try waitFor(app.staticTexts.matching(showing("Page 40")).firstMatch)
+        #endif
+
+        // Finish with 4.5 stars and a note.
+        try waitFor(element("action.finish"))
+        open(element("action.finish"))
+        try waitFor(element("rating.star.5"))
+        open(element("rating.star.5"))
+        open(element("rating.star.5"))  // Second tap: half star.
+        let note = app.textViews["finish.note"]
+        open(note)
+        note.typeText("Great ride.")
+        open(element("finish.save"))
+
+        try waitFor(element("action.start"))  // "Read Again"
+        // The finished reading carries the note (one combined row).
+        try waitFor(
+            app.descendants(matching: .any).matching(identifier: "history.session").matching(
+                NSPredicate(
+                    format: "label CONTAINS %@ OR value CONTAINS %@", "Great ride.", "Great ride.")
+            ).firstMatch)
+
+        // Delete the mistaken progress entry.
+        open(element("history.progress.delete"))
+        let confirm = app.buttons["Delete"].firstMatch
+        try waitFor(confirm)
+        open(confirm)
+        let gone = NSPredicate(format: "exists == false")
+        expectation(for: gone, evaluatedWith: element("history.progress"))
+        waitForExpectations(timeout: 10)
+
+        // The finish counts this year.
+        #if os(iOS)
+        app.tabBars.buttons["Stats"].tap()
+        #else
+        app.descendants(matching: .any)["sidebar.stats"].firstMatch.click()
+        #endif
+        try waitFor(statValue("stats.periodFinishes", 3))
+        try waitFor(statValue("stats.periodPages", 2063))
+    }
+
     // MARK: - Helpers
 
     private func element(_ identifier: String) -> XCUIElement {
@@ -166,9 +247,11 @@ final class LibraryUITests: XCTestCase {
         } else {
             // The footer loads the next page by itself once scrolled to.
             #if os(iOS)
+            // Query the accessibility tree every few swipes, not after each one: frequent
+            // queries of a 100-book grid can time out on a busy simulator.
             let target = element("book.The Art of War")
-            for _ in 0..<60 where !target.exists {
-                app.swipeUp(velocity: .fast)
+            for _ in 0..<12 where !target.exists {
+                for _ in 0..<5 { app.swipeUp(velocity: .fast) }
             }
             #endif
         }

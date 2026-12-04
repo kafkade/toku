@@ -1,19 +1,25 @@
 import Foundation
 
-/// The book screen's state: the book with identifiers, tags, shelves, and history.
+/// The book screen's state: the book with identifiers, tags, shelves, and history, plus the
+/// reading actions (R-08). Every action runs off the main actor; on success the detail reloads
+/// and `onChanged` lets the app refresh the library and statistics.
 @MainActor
 public final class BookDetailViewModel: ObservableObject {
     @Published public private(set) var detail: BookDetail?
     @Published public private(set) var isLoading = false
     @Published public var errorMessage: String?
-
     /// The book last asked for (the one on screen, or loading).
     @Published public private(set) var requestedID: String?
+    /// A reading action is running.
+    @Published public private(set) var isSaving = false
 
     /// The detail, only while it belongs to the requested book.
     public var current: BookDetail? { detail?.book.id == requestedID ? detail : nil }
     public var book: Book? { current?.book }
     public var tags: [Tag] { detail?.tags ?? [] }
+
+    /// Called after a successful change (status, progress, finish, delete).
+    public var onChanged: (@MainActor () -> Void)?
 
     private let ffi: TokuFFI
     private let queue = DispatchQueue(label: "dev.toku.bookdetail", qos: .userInitiated)
@@ -45,5 +51,103 @@ public final class BookDetailViewModel: ObservableObject {
                 }
             }
         }
+    }
+
+    // MARK: - Reading actions
+
+    /// Move to `status`: Reading starts (or resumes) a reading; On Hold and Abandoned keep it
+    /// open. Finishing goes through `finish(...)` so it can carry a date, rating, and note.
+    public func changeStatus(bookID: String, to status: ReadingStatus) async throws {
+        try await perform(bookID: bookID) { ffi, id in
+            if status == .reading {
+                try ffi.startReading(id: id)
+            } else {
+                try ffi.updateBookStatus(id: id, status: status)
+            }
+        }
+    }
+
+    /// Finish the current reading on `day` (a UTC day; nil for today) with an optional rating
+    /// (0–10, half stars) and note.
+    public func finish(bookID: String, day: Date?, rating: Int?, notes: String?) async throws {
+        let at = day.flatMap(ReadingDates.instant)
+        try await perform(bookID: bookID) { ffi, id in
+            try ffi.finishReading(id: id, at: at, rating: rating, notes: notes)
+        }
+    }
+
+    /// Log progress on the current reading.
+    public func logProgress(bookID: String, type: ProgressType, value: Int) async throws {
+        try await perform(bookID: bookID) { ffi, id in
+            try ffi.logProgress(id: id, type: type, value: value)
+        }
+    }
+
+    /// Delete a mistaken progress entry.
+    public func deleteProgress(bookID: String, entryID: String) async throws {
+        try await perform(bookID: bookID) { ffi, _ in
+            try ffi.deleteProgress(id: entryID)
+        }
+    }
+
+    /// Run a change for `bookID` (the book the user acted on, even if another book is on screen
+    /// by now) off the main actor; reload (if it's still shown) and notify on success, rethrow on
+    /// failure (the caller shows it and keeps its draft).
+    private func perform(
+        bookID id: String,
+        _ body: @escaping @Sendable (TokuFFI, String) throws -> Void
+    ) async throws {
+        isSaving = true
+        defer { isSaving = false }
+        let ffi = self.ffi
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async {
+                continuation.resume(with: Result { try body(ffi, id) })
+            }
+        }
+        // The user may have moved on to another book meanwhile.
+        if requestedID == id { loadBook(id: id) }
+        onChanged?()
+    }
+}
+
+/// Reading dates are UTC calendar days, like the statistics.
+public enum ReadingDates {
+    /// The UTC calendar.
+    public static let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }()
+
+    /// The start of `date`'s UTC day.
+    public static func startOfDay(_ date: Date) -> Date {
+        calendar.startOfDay(for: date)
+    }
+
+    /// The instant to send for a chosen UTC day: nil (now) for today, else 12:00 UTC.
+    public static func instant(_ day: Date) -> Date? {
+        calendar.isDate(day, inSameDayAs: Date()) ? nil : noonUTC(day)
+    }
+
+    /// 12:00 UTC on `day`'s UTC date.
+    public static func noonUTC(_ day: Date) -> Date {
+        let parts = calendar.dateComponents([.year, .month, .day], from: day)
+        var noon = parts
+        noon.hour = 12
+        return calendar.date(from: noon) ?? day
+    }
+
+    /// Format an RFC 3339 timestamp as a UTC day ("Jan 20, 2026").
+    public static func dayText(_ rfc3339: String) -> String? {
+        guard let date = parse(rfc3339) else { return nil }
+        var style = Date.FormatStyle(date: .abbreviated, time: .omitted)
+        style.timeZone = calendar.timeZone
+        return date.formatted(style)
+    }
+
+    public static func parse(_ rfc3339: String) -> Date? {
+        (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(rfc3339))
+            ?? (try? Date.ISO8601FormatStyle().parse(rfc3339))
     }
 }

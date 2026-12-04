@@ -392,6 +392,8 @@ pub struct SessionEntry {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ProgressEntry {
     pub id: String,
+    /// The reading this entry belongs to, if linked.
+    pub session_id: Option<String>,
     /// `page`, `percent`, `chapter`, or `duration` (minutes).
     pub progress_type: String,
     pub value: i32,
@@ -417,6 +419,12 @@ pub struct BookDetail {
     pub sessions: Vec<SessionEntry>,
     /// Most recent progress entries (at most [`DETAIL_PROGRESS_LIMIT`]), newest first.
     pub recent_progress: Vec<ProgressEntry>,
+    /// Statuses the reading state machine allows next (R-08), in display order.
+    pub available_transitions: Vec<String>,
+    /// The latest entry of each progress type in the current (open) reading.
+    pub current_progress: Vec<ProgressEntry>,
+    /// The open reading's session id (the current attempt, when unfinished).
+    pub open_session_id: Option<String>,
 }
 
 /// The detail of a live book, or `NotFound`.
@@ -539,6 +547,7 @@ pub fn book_detail(db: &Database, id: &Uuid) -> Result<BookDetail, DbError> {
         .filter_map(Result::ok)
         .map(|p| ProgressEntry {
             id: p.id.to_string(),
+            session_id: p.session_id.map(|s| s.to_string()),
             progress_type: p.progress_type.as_str().to_string(),
             value: p.value,
             note: p.note,
@@ -546,10 +555,43 @@ pub fn book_detail(db: &Database, id: &Uuid) -> Result<BookDetail, DbError> {
         })
         .collect()
     };
+    let current_progress: Vec<ProgressEntry> = {
+        let mut stmt = tx.prepare(crate::reading::OPEN_ATTEMPT_PROGRESS_SQL)?;
+        let mut seen = std::collections::HashSet::new();
+        stmt.query_map([&id_str], |r| Ok(row_to_reading_progress(r)))?
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|p| seen.insert(p.progress_type.as_str()))
+            .map(|p| ProgressEntry {
+                id: p.id.to_string(),
+                session_id: p.session_id.map(|s| s.to_string()),
+                progress_type: p.progress_type.as_str().to_string(),
+                value: p.value,
+                note: p.note,
+                logged_at: p.logged_at.to_rfc3339(),
+            })
+            .collect()
+    };
+    let available_transitions = ReadingStatus::from_str(&book.status)
+        .map(|s| {
+            crate::reading::available_transitions(s)
+                .into_iter()
+                .map(|t| t.as_str().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    let open_session_id = crate::reading::ReadingTracker::new(db)
+        .current_attempt(id)?
+        .filter(|s| s.finished_at.is_none())
+        .map(|s| s.id.to_string());
     drop(tx);
 
     Ok(BookDetail {
         book,
+        open_session_id,
+        available_transitions,
+        current_progress,
         description,
         duration_minutes,
         contributors,
@@ -790,6 +832,16 @@ mod tests {
             .collect();
         assert_eq!(progress, [("page", 250), ("page", 120)]);
         assert_eq!(hail_mary.book.status, "reading");
+        assert_eq!(
+            hail_mary.available_transitions,
+            ["read", "on-hold", "abandoned"]
+        );
+        assert_eq!(hail_mary.current_progress.len(), 1);
+        assert_eq!(hail_mary.current_progress[0].value, 250);
+        assert!(hail_mary.open_session_id.is_some());
+        assert!(dune.open_session_id.is_none());
+        assert_eq!(dune.available_transitions, ["reading"]);
+        assert!(dune.current_progress.is_empty());
 
         let json = serde_json::to_value(&dune).unwrap();
         assert_eq!(json["title"], "Dune", "book fields are flattened");

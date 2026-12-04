@@ -12,6 +12,9 @@ public enum TokuError: LocalizedError {
     case closed
     case cancelled
     case timeout(String)
+    /// The request was rejected and can be corrected; the message is user-facing (for example
+    /// a status change the reading state machine doesn't allow).
+    case invalid(String)
     case unknown(Int32)
 
     public var errorDescription: String? {
@@ -34,6 +37,8 @@ public enum TokuError: LocalizedError {
             return "Cancelled"
         case .timeout(let msg):
             return "Timed out: \(msg)"
+        case .invalid(let msg):
+            return msg
         case .unknown(let code):
             return "Unknown error (code \(code))"
         }
@@ -206,20 +211,68 @@ public final class TokuFFI: @unchecked Sendable {
         }
     }
 
-    /// Log an append-only reading-progress entry for a book.
-    ///
-    /// `value` is interpreted per `type` (page number, percentage 0–100, chapter,
-    /// or minutes). When sync is configured, this records a `progress` op that flows
-    /// through the op-log to other devices.
+    /// Log progress on a book being read (page number, percentage 0–100, chapter, or minutes).
+    /// The entry joins the current reading. Throws `TokuError.invalid` when the book isn't being
+    /// read or the value is out of range. When sync is configured, this records a `progress` op.
     public func logProgress(id: String, type: ProgressType, value: Int) throws {
+        guard let value32 = Int32(exactly: value) else {
+            throw TokuError.invalid("That number is too large.")
+        }
         try perform {
             let result = id.withCString { idPtr in
                 type.rawValue.withCString { tPtr in
-                    toku_log_progress(db, idPtr, tPtr, Int32(value))
+                    toku_log_progress(db, idPtr, tPtr, value32)
                 }
             }
             try TokuFFI.check(result)
         }
+    }
+
+    // MARK: - Reading tracking (R-08)
+
+    /// Start reading: a new reading from Want to Read or Read, or resume from On Hold /
+    /// Abandoned. `at` is the start day (send 12:00 UTC of a UTC day); nil means now.
+    public func startReading(id: String, at: Date? = nil) throws {
+        try perform {
+            let status = try id.withCString { idPtr in
+                try withOptionalCString(at.map(Self.rfc3339)) { atPtr in
+                    toku_start_reading(db, idPtr, atPtr)
+                }
+            }
+            try TokuFFI.check(status)
+        }
+    }
+
+    /// Finish reading with an optional finish day, rating (0–10, half stars), and note.
+    public func finishReading(
+        id: String, at: Date? = nil, rating: Int? = nil, notes: String? = nil
+    ) throws {
+        let ratingValue: Int32 = rating.flatMap { Int32(exactly: $0) } ?? -1
+        if let rating, !(0...10).contains(rating) {
+            throw TokuError.invalid("A rating must be between 0 and 10 (half stars).")
+        }
+        try perform {
+            let status = try id.withCString { idPtr in
+                try withOptionalCString(at.map(Self.rfc3339)) { atPtr in
+                    try withOptionalCString(notes) { notesPtr in
+                        toku_finish_reading(db, idPtr, atPtr, ratingValue, notesPtr)
+                    }
+                }
+            }
+            try TokuFFI.check(status)
+        }
+    }
+
+    /// Delete a mistaken progress entry.
+    public func deleteProgress(id: String) throws {
+        try perform {
+            try TokuFFI.check(id.withCString { toku_delete_progress(db, $0) })
+        }
+    }
+
+    /// RFC 3339 in UTC, as the core expects.
+    static func rfc3339(_ date: Date) -> String {
+        date.formatted(.iso8601)
     }
 
     // MARK: - Search
@@ -494,6 +547,8 @@ public final class TokuFFI: @unchecked Sendable {
             throw TokuError.cancelled
         case TOKU_STATUS_ERROR_TIMEOUT:
             throw TokuError.timeout(lastError())
+        case TOKU_STATUS_ERROR_INVALID_ARGUMENT:
+            throw TokuError.invalid(lastError())
         default:
             throw TokuError.unknown(Int32(status.rawValue))
         }

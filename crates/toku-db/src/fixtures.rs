@@ -158,8 +158,14 @@ pub fn seed_demo_library(db: &Database, today: NaiveDate) -> Result<(), DbError>
         },
     )?;
     finish(&repo, &hail_mary, utc(y - 1, 12, 1), None, None, None)?;
+    let hail_mary_session: String = db.conn.query_row(
+        "SELECT id FROM reading_sessions WHERE book_id = ?1",
+        [hail_mary.id.to_string()],
+        |r| r.get(0),
+    )?;
     for (value, day) in [(120, 3), (250, 9)] {
         let mut p = ReadingProgress::new(hail_mary.id, ProgressType::Page, value);
+        p.session_id = Uuid::parse_str(&hail_mary_session).ok();
         p.logged_at = utc(y - 1, 12, day);
         repo.log_progress(&p)?;
     }

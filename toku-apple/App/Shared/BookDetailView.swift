@@ -10,7 +10,10 @@ struct BookDetailView: View {
     @EnvironmentObject private var appState: AppState
     @StateObject private var viewModel: BookDetailViewModel
     @State private var showProgressSheet = false
+    @State private var showFinishSheet = false
     @State private var actionError: String?
+    /// The progress entry to delete, with the book it belongs to.
+    @State private var progressToDelete: (bookID: String, entry: ProgressEntry)?
 
     init(bookID: String, ffi: TokuFFI) {
         self.bookID = bookID
@@ -24,7 +27,18 @@ struct BookDetailView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
                         headerSection(detail)
-                        actionButtons(detail.book)
+                        actionButtons(detail)
+                        #if os(macOS)
+                        // Mac: log progress inline in the detail pane.
+                        if detail.book.status == .reading {
+                            section("Log Progress") {
+                                ProgressLogForm(detail: detail, onLog: { [id = detail.book.id] type, value in
+                                    try await viewModel.logProgress(bookID: id, type: type, value: value)
+                                }, compact: true)
+                                .id(detail.book.id)
+                            }
+                        }
+                        #endif
                         if let description = detail.description, !description.isEmpty {
                             section("Description") {
                                 Text(description)
@@ -50,6 +64,7 @@ struct BookDetailView: View {
                                 .accessibilityIdentifier("detail.shelves")
                         }
                         section("Reading History") { history(detail) }
+                            .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("detail.history")
                     }
                     .padding()
@@ -81,6 +96,7 @@ struct BookDetailView: View {
             viewModel.loadBook(id: newID)
         }
         .onAppear {
+            viewModel.onChanged = { appState.refreshAfterReadingChange() }
             viewModel.loadBook(id: bookID)
         }
         .alert(
@@ -92,13 +108,50 @@ struct BookDetailView: View {
             Text(actionError ?? "")
         }
         .sheet(isPresented: $showProgressSheet) {
-            if let book = viewModel.book {
-                ProgressUpdateSheet(
-                    book: book,
-                    viewModel: appState.libraryVM,
-                    onSave: { viewModel.loadBook(id: bookID) }
-                )
-                .presentationDetents([.medium])
+            if let detail = viewModel.current {
+                NavigationStack {
+                    ScrollView {
+                        ProgressLogForm(detail: detail) { [id = detail.book.id] type, value in
+                            try await viewModel.logProgress(bookID: id, type: type, value: value)
+                            showProgressSheet = false
+                        }
+                        .padding()
+                    }
+                    .navigationTitle("Update Progress")
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    #endif
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { showProgressSheet = false }
+                        }
+                    }
+                }
+                .presentationDetents([.medium, .large])
+            }
+        }
+        .sheet(isPresented: $showFinishSheet) {
+            if let detail = viewModel.current {
+                FinishReadingSheet(detail: detail) { [id = detail.book.id] day, rating, note in
+                    try await viewModel.finish(bookID: id, day: day, rating: rating, notes: note)
+                }
+            }
+        }
+        .confirmationDialog(
+            "Delete this progress entry?",
+            isPresented: Binding(
+                get: { progressToDelete != nil }, set: { if !$0 { progressToDelete = nil } }),
+            titleVisibility: .visible,
+            presenting: progressToDelete
+        ) { entry in
+            Button("Delete", role: .destructive) {
+                Task {
+                    do {
+                        try await viewModel.deleteProgress(bookID: entry.bookID, entryID: entry.entry.id)
+                    } catch {
+                        actionError = error.localizedDescription
+                    }
+                }
             }
         }
     }
@@ -148,32 +201,82 @@ struct BookDetailView: View {
 
     // MARK: - Actions
 
+    /// The reading actions the state machine allows from the book's status (from Rust).
     @ViewBuilder
-    private func actionButtons(_ book: Book) -> some View {
-        HStack(spacing: 12) {
-            if book.status == .reading {
-                Button {
-                    showProgressSheet = true
-                } label: {
-                    Label("Update Progress", systemImage: "bookmark.fill")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-            }
-
-            Menu {
-                ForEach(ReadingStatus.allCases) { status in
-                    Button(status.displayName) {
-                        updateStatus(book: book, status: status)
+    private func actionButtons(_ detail: BookDetail) -> some View {
+        let book = detail.book
+        let transitions = detail.availableTransitions
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                if transitions.contains(.reading) {
+                    action(startTitle(book.status), "book.fill", id: "action.start", prominent: true) {
+                        run { try await viewModel.changeStatus(bookID: book.id, to: .reading) }
                     }
                 }
-            } label: {
-                Label("Status", systemImage: "arrow.triangle.2.circlepath")
-                    .frame(maxWidth: .infinity)
+                if transitions.contains(.read) {
+                    action("Finish…", "checkmark.circle.fill", id: "action.finish", prominent: true) {
+                        showFinishSheet = true
+                    }
+                }
+                #if os(iOS)
+                if book.status == .reading {
+                    action("Update Progress", "bookmark.fill", id: "action.progress") {
+                        showProgressSheet = true
+                    }
+                }
+                #endif
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
+            if transitions.contains(.onHold) || transitions.contains(.abandoned) {
+                HStack(spacing: 12) {
+                    if transitions.contains(.onHold) {
+                        action("Put on Hold", "pause.circle", id: "action.hold") {
+                            run { try await viewModel.changeStatus(bookID: book.id, to: .onHold) }
+                        }
+                    }
+                    if transitions.contains(.abandoned) {
+                        action("Abandon", "xmark.circle", id: "action.abandon") {
+                            run { try await viewModel.changeStatus(bookID: book.id, to: .abandoned) }
+                        }
+                    }
+                }
+            }
+        }
+        .disabled(viewModel.isSaving)
+    }
+
+    private func startTitle(_ status: ReadingStatus) -> String {
+        switch status {
+        case .read: return "Read Again"
+        case .onHold, .abandoned: return "Resume Reading"
+        default: return "Start Reading"
+        }
+    }
+
+    @ViewBuilder
+    private func action(
+        _ title: String, _ icon: String, id: String, prominent: Bool = false,
+        perform: @escaping () -> Void
+    ) -> some View {
+        let button = Button(action: perform) {
+            Label(title, systemImage: icon).frame(maxWidth: .infinity)
+        }
+        .controlSize(.large)
+        .accessibilityIdentifier(id)
+        if prominent {
+            button.buttonStyle(.borderedProminent)
+        } else {
+            button.buttonStyle(.bordered)
+        }
+    }
+
+    /// Run a reading action; show its error in an alert.
+    private func run(_ body: @escaping () async throws -> Void) {
+        Task {
+            do {
+                try await body()
+            } catch {
+                actionError = error.localizedDescription
+            }
         }
     }
 
@@ -233,13 +336,13 @@ struct BookDetailView: View {
     @ViewBuilder
     private func history(_ detail: BookDetail) -> some View {
         if detail.sessions.isEmpty && detail.recentProgress.isEmpty {
-            Text("No reading sessions yet.")
+            Text("No readings yet.")
                 .foregroundStyle(.secondary)
         }
         ForEach(detail.sessions) { session in
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
-                    Text(sessionTitle(session))
+                    Text(sessionTitle(session, open: session.id == detail.openSessionId))
                         .font(.subheadline.weight(.medium))
                     if let rating = session.rating {
                         StarRatingView(rating: Double(rating) / 2)
@@ -252,6 +355,7 @@ struct BookDetailView: View {
                 }
             }
             .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("history.session")
         }
         if !detail.recentProgress.isEmpty {
             Text("Recent Progress")
@@ -261,23 +365,38 @@ struct BookDetailView: View {
                 HStack {
                     Text(progressText(entry))
                     Spacer()
-                    if let date = Self.parseDate(entry.loggedAt) {
-                        Text(date.formatted(date: .abbreviated, time: .omitted))
-                            .foregroundStyle(.secondary)
+                    Text(ReadingDates.dayText(entry.loggedAt) ?? "")
+                        .foregroundStyle(.secondary)
+                    Button {
+                        progressToDelete = (detail.book.id, entry)
+                    } label: {
+                        Image(systemName: "trash")
                     }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Delete \(progressText(entry))")
+                    .accessibilityIdentifier("history.progress.delete")
                 }
                 .font(.callout)
-                .accessibilityElement(children: .combine)
+                .contextMenu {
+                    Button("Delete Entry", systemImage: "trash", role: .destructive) {
+                        progressToDelete = (detail.book.id, entry)
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("history.progress")
             }
         }
+        Text("Reading dates are in UTC.")
+            .font(.footnote)
+            .foregroundStyle(.tertiary)
     }
 
-    private func sessionTitle(_ session: ReadingSessionEntry) -> String {
-        let start = Self.parseDate(session.startedAt).map(Self.day) ?? "?"
-        if let finished = session.finishedAt.flatMap(Self.parseDate) {
-            return "Read \(start) – \(Self.day(finished))"
+    private func sessionTitle(_ session: ReadingSessionEntry, open: Bool) -> String {
+        let start = ReadingDates.dayText(session.startedAt) ?? "?"
+        if let finished = session.finishedAt.flatMap(ReadingDates.dayText) {
+            return "Read \(start) – \(finished)"
         }
-        return "Started \(start)"
+        return open ? "Reading since \(start)" : "Started \(start), not finished"
     }
 
     private func progressText(_ entry: ProgressEntry) -> String {
@@ -299,23 +418,4 @@ struct BookDetailView: View {
     }
 
     // MARK: - Helpers
-
-    private func updateStatus(book: Book, status: ReadingStatus) {
-        let ffiRef = ffi
-        let id = book.id
-        // Off the main actor: the FFI call can wait behind a long import.
-        Task.detached {
-            let result = Result { try ffiRef.updateBookStatus(id: id, status: status) }
-            await MainActor.run {
-                if case .failure(let error) = result {
-                    actionError = error.localizedDescription
-                    return
-                }
-                // The user may have moved on to another book meanwhile.
-                if viewModel.requestedID == id { viewModel.loadBook(id: id) }
-                appState.libraryVM?.loadBooks()
-                appState.statsVM?.loadStats()
-            }
-        }
-    }
 }

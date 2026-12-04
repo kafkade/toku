@@ -74,10 +74,17 @@ public struct BookDetail: Decodable, Equatable, Sendable {
     public let sessions: [ReadingSessionEntry]
     /// Most recent progress entries (at most 200), newest first.
     public let recentProgress: [ProgressEntry]
+    /// Statuses the reading state machine allows next, in display order.
+    public let availableTransitions: [ReadingStatus]
+    /// The latest entry of each progress type in the current reading.
+    public let currentProgress: [ProgressEntry]
+    /// The open reading's session id, when the current reading is unfinished.
+    public let openSessionId: String?
 
     enum CodingKeys: String, CodingKey {
         case description, durationMinutes, contributors, isbns, goodreadsId, calibreId, tags,
-            shelves, sessions, recentProgress
+            shelves, sessions, recentProgress, availableTransitions, currentProgress,
+            openSessionId
     }
 
     public init(from decoder: Decoder) throws {
@@ -93,6 +100,21 @@ public struct BookDetail: Decodable, Equatable, Sendable {
         shelves = try c.decode([String].self, forKey: .shelves)
         sessions = try c.decode([ReadingSessionEntry].self, forKey: .sessions)
         recentProgress = try c.decode([ProgressEntry].self, forKey: .recentProgress)
+        availableTransitions =
+            try c.decodeIfPresent([ReadingStatus].self, forKey: .availableTransitions) ?? []
+        currentProgress =
+            try c.decodeIfPresent([ProgressEntry].self, forKey: .currentProgress) ?? []
+        openSessionId = try c.decodeIfPresent(String.self, forKey: .openSessionId)
+    }
+
+    /// The current reading's latest entry of `type`.
+    public func latest(_ type: ProgressType) -> ProgressEntry? {
+        currentProgress.first { $0.progressType == type }
+    }
+
+    /// The open reading, if the current reading is unfinished.
+    public var openSession: ReadingSessionEntry? {
+        sessions.first { $0.id == openSessionId }
     }
 }
 
@@ -112,6 +134,7 @@ public struct ReadingSessionEntry: Codable, Equatable, Identifiable, Sendable {
 
 public struct ProgressEntry: Codable, Equatable, Identifiable, Sendable {
     public let id: String
+    public let sessionId: String?
     public let progressType: ProgressType
     public let value: Int
     public let note: String?

@@ -27,5 +27,10 @@ cargo run -p toku-cli -- --data-dir /tmp/toku-scratch import goodreads ~/Downloa
 cargo run -p toku-cli -- --data-dir /tmp/toku-scratch stats
 ```
 
+`toku reading start|finish|hold|abandon|resume|update` follow the same reading rules as the app
+(state machine, sessions, dates). `toku add --status`, `toku edit --status`, and bulk status
+changes are developer repair overrides, not reading workflows: they set the status without the
+state machine (`toku add --status reading` also opens a reading session).
+
 Read-only inspection of the app's library, if needed, is separate future work (explicit path,
 read-only open, no migrations, plaintext libraries only).

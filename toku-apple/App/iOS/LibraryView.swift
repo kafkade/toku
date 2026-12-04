@@ -47,8 +47,10 @@ struct LibraryView: View {
             .refreshable { viewModel.loadBooks() }
             .libraryActionAlert(viewModel)
             .sheet(item: $progressBook) { book in
-                ProgressUpdateSheet(book: book, viewModel: viewModel)
-                    .presentationDetents([.medium])
+                if let ffi {
+                    ProgressSheet(bookID: book.id, ffi: ffi)
+                        .presentationDetents([.medium, .large])
+                }
             }
             .onAppear {
                 if !viewModel.hasLoaded { viewModel.loadBooks() }
@@ -109,13 +111,8 @@ struct LibraryView: View {
             if book.status == .reading {
                 Button("Update Progress…", systemImage: "bookmark") { progressBook = book }
             }
-            Menu("Status") {
-                ForEach(ReadingStatus.allCases) { status in
-                    Button(status.displayName) {
-                        viewModel.updateStatus(id: book.id, status: status)
-                    }
-                }
-            }
+            // Status changes (and finishing with a rating and note) happen on the book's
+            // screen, which offers only what the reading state machine allows.
             Divider()
             Button("Delete", systemImage: "trash", role: .destructive) {
                 viewModel.deleteBook(id: book.id)

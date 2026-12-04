@@ -164,6 +164,11 @@ final class LibraryViewModelTests: XCTestCase {
     func testAbandonedStatusRoundTrips() async throws {
         let page = try ffi.queryBooks(BookQuery(text: "neuromancer"))
         let id = try XCTUnwrap(page.books.first?.id)
+        // Want to Read can't be abandoned directly (reading state machine): start first.
+        XCTAssertThrowsError(try ffi.updateBookStatus(id: id, status: .abandoned)) {
+            guard case TokuError.invalid = $0 else { return XCTFail("\($0)") }
+        }
+        try ffi.startReading(id: id)
         try ffi.updateBookStatus(id: id, status: .abandoned)
         XCTAssertEqual(try ffi.getBook(id: id).status, .abandoned)
         XCTAssertNoThrow(try ffi.listBooks())

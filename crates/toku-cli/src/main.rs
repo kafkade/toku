@@ -8,10 +8,10 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
 use toku_core::{
     Author, Book, BookFormat, ContributorRole, CurrentlyReadingInput, Isbn, PaceRating,
-    ProgressType, ReadingProgress, ReadingSession, ReadingStatus, SmartFilter, StatsInput, TagType,
-    TokuConfig, compute_stats, parse_duration_to_minutes,
+    ProgressType, ReadingSession, ReadingStatus, SmartFilter, StatsInput, TagType, TokuConfig,
+    compute_stats, parse_duration_to_minutes,
 };
-use toku_db::{BookRepository, Database};
+use toku_db::{BookRepository, Database, FinishInput, ReadingTracker};
 use toku_files::{
     Converter, EbookFile, FileFormat, FileRepository, UsageTotals, VerifyStatus, sha256_file,
     usage_by_key, usage_totals, verify_file,
@@ -1795,6 +1795,8 @@ fn apply_post_add(
         }
     }
     if let Some(target) = status {
+        // Developer repair override: sets the status directly (no state-machine check).
+        // Reading workflows use `toku reading …`, which goes through the reading tracker.
         repo.update_book_status(&book.id, target)?;
         if target == ReadingStatus::Reading {
             let session = ReadingSession::new(book.id);
@@ -2694,29 +2696,27 @@ fn resolve_book(repo: &BookRepository, title: &str) -> Result<Book> {
     }
 }
 
+/// A reading-tracker error as a CLI error (user-facing messages pass through unchanged).
+fn reading_error(e: toku_db::DbError) -> anyhow::Error {
+    match e {
+        toku_db::DbError::InvalidInput(msg) => anyhow::anyhow!(msg),
+        other => anyhow::Error::new(other),
+    }
+}
+
 fn cmd_reading(
     repo: &BookRepository,
     action: ReadingAction,
     output_format: &OutputFormat,
 ) -> Result<()> {
     match action {
+        // All reading changes go through the reading tracker (R-08): the state machine, the
+        // session that each reading opens and closes, and their sync ops.
         ReadingAction::Start { book: title } => {
             let book = resolve_book(repo, &title)?;
-            let target = ReadingStatus::Reading;
-
-            if !book.status.can_transition_to(&target) {
-                anyhow::bail!(
-                    "cannot start: \"{}\" is currently {} (expected want-to-read, on-hold, abandoned, or read)",
-                    book.title,
-                    book.status
-                );
-            }
-
-            repo.update_book_status(&book.id, target)?;
-
-            let session = ReadingSession::new(book.id);
-            repo.create_reading_session(&session)?;
-
+            ReadingTracker::new(repo.db())
+                .start(&book.id, None)
+                .map_err(reading_error)?;
             eprintln!("✓ Started reading \"{}\"", book.title);
             Ok(())
         }
@@ -2726,25 +2726,15 @@ fn cmd_reading(
             rating,
         } => {
             let book = resolve_book(repo, &title)?;
-            let target = ReadingStatus::Read;
-
-            if !book.status.can_transition_to(&target) {
-                anyhow::bail!(
-                    "cannot finish: \"{}\" is currently {} (expected reading)",
-                    book.title,
-                    book.status
-                );
-            }
-
-            if let Some(r) = rating {
-                if !(0..=10).contains(&r) {
-                    anyhow::bail!("rating must be between 0 and 10, got {r}");
-                }
-                repo.update_book_rating(&book.id, r)?;
-            }
-
-            repo.update_book_status(&book.id, target)?;
-
+            ReadingTracker::new(repo.db())
+                .finish(
+                    &book.id,
+                    FinishInput {
+                        rating,
+                        ..Default::default()
+                    },
+                )
+                .map_err(reading_error)?;
             match rating {
                 Some(r) => eprintln!(
                     "✓ Finished \"{}\" — rated {:.1}★",
@@ -2758,55 +2748,37 @@ fn cmd_reading(
 
         ReadingAction::Abandon { book: title } => {
             let book = resolve_book(repo, &title)?;
-            let target = ReadingStatus::Abandoned;
-
-            if !book.status.can_transition_to(&target) {
-                anyhow::bail!(
-                    "cannot abandon: \"{}\" is currently {} (expected reading)",
-                    book.title,
-                    book.status
-                );
-            }
-
-            repo.update_book_status(&book.id, target)?;
+            ReadingTracker::new(repo.db())
+                .set_status(&book.id, ReadingStatus::Abandoned)
+                .map_err(reading_error)?;
             eprintln!("✓ Abandoned \"{}\"", book.title);
             Ok(())
         }
 
         ReadingAction::Hold { book: title } => {
             let book = resolve_book(repo, &title)?;
-            let target = ReadingStatus::OnHold;
-
-            if !book.status.can_transition_to(&target) {
-                anyhow::bail!(
-                    "cannot hold: \"{}\" is currently {} (expected reading)",
-                    book.title,
-                    book.status
-                );
-            }
-
-            repo.update_book_status(&book.id, target)?;
+            ReadingTracker::new(repo.db())
+                .set_status(&book.id, ReadingStatus::OnHold)
+                .map_err(reading_error)?;
             eprintln!("✓ Put \"{}\" on hold", book.title);
             Ok(())
         }
 
         ReadingAction::Resume { book: title } => {
             let book = resolve_book(repo, &title)?;
-            let target = ReadingStatus::Reading;
-
-            if !book.status.can_transition_to(&target) {
+            if !matches!(
+                book.status,
+                ReadingStatus::OnHold | ReadingStatus::Abandoned
+            ) {
                 anyhow::bail!(
                     "cannot resume: \"{}\" is currently {} (expected on-hold or abandoned)",
                     book.title,
                     book.status
                 );
             }
-
-            repo.update_book_status(&book.id, target)?;
-
-            let session = ReadingSession::new(book.id);
-            repo.create_reading_session(&session)?;
-
+            ReadingTracker::new(repo.db())
+                .start(&book.id, None)
+                .map_err(reading_error)?;
             eprintln!("✓ Resumed reading \"{}\"", book.title);
             Ok(())
         }
@@ -2821,20 +2793,9 @@ fn cmd_reading(
         } => {
             let book = resolve_book(repo, &title)?;
 
-            if book.status != ReadingStatus::Reading {
-                anyhow::bail!(
-                    "cannot update progress: \"{}\" is currently {} (expected reading)",
-                    book.title,
-                    book.status
-                );
-            }
-
             let (progress_type, value) = if let Some(p) = page {
                 (ProgressType::Page, p)
             } else if let Some(pct) = percent {
-                if !(0..=100).contains(&pct) {
-                    anyhow::bail!("percentage must be between 0 and 100, got {pct}");
-                }
                 (ProgressType::Percent, pct)
             } else if let Some(ch) = chapter {
                 (ProgressType::Chapter, ch)
@@ -2846,12 +2807,9 @@ fn cmd_reading(
                 anyhow::bail!("specify one of --page, --percent, --chapter, or --duration");
             };
 
-            let active_session = repo.get_active_session(&book.id)?;
-
-            let mut progress = ReadingProgress::new(book.id, progress_type, value);
-            progress.session_id = active_session.map(|s| s.id);
-            progress.note = note;
-            repo.log_progress(&progress)?;
+            ReadingTracker::new(repo.db())
+                .log_progress(&book.id, progress_type, value, note)
+                .map_err(reading_error)?;
 
             let label = match progress_type {
                 ProgressType::Page => format!("Page {value}"),
@@ -3880,6 +3838,7 @@ fn cmd_bulk(repo: &BookRepository, action: BulkAction) -> Result<()> {
                         target_status.as_str()
                     );
                 } else {
+                    // Developer repair override (see DEVTOOL.md): status only, no sessions.
                     repo.update_book_status(&book.id, target_status)?;
                     eprintln!(
                         "  ✓ \"{}\" ({} → {})",

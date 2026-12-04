@@ -63,8 +63,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde::Serialize;
 use toku_core::{
-    Author, Book, ContributorRole, CurrentlyReadingInput, ProgressType, ReadingProgress,
-    ReadingStatus, StatsInput, compute_stats,
+    Author, Book, ContributorRole, CurrentlyReadingInput, ProgressType, ReadingStatus, StatsInput,
+    compute_stats,
 };
 use toku_db::{BookRepository, Database};
 
@@ -93,6 +93,10 @@ pub enum TokuStatus {
     ErrorCancelled = 8,
     /// The operation did not finish within its time limit.
     ErrorTimeout = 9,
+    /// The request was rejected and can be corrected (for example a status change the reading
+    /// state machine doesn't allow, or a finish date before the start date). The message from
+    /// `toku_last_error` is user-facing.
+    ErrorInvalidArgument = 10,
 }
 
 // ── Opaque handle ───────────────────────────────────────────────────────
@@ -896,24 +900,170 @@ pub unsafe extern "C" fn toku_update_book_status(
         };
 
         acquire_db!(db => handle);
-        let repo = BookRepository::new(handle);
-
-        match repo.update_book_status(&uuid, reading_status) {
-            Ok(true) => {
-                // `update_book_status` emits the Book Update sync op atomically
-                // with the write, identical to the CLI path.
-                TokuStatus::Ok
-            }
-            Ok(false) => {
-                set_last_error("book not found");
-                TokuStatus::ErrorNotFound
-            }
-            Err(e) => {
-                set_last_error(&format!("failed to update status: {e}"));
-                TokuStatus::ErrorDb
-            }
-        }
+        // Follows the reading state machine (R-08): Reading starts or resumes a reading,
+        // Read finishes it (without rating or note); see `toku_finish_reading`.
+        tracker_status(
+            toku_db::ReadingTracker::new(handle).set_status(&uuid, reading_status),
+            "failed to update status",
+        )
     }))
+}
+
+/// Map a reading-tracker result to a status, recording the message.
+fn tracker_status(result: Result<(), toku_db::DbError>, context: &str) -> TokuStatus {
+    match result {
+        Ok(()) => TokuStatus::Ok,
+        Err(toku_db::DbError::InvalidInput(msg)) => {
+            set_last_error(&msg);
+            TokuStatus::ErrorInvalidArgument
+        }
+        Err(toku_db::DbError::NotFound(msg)) => {
+            set_last_error(&format!("not found: {msg}"));
+            TokuStatus::ErrorNotFound
+        }
+        Err(e) => {
+            set_last_error(&format!("{context}: {e}"));
+            TokuStatus::ErrorDb
+        }
+    }
+}
+
+/// Parse an optional RFC 3339 date argument (null = now).
+///
+/// # Safety
+/// `ptr` must be null or a valid NUL-terminated UTF-8 string.
+unsafe fn date_arg(
+    ptr: *const c_char,
+) -> Result<Option<chrono::DateTime<chrono::Utc>>, TokuStatus> {
+    match unsafe { cstr_opt(ptr) }? {
+        None => Ok(None),
+        Some(s) => toku_db::reading::parse_date(s).map(Some).map_err(|e| {
+            set_last_error(&e.to_string());
+            TokuStatus::ErrorInvalidArgument
+        }),
+    }
+}
+
+/// Start reading a book (R-08): from Want to Read or Read (a reread) a new reading begins;
+/// from On Hold or Abandoned the open reading resumes. `started_at` is an RFC 3339 date, or
+/// null for now; dates are UTC days and can't be after today. A status change the reading state
+/// machine doesn't allow returns `ErrorInvalidArgument` with a user-facing message.
+///
+/// # Safety
+/// - `db` must be a valid handle from `toku_open`.
+/// - `id` must be a valid NUL-terminated UUID string; `started_at` null or a valid string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn toku_start_reading(
+    db: *mut TokuDb,
+    id: *const c_char,
+    started_at: *const c_char,
+) -> TokuStatus {
+    ffi_guard(AssertUnwindSafe(|| {
+        clear_last_error();
+        if db.is_null() {
+            set_last_error("null db pointer");
+            return TokuStatus::ErrorNullPointer;
+        }
+        let uuid = match unsafe { uuid_arg(id) } {
+            Ok(u) => u,
+            Err(st) => return st,
+        };
+        let at = match unsafe { date_arg(started_at) } {
+            Ok(d) => d,
+            Err(st) => return st,
+        };
+        acquire_db!(db => handle);
+        tracker_status(
+            toku_db::ReadingTracker::new(handle).start(&uuid, at),
+            "failed to start reading",
+        )
+    }))
+}
+
+/// Finish reading a book (R-08): Reading → Read, closing the reading with its finish date
+/// (RFC 3339, null for now), a rating 0–10 in half stars (-1 for none; mirrored to the book),
+/// and an optional note (null or empty for none).
+///
+/// # Safety
+/// - `db` must be a valid handle from `toku_open`.
+/// - `id` must be a valid NUL-terminated UUID string; `finished_at` and `notes` null or valid
+///   strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn toku_finish_reading(
+    db: *mut TokuDb,
+    id: *const c_char,
+    finished_at: *const c_char,
+    rating: i32,
+    notes: *const c_char,
+) -> TokuStatus {
+    ffi_guard(AssertUnwindSafe(|| {
+        clear_last_error();
+        if db.is_null() {
+            set_last_error("null db pointer");
+            return TokuStatus::ErrorNullPointer;
+        }
+        let uuid = match unsafe { uuid_arg(id) } {
+            Ok(u) => u,
+            Err(st) => return st,
+        };
+        let at = match unsafe { date_arg(finished_at) } {
+            Ok(d) => d,
+            Err(st) => return st,
+        };
+        let notes = match unsafe { cstr_opt(notes) } {
+            Ok(n) => n.map(str::to_string),
+            Err(st) => return st,
+        };
+        acquire_db!(db => handle);
+        tracker_status(
+            toku_db::ReadingTracker::new(handle).finish(
+                &uuid,
+                toku_db::FinishInput {
+                    at,
+                    rating: (rating >= 0).then_some(rating),
+                    notes,
+                },
+            ),
+            "failed to finish reading",
+        )
+    }))
+}
+
+/// Delete a mistaken progress entry by its id. Emits a Progress Delete sync op.
+///
+/// # Safety
+/// - `db` must be a valid handle from `toku_open`.
+/// - `id` must be a valid NUL-terminated UUID string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn toku_delete_progress(db: *mut TokuDb, id: *const c_char) -> TokuStatus {
+    ffi_guard(AssertUnwindSafe(|| {
+        clear_last_error();
+        if db.is_null() {
+            set_last_error("null db pointer");
+            return TokuStatus::ErrorNullPointer;
+        }
+        let uuid = match unsafe { uuid_arg(id) } {
+            Ok(u) => u,
+            Err(st) => return st,
+        };
+        acquire_db!(db => handle);
+        tracker_status(
+            toku_db::ReadingTracker::new(handle).delete_progress(&uuid),
+            "failed to delete progress",
+        )
+    }))
+}
+
+/// Parse a UUID argument.
+///
+/// # Safety
+/// `ptr` must be a valid NUL-terminated UTF-8 string.
+unsafe fn uuid_arg(ptr: *const c_char) -> Result<uuid::Uuid, TokuStatus> {
+    let s = unsafe { cstr_to_str(ptr) }?;
+    uuid::Uuid::parse_str(s).map_err(|_| {
+        set_last_error("invalid UUID format");
+        TokuStatus::ErrorInvalidUtf8
+    })
 }
 
 /// Update a book's rating (0–10 scale). Pass -1 to clear the rating.
@@ -1033,36 +1183,15 @@ pub unsafe extern "C" fn toku_log_progress(
             }
         };
 
-        if value < 0 {
-            set_last_error("progress value must be non-negative");
-            return TokuStatus::ErrorInvalidUtf8;
-        }
-        if matches!(ptype, ProgressType::Percent) && value > 100 {
-            set_last_error("percent must be between 0 and 100");
-            return TokuStatus::ErrorInvalidUtf8;
-        }
-
         acquire_db!(db => handle);
-        let repo = BookRepository::new(handle);
-
-        // Ensure the book exists so we return NotFound rather than a dangling entry.
-        if let Err(e) = repo.get_book(&uuid) {
-            set_last_error(&format!("book not found: {e}"));
-            return TokuStatus::ErrorNotFound;
-        }
-
-        let active_session = repo.get_active_session(&uuid).ok().flatten();
-        let mut progress = ReadingProgress::new(uuid, ptype, value);
-        progress.session_id = active_session.map(|s| s.id);
-
-        if let Err(e) = repo.log_progress(&progress) {
-            set_last_error(&format!("failed to log progress: {e}"));
-            return TokuStatus::ErrorDb;
-        }
-
-        // `log_progress` emits the Progress Create sync op atomically with the
-        // write, identical to the CLI path.
-        TokuStatus::Ok
+        // The book must be Reading; the entry joins its current reading. Emits the Progress
+        // Create sync op atomically with the write, identical to the CLI path.
+        tracker_status(
+            toku_db::ReadingTracker::new(handle)
+                .log_progress(&uuid, ptype, value, None)
+                .map(|_| ()),
+            "failed to log progress",
+        )
     }))
 }
 
@@ -2369,6 +2498,157 @@ mod tests {
         unsafe { toku_close(db) };
     }
 
+    fn status_of(db: *mut TokuDb, id: &str) -> String {
+        let id_c = CString::new(id).unwrap();
+        let mut out: *mut c_char = std::ptr::null_mut();
+        assert!(matches!(
+            unsafe { toku_get_book_detail(db, id_c.as_ptr(), &mut out) },
+            TokuStatus::Ok
+        ));
+        let v: serde_json::Value =
+            serde_json::from_str(unsafe { CStr::from_ptr(out) }.to_str().unwrap()).unwrap();
+        unsafe { toku_free_string(out) };
+        v["status"].as_str().unwrap().to_string()
+    }
+
+    fn last_error() -> String {
+        unsafe { CStr::from_ptr(toku_last_error()) }
+            .to_str()
+            .unwrap()
+            .to_string()
+    }
+
+    /// R-08 through the C ABI: start, log, finish with rating and note, then the history.
+    #[test]
+    fn reading_start_progress_finish_and_delete() {
+        let db = open_memory_db();
+        let id = add_test_book(db, "Tracked", None);
+        let id_c = CString::new(id.clone()).unwrap();
+
+        let started = CString::new("2026-01-02T12:00:00Z").unwrap();
+        assert!(matches!(
+            unsafe { toku_start_reading(db, id_c.as_ptr(), started.as_ptr()) },
+            TokuStatus::Ok
+        ));
+        assert_eq!(status_of(db, &id), "reading");
+
+        let minutes = CString::new("duration").unwrap();
+        assert!(matches!(
+            unsafe { toku_log_progress(db, id_c.as_ptr(), minutes.as_ptr(), 95) },
+            TokuStatus::Ok
+        ));
+
+        // Progress was logged today, so the reading finishes today (a backdated finish before
+        // that progress would be rejected).
+        let note = CString::new("Great ending.").unwrap();
+        assert!(matches!(
+            unsafe { toku_finish_reading(db, id_c.as_ptr(), std::ptr::null(), 9, note.as_ptr()) },
+            TokuStatus::Ok
+        ));
+
+        let mut out: *mut c_char = std::ptr::null_mut();
+        let detail = json_of(
+            unsafe { toku_get_book_detail(db, id_c.as_ptr(), &mut out) },
+            out,
+        );
+        assert_eq!(detail["status"], "read");
+        assert_eq!(detail["rating"], 9);
+        assert_eq!(
+            detail["available_transitions"],
+            serde_json::json!(["reading"])
+        );
+        let session = &detail["sessions"][0];
+        assert!(
+            session["started_at"]
+                .as_str()
+                .unwrap()
+                .starts_with("2026-01-02")
+        );
+        let today = chrono::Utc::now().date_naive().to_string();
+        assert!(session["finished_at"].as_str().unwrap().starts_with(&today));
+        assert_eq!(session["rating"], 9);
+        assert_eq!(session["notes"], "Great ending.");
+        let entry = &detail["recent_progress"][0];
+        assert_eq!(entry["progress_type"], "duration");
+        assert_eq!(entry["session_id"], session["id"]);
+
+        let entry_id = CString::new(entry["id"].as_str().unwrap()).unwrap();
+        assert!(matches!(
+            unsafe { toku_delete_progress(db, entry_id.as_ptr()) },
+            TokuStatus::Ok
+        ));
+        assert!(matches!(
+            unsafe { toku_delete_progress(db, entry_id.as_ptr()) },
+            TokuStatus::ErrorNotFound
+        ));
+        unsafe { toku_close(db) };
+    }
+
+    #[test]
+    fn reading_rejections_are_invalid_arguments_with_messages() {
+        let db = open_memory_db();
+        let id = add_test_book(db, "Unread", None);
+        let id_c = CString::new(id.clone()).unwrap();
+
+        // Want to Read can't jump to Read or On Hold, and there is nothing to log yet.
+        let read = CString::new("read").unwrap();
+        assert!(matches!(
+            unsafe { toku_update_book_status(db, id_c.as_ptr(), read.as_ptr()) },
+            TokuStatus::ErrorInvalidArgument
+        ));
+        assert!(
+            last_error().contains("can't be marked Read"),
+            "{}",
+            last_error()
+        );
+        assert!(matches!(
+            unsafe {
+                toku_finish_reading(db, id_c.as_ptr(), std::ptr::null(), -1, std::ptr::null())
+            },
+            TokuStatus::ErrorInvalidArgument
+        ));
+        let page = CString::new("page").unwrap();
+        assert!(matches!(
+            unsafe { toku_log_progress(db, id_c.as_ptr(), page.as_ptr(), 3) },
+            TokuStatus::ErrorInvalidArgument
+        ));
+        assert!(last_error().contains("while reading"));
+
+        let bad_date = CString::new("yesterday").unwrap();
+        assert!(matches!(
+            unsafe { toku_start_reading(db, id_c.as_ptr(), bad_date.as_ptr()) },
+            TokuStatus::ErrorInvalidArgument
+        ));
+        assert_eq!(status_of(db, &id), "want-to-read", "nothing changed");
+
+        // The generic status call follows the same rules: Reading starts a reading.
+        let reading = CString::new("reading").unwrap();
+        assert!(matches!(
+            unsafe { toku_update_book_status(db, id_c.as_ptr(), reading.as_ptr()) },
+            TokuStatus::Ok
+        ));
+        let mut out: *mut c_char = std::ptr::null_mut();
+        let detail = json_of(
+            unsafe { toku_get_book_detail(db, id_c.as_ptr(), &mut out) },
+            out,
+        );
+        assert_eq!(detail["sessions"].as_array().unwrap().len(), 1);
+        let rating_too_high = 11;
+        assert!(matches!(
+            unsafe {
+                toku_finish_reading(
+                    db,
+                    id_c.as_ptr(),
+                    std::ptr::null(),
+                    rating_too_high,
+                    std::ptr::null(),
+                )
+            },
+            TokuStatus::ErrorInvalidArgument
+        ));
+        unsafe { toku_close(db) };
+    }
+
     #[test]
     fn log_progress_success() {
         let db = open_memory_db();
@@ -2376,6 +2656,10 @@ mod tests {
         let id_c = CString::new(id.clone()).unwrap();
         let type_c = CString::new("page").unwrap();
 
+        assert!(matches!(
+            unsafe { toku_start_reading(db, id_c.as_ptr(), std::ptr::null()) },
+            TokuStatus::Ok
+        ));
         let result = unsafe { toku_log_progress(db, id_c.as_ptr(), type_c.as_ptr(), 42) };
         assert!(matches!(result, TokuStatus::Ok));
 
@@ -2423,8 +2707,12 @@ mod tests {
         let id_c = CString::new(id).unwrap();
         let type_c = CString::new("percent").unwrap();
 
+        assert!(matches!(
+            unsafe { toku_start_reading(db, id_c.as_ptr(), std::ptr::null()) },
+            TokuStatus::Ok
+        ));
         let result = unsafe { toku_log_progress(db, id_c.as_ptr(), type_c.as_ptr(), 150) };
-        assert!(matches!(result, TokuStatus::ErrorInvalidUtf8));
+        assert!(matches!(result, TokuStatus::ErrorInvalidArgument));
 
         unsafe { toku_close(db) };
     }
@@ -2443,6 +2731,10 @@ mod tests {
 
         let id_c = CString::new(id).unwrap();
         let type_c = CString::new("page").unwrap();
+        assert!(matches!(
+            unsafe { toku_start_reading(db, id_c.as_ptr(), std::ptr::null()) },
+            TokuStatus::Ok
+        ));
         let result = unsafe { toku_log_progress(db, id_c.as_ptr(), type_c.as_ptr(), 30) };
         assert!(matches!(result, TokuStatus::Ok));
 
@@ -2536,6 +2828,10 @@ mod tests {
         let type_c = CString::new("page").unwrap();
 
         // No device configured — the write succeeds but no op is recorded.
+        assert!(matches!(
+            unsafe { toku_start_reading(db, id_c.as_ptr(), std::ptr::null()) },
+            TokuStatus::Ok
+        ));
         let result = unsafe { toku_log_progress(db, id_c.as_ptr(), type_c.as_ptr(), 15) };
         assert!(matches!(result, TokuStatus::Ok));
 

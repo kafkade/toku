@@ -77,6 +77,28 @@ existing library.
   dated finishes. These are the same numbers `toku stats` prints for the same library. Books
   imported without a read date count only in *All time* until read dates are imported (#293).
 
+## Reading tracking (R-08)
+
+The book screen offers only the status changes the core reading state machine allows
+(`available_transitions` in `toku_get_book_detail`): **Start Reading** (Want to Read),
+**Read Again** (Read), **Resume Reading** (On Hold, Abandoned), **Finish…**, **Put on Hold**,
+and **Abandon**. Each reading is a session: starting opens one, finishing closes it with a
+finish date, an optional half-star rating (also shown as the book's rating), and an optional
+note. On Hold and Abandoned keep the reading open (resuming continues it), so they don't count
+as finishes.
+
+- **Progress** in pages, percent, or minutes, prefilled from the current reading: a quick sheet
+  on iPhone (book screen, or long-press a book in the library), inline in the Mac detail pane.
+- **History** on the book screen: readings with dates, rating, and note, and recent progress;
+  delete a mistaken progress entry.
+- **Dates are UTC days**, like the statistics: date pickers and history show UTC, and
+  "today" means now.
+
+Rejected changes (for example a finish date before the start, or a page beyond the book's page
+count) come back from Rust as `TokuError.invalid` with a message the app shows as is. Across
+devices, finishing a reading and deleting progress sync as session updates and progress
+deletes, which other devices apply once #284 lands.
+
 ## Moving the earlier Mac library (R-14)
 
 The earlier, unsandboxed Mac beta (`com.kafkade.toku.mac`) kept its library in

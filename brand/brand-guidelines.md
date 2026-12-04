@@ -48,6 +48,9 @@ so the two icons carry the same weight side by side.
 light (about 1 : 1), so the dot only reads because the paper ring sits between
 them. Keep the ring at every size.
 
+Every kafkade app's tile colour and measured contrast are in the
+[colour registry](https://github.com/kafkade/brand/blob/main/docs/colour-registry.md).
+
 ## Typography
 
 - **Wordmark:** Space Grotesk SemiBold, tracking −0.02em, outlined in the SVGs

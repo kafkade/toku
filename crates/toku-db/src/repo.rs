@@ -18,6 +18,11 @@ impl<'a> BookRepository<'a> {
         Self { db }
     }
 
+    /// The database this repository uses.
+    pub fn db(&self) -> &'a Database {
+        self.db
+    }
+
     /// Run a mutation together with its sync-op emission atomically.
     ///
     /// A transaction is opened only when the connection is not already inside a
@@ -620,6 +625,27 @@ impl<'a> BookRepository<'a> {
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(DbError::Sqlite(e)),
         }
+    }
+
+    /// The latest page progress of the book's open reading attempt (see
+    /// [`crate::reading`]), so a new reading starts clean and percent or minutes entries
+    /// aren't read as pages.
+    pub fn current_page_progress(
+        &self,
+        book_id: &Uuid,
+    ) -> Result<Option<ReadingProgress>, DbError> {
+        let sql = format!(
+            "SELECT * FROM ({}) WHERE progress_type = 'page' LIMIT 1",
+            crate::reading::OPEN_ATTEMPT_PROGRESS_SQL
+        );
+        let row = self
+            .db
+            .conn
+            .query_row(&sql, params![book_id.to_string()], |row| {
+                Ok(row_to_reading_progress(row))
+            })
+            .optional()?;
+        Ok(row.and_then(Result::ok))
     }
 
     /// Get the active (unfinished) reading session for a book.
@@ -1350,7 +1376,7 @@ impl<'a> BookRepository<'a> {
 
         let mut results = Vec::new();
         for book in books {
-            let progress = self.get_latest_progress(&book.id)?;
+            let progress = self.current_page_progress(&book.id)?;
             let authors = self.get_book_authors(&book.id)?;
             results.push((book, progress, authors));
         }

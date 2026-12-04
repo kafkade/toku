@@ -321,6 +321,12 @@ final class AppState: ObservableObject {
     }
     #endif
 
+    /// After a reading change (status, progress, finish): refresh the library and statistics.
+    func refreshAfterReadingChange() {
+        libraryVM?.loadBooks()
+        statsVM?.loadStats()
+    }
+
     /// Run a best-effort sync at launch and refresh the library and stats if
     /// remote changes were applied. Safe to call when sync is not configured.
     func performLaunchSync() {

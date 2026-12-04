@@ -22,14 +22,6 @@ struct LibraryGridView: View {
                             .onTapGesture { selectedBookID = book.id }
                             .onAppear { viewModel.loadMoreIfNeeded(current: book) }
                             .contextMenu {
-                                Menu("Status") {
-                                    ForEach(ReadingStatus.allCases) { status in
-                                        Button(status.displayName) {
-                                            viewModel.updateStatus(id: book.id, status: status)
-                                        }
-                                    }
-                                }
-                                Divider()
                                 Button("Delete", role: .destructive) {
                                     viewModel.deleteBook(id: book.id)
                                 }

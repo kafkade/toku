@@ -8,6 +8,7 @@ mod library_check;
 mod library_io;
 mod library_query;
 mod merge;
+pub mod reading;
 mod repo;
 mod snapshot;
 mod sync_repo;
@@ -28,6 +29,7 @@ pub use library_query::{
     fts_expression, list_shelves_with_counts, query_books,
 };
 pub use merge::MergeEngine;
+pub use reading::{FinishInput, ReadingTracker, available_transitions};
 pub use repo::{
     BookRepository, book_op_fields, progress_op_fields, session_op_fields, tag_op_fields,
 };

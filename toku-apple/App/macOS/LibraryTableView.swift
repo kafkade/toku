@@ -90,12 +90,6 @@ struct LibraryTableView: View {
         .libraryActionAlert(viewModel)
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first {
-                Menu("Status") {
-                    ForEach(ReadingStatus.allCases) { status in
-                        Button(status.displayName) { viewModel.updateStatus(id: id, status: status) }
-                    }
-                }
-                Divider()
                 Button("Delete Book", role: .destructive) {
                     viewModel.deleteBook(id: id)
                 }

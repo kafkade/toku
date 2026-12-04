@@ -99,6 +99,32 @@ count) come back from Rust as `TokuError.invalid` with a message the app shows a
 devices, finishing a reading and deleting progress sync as session updates and progress
 deletes, which other devices apply once #284 lands.
 
+## Metadata lookup and adding books (R-04, R-05)
+
+TokuKit looks books up in Open Library and adds them with their metadata; the add screens
+(scanner, search, manual entry) come with #270.
+
+- **`lookupISBN(_:)`** (ISBN-10 or 13): if the library already has the ISBN in either form, it
+  returns `.owned(bookID:)` without using the network. Otherwise it returns a
+  `MetadataPreview` of that exact edition (title, authors, page count, language, publishers,
+  cover URL) and notes the library's copy if the edition lists another owned ISBN.
+- **`searchMetadata(_:)`** by title and/or author: each result is a work's best edition for the
+  user's language (`Locale.current`), with that edition's own ISBNs and language. Open it with
+  `lookupEdition(key:)` for the full preview.
+- **`addBook(_ NewBook)`** saves a preview's `newBook` (edit it and list the changed fields in
+  `userEdited`) or a manual entry, offline, in one atomic write: authors in order, every ISBN in
+  both forms, the initial status (Reading also opens a reading), and where each field came
+  from. If the library already has one of the ISBNs, nothing is written and that book is
+  returned (`created == false`). Publishers are shown but not stored yet; the Open Library keys
+  are kept in the provenance until #215.
+
+Lookups are `async`: the request runs on its own queue and holds neither the library nor the
+main thread, and a result arriving after the library is closed (locked) is discarded
+(`TokuError.closed`). Cancel through a `TokuOperation` or by cancelling the task. Errors:
+`.invalid` (not an ISBN), `.notFound`, `.network` (offline), `.provider` (throttled, server
+error, or unreadable data), and `.timeout` (30 s). Requests go to Open Library only, one at a
+time and about one per second; nothing is sent but the ISBN or search text.
+
 ## Moving the earlier Mac library (R-14)
 
 The earlier, unsandboxed Mac beta (`com.kafkade.toku.mac`) kept its library in

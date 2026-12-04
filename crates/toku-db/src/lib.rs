@@ -1,3 +1,4 @@
+mod add_book;
 mod backfill;
 #[cfg(feature = "sqlcipher")]
 pub mod crypt_migrate;
@@ -13,6 +14,7 @@ mod repo;
 mod snapshot;
 mod sync_repo;
 
+pub use add_book::{AddOutcome, NewBook, NewBookSource, add_book_full, find_owned_isbns};
 pub use backfill::{BackfillCounts, backfill_sync_ops};
 pub use database::Database;
 #[cfg(feature = "sqlcipher")]

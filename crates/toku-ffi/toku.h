@@ -57,6 +57,15 @@ typedef enum TokuStatus {
    * `toku_last_error` is user-facing.
    */
   TOKU_STATUS_ERROR_INVALID_ARGUMENT = 10,
+  /**
+   * The network is unavailable: offline, or the metadata provider can't be reached.
+   */
+  TOKU_STATUS_ERROR_NETWORK = 11,
+  /**
+   * The metadata provider answered with an error (for example throttling or a server error)
+   * or with data Toku couldn't read.
+   */
+  TOKU_STATUS_ERROR_PROVIDER = 12,
 } TokuStatus;
 
 /**
@@ -592,5 +601,82 @@ void toku_operation_progress(const struct TokuOperation *op,
  * `op` must be null or a live operation from `toku_operation_new`, freed only once.
  */
 void toku_operation_free(struct TokuOperation *op);
+
+/**
+ * Look up an ISBN (10 or 13, hyphens allowed) in Open Library and write the edition preview as
+ * JSON to `*out_json` (see the module docs; free with `toku_free_string`).
+ *
+ * Errors: `ERROR_INVALID_ARGUMENT` (not an ISBN), `ERROR_NOT_FOUND`, `ERROR_NETWORK` (offline),
+ * `ERROR_PROVIDER`, `ERROR_TIMEOUT` (30 s), `ERROR_CANCELLED`. Message from `toku_last_error`
+ * on this thread.
+ *
+ * Blocks the calling thread: call it off the main thread, and keep `op` alive until it returns.
+ *
+ * # Safety
+ * - `isbn` must be a valid NUL-terminated UTF-8 string.
+ * - `op` must be null or a live operation from `toku_operation_new`.
+ * - `out_json` must be a valid pointer to a `*mut c_char`.
+ */
+enum TokuStatus toku_meta_lookup_isbn(const char *isbn,
+                                      const struct TokuOperation *op,
+                                      char **out_json);
+
+/**
+ * Look up an Open Library edition by key (`OL123M` or `/books/OL123M`), for example a search
+ * result, and write its preview as JSON to `*out_json`. Errors as `toku_meta_lookup_isbn`.
+ *
+ * # Safety
+ * - `edition_key` must be a valid NUL-terminated UTF-8 string.
+ * - `op` must be null or a live operation from `toku_operation_new`.
+ * - `out_json` must be a valid pointer to a `*mut c_char`.
+ */
+enum TokuStatus toku_meta_lookup_edition(const char *edition_key,
+                                         const struct TokuOperation *op,
+                                         char **out_json);
+
+/**
+ * Search Open Library by title, author, or both, and write a JSON array of results (each a
+ * work's best edition for `lang`) to `*out_json`. `limit` 0 means 10; at most 20. `lang` is an
+ * ISO 639-1 preference such as `en`, or null; results show each edition's actual language.
+ * Errors as `toku_meta_lookup_isbn` (an empty query is `ERROR_INVALID_ARGUMENT`).
+ *
+ * # Safety
+ * - `query` must be a valid NUL-terminated UTF-8 string; `lang` null or one.
+ * - `op` must be null or a live operation from `toku_operation_new`.
+ * - `out_json` must be a valid pointer to a `*mut c_char`.
+ */
+enum TokuStatus toku_meta_search(const char *query,
+                                 uint32_t limit,
+                                 const char *lang,
+                                 const struct TokuOperation *op,
+                                 char **out_json);
+
+/**
+ * Which of the given ISBNs live books in the library own, in either ISBN form. `isbns_json`
+ * is a JSON array of strings; writes `{"<isbn as given>": "<book id>"}` to `*out_json`.
+ * Invalid ISBNs are left out. Never uses the network.
+ *
+ * # Safety
+ * - `db` must be a valid handle from `toku_open`.
+ * - `isbns_json` must be a valid NUL-terminated UTF-8 string.
+ * - `out_json` must be a valid pointer to a `*mut c_char`.
+ */
+enum TokuStatus toku_find_owned_isbns(struct TokuDb *db, const char *isbns_json, char **out_json);
+
+/**
+ * Add a book from a `NewBook` JSON object (a preview's `new_book`, possibly edited, or manual
+ * entry), atomically with its authors, ISBNs, initial status, and provenance. Writes
+ * `{"book_id": "<id>", "created": true}`, or `created: false` with the existing book's ID when
+ * a live book already owns one of the ISBNs (nothing is written). Never uses the network.
+ *
+ * Invalid input (no title, a bad ISBN, ISBNs belonging to different books, …) returns
+ * `ERROR_INVALID_ARGUMENT` with a user-facing message.
+ *
+ * # Safety
+ * - `db` must be a valid handle from `toku_open`.
+ * - `new_book_json` must be a valid NUL-terminated UTF-8 string.
+ * - `out_json` must be a valid pointer to a `*mut c_char`.
+ */
+enum TokuStatus toku_add_book_full(struct TokuDb *db, const char *new_book_json, char **out_json);
 
 #endif  /* TOKU_H */

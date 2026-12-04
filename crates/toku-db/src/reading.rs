@@ -445,18 +445,18 @@ fn next_utc_midnight(at: DateTime<Utc>) -> DateTime<Utc> {
 }
 
 /// A savepoint that rolls back unless released, including when dropped during a panic.
-struct SavepointGuard<'c> {
+pub(crate) struct SavepointGuard<'c> {
     conn: &'c rusqlite::Connection,
     done: bool,
 }
 
 impl<'c> SavepointGuard<'c> {
-    fn begin(conn: &'c rusqlite::Connection) -> Result<Self, DbError> {
+    pub(crate) fn begin(conn: &'c rusqlite::Connection) -> Result<Self, DbError> {
         conn.execute_batch("SAVEPOINT reading_action")?;
         Ok(Self { conn, done: false })
     }
 
-    fn release(mut self) -> Result<(), DbError> {
+    pub(crate) fn release(mut self) -> Result<(), DbError> {
         self.conn.execute_batch("RELEASE reading_action")?;
         self.done = true;
         Ok(())

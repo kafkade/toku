@@ -1943,6 +1943,8 @@ fn cmd_lookup(query: &str, limit: usize, output_format: &OutputFormat) -> Result
                         "editions": r.edition_count,
                         "languages": r.languages,
                         "openlibrary_key": r.openlibrary_key,
+                        "edition_key": r.edition_key,
+                        "edition_language": r.edition_language,
                     })
                 })
                 .collect();

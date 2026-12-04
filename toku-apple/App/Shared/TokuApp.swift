@@ -1,6 +1,9 @@
 import SwiftUI
 import TokuKit
 import TokuKitUI
+#if DEBUG
+@_spi(Testing) import TokuKit
+#endif
 
 /// Entry point for the toku app on iPhone and Mac.
 @main
@@ -70,6 +73,14 @@ final class AppState: ObservableObject {
     @Published private(set) var libraryFileMissing = false
     /// A migration is running (guards every window's buttons).
     @Published private(set) var isMigrating = false
+    /// Add-book screens open in any window, by presentation.
+    private var addPresentations = Set<UUID>()
+    /// Adds being saved (each from just before it starts until it has committed or failed,
+    /// even if its screen has gone).
+    private var addSavesInProgress = 0
+    /// A book is being added: the earlier-library command (which needs the library to stay
+    /// empty) waits until this is false.
+    var isAddingBook: Bool { !addPresentations.isEmpty || addSavesInProgress > 0 }
 
     init(
         dataDirectory: URL = AppState.defaultDataDirectory(),
@@ -131,7 +142,7 @@ final class AppState: ObservableObject {
         let path = AppState.databasePath(in: dataDirectory)
         do {
             if create { try AppState.setAsideOrphanSidecars(of: URL(fileURLWithPath: path)) }
-            let ffi = create ? try TokuFFI(path: path) : try TokuFFI(existingPath: path)
+            let ffi = try makeFFI(path: path, create: create)
             do {
                 try beforeShowing?(ffi)
             } catch {
@@ -163,6 +174,18 @@ final class AppState: ObservableObject {
             self.launchState = .ready
             return false
         }
+    }
+
+    private func makeFFI(path: String, create: Bool) throws -> TokuFFI {
+        #if DEBUG
+        if isUITestLibrary(),
+            let stub = UITestMetadataStub.make(
+                ProcessInfo.processInfo.environment[UITestMetadataStub.environmentKey])
+        {
+            return try TokuFFI(path: path, existingOnly: !create, metadataStub: stub)
+        }
+        #endif
+        return create ? try TokuFFI(path: path) : try TokuFFI(existingPath: path)
     }
 
     /// Before creating `library.db`, move leftover `-wal`/`-shm` files (from a library that is
@@ -301,6 +324,10 @@ final class AppState: ObservableObject {
     /// Menu command: if the open library is empty, close it and show the migration choice.
     func returnToLegacyMigrationChoice() {
         guard case .offer = legacyMigration, launchState == .ready else { return }
+        guard !isAddingBook else {
+            legacyMigrationNotice = "Finish adding the book first."
+            return
+        }
         let inspection = try? TokuFFI.inspectLibrary(
             atPath: AppState.databasePath(in: dataDirectory))
         guard let inspection, !inspection.hasUserData else {
@@ -325,6 +352,37 @@ final class AppState: ObservableObject {
     func refreshAfterReadingChange() {
         libraryVM?.loadBooks()
         statsVM?.loadStats()
+    }
+
+    // MARK: - Adding books
+
+    /// A view model for an add-book screen, or nil when no library is open. Adds refresh the
+    /// library and statistics, even if the screen has closed.
+    func makeAddBookViewModel(mode: AddBookViewModel.Mode? = nil) -> AddBookViewModel? {
+        guard let ffi else { return nil }
+        let viewModel = AddBookViewModel(ffi: ffi, mode: mode) { [weak self] in
+            self?.refreshAfterReadingChange()
+        }
+        viewModel.onSaveStarted = { [weak self] in
+            self?.beginAddSave() ?? {}
+        }
+        return viewModel
+    }
+
+    /// An add screen appeared (`id` identifies its presentation, so repeats are harmless).
+    func beginAddFlow(_ id: UUID) { addPresentations.insert(id) }
+
+    func endAddFlow(_ id: UUID) { addPresentations.remove(id) }
+
+    /// A save is starting; call the returned closure (once) when it has finished.
+    func beginAddSave() -> @MainActor () -> Void {
+        addSavesInProgress += 1
+        var ended = false
+        return { [weak self] in
+            guard !ended, let self else { return }
+            ended = true
+            self.addSavesInProgress = max(0, self.addSavesInProgress - 1)
+        }
     }
 
     /// Run a best-effort sync at launch and refresh the library and stats if
@@ -358,17 +416,24 @@ final class AppState: ObservableObject {
     /// real library, never on relaunch. UI tests use it.
     nonisolated static let fixtureEnvironmentKey = "TOKU_FIXTURE"
 
+    /// Whether this is a throwaway UI-test library: a single "toku-uitest-…" folder directly in
+    /// the app's temporary directory, named by `TOKU_DATA_DIR`. Test hooks (the demo fixture,
+    /// the metadata stub) only apply to such a library.
+    private func isUITestLibrary() -> Bool {
+        let env = ProcessInfo.processInfo.environment
+        let temp = FileManager.default.temporaryDirectory.standardizedFileURL
+        guard let override = env[Self.dataDirectoryEnvironmentKey],
+            override.hasPrefix("toku-uitest-"), !override.contains("/"),
+            !override.contains("..")
+        else { return false }
+        return dataDirectory.standardizedFileURL
+            == temp.appendingPathComponent(override, isDirectory: true).standardizedFileURL
+    }
+
     /// Seed the demo library if requested; returns an error message on failure.
     private func seedDemoLibraryIfRequested() -> String? {
-        let env = ProcessInfo.processInfo.environment
-        // Only a single "toku-uitest-…" folder directly in the app's temporary directory.
-        let temp = FileManager.default.temporaryDirectory.standardizedFileURL
-        guard env[Self.fixtureEnvironmentKey] == "demo",
-            let override = env[Self.dataDirectoryEnvironmentKey],
-            override.hasPrefix("toku-uitest-"), !override.contains("/"),
-            !override.contains(".."),
-            dataDirectory.standardizedFileURL
-                == temp.appendingPathComponent(override, isDirectory: true).standardizedFileURL
+        guard ProcessInfo.processInfo.environment[Self.fixtureEnvironmentKey] == "demo",
+            isUITestLibrary()
         else { return nil }
         let path = Self.databasePath(in: dataDirectory)
         // Never reseed: not over a library, nor one that existed before and went missing.

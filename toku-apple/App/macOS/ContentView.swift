@@ -8,6 +8,9 @@ struct ContentView: View {
     @State private var selection: SidebarItem? = .library
     @State private var selectedBookID: String?
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var addRequest: AddBookRequest?
+    /// The book to open once the add sheet has closed.
+    @State private var bookToOpen: String?
 
     var body: some View {
         root
@@ -56,13 +59,13 @@ struct ContentView: View {
                         if let vm = appState.libraryVM {
                             LibraryTableView(
                                 viewModel: vm, selectedBookID: $selectedBookID,
-                                onImport: { selection = .importBooks })
+                                onImport: { selection = .importBooks }, onAdd: presentAdd)
                         }
                     case .libraryGrid:
                         if let vm = appState.libraryVM {
                             LibraryGridView(
                                 viewModel: vm, selectedBookID: $selectedBookID,
-                                onImport: { selection = .importBooks })
+                                onImport: { selection = .importBooks }, onAdd: presentAdd)
                         }
                     case .stats:
                         if let vm = appState.statsVM {
@@ -102,6 +105,33 @@ struct ContentView: View {
             .task {
                 appState.performLaunchSync()
             }
+            .focusedSceneValue(\.addBook, canAdd ? presentAdd : nil)
+            .sheet(item: $addRequest, onDismiss: openAddedBook) { request in
+                if let addVM = appState.makeAddBookViewModel(mode: request.mode) {
+                    AddBookView(viewModel: addVM, presentationID: request.id) { outcome in
+                        bookToOpen = outcome.bookID
+                        addRequest = nil
+                    }
+                    .environmentObject(appState)
+                }
+            }
         }
+    }
+
+    private var canAdd: Bool {
+        appState.ffi != nil && !appState.isMigrating && addRequest == nil
+    }
+
+    private func presentAdd() {
+        guard canAdd else { return }
+        addRequest = AddBookRequest()
+    }
+
+    /// After the add sheet closed: show the added (or already owned) book in the library.
+    private func openAddedBook() {
+        guard let id = bookToOpen else { return }
+        bookToOpen = nil
+        if selection != .library && selection != .libraryGrid { selection = .library }
+        selectedBookID = id
     }
 }

@@ -99,10 +99,35 @@ count) come back from Rust as `TokuError.invalid` with a message the app shows a
 devices, finishing a reading and deleting progress sync as session updates and progress
 deletes, which other devices apply once #284 lands.
 
-## Metadata lookup and adding books (R-04, R-05)
+## Adding books (R-04, R-05)
 
-TokuKit looks books up in Open Library and adds them with their metadata; the add screens
-(scanner, search, manual entry) come with #270.
+**Add Book** (iPhone: **+** in the Library, or **Add a Book** in an empty library; Mac: ⌘N,
+File ▸ Add Book…, or **+** in the library toolbar) opens one screen with four ways in:
+
+- **Scan** (iPhone): point the camera at the barcode. Only book barcodes (ISBN EAN-13) are
+  taken; without a camera or camera permission, it offers typing the ISBN.
+- **ISBN**: type an ISBN-10 or ISBN-13 (hyphens and a final X are fine).
+- **Search**: title and/or author; each result is a work's best edition in your language, and
+  books you already have are marked **In Library**.
+- **Manual**: title required; subtitle, authors, format, pages (or hours and minutes for an
+  audiobook), ISBNs, and status optional. Works offline.
+
+An ISBN you already have (in either form) opens your copy right away, without going online.
+Otherwise the preview shows that edition (title, authors, pages, language, publisher, date,
+ISBNs) with a generated cover; real covers come with #267. Choose **Want to Read**, **Reading**,
+or **Read** and the format, then **Add to Library**, or **Edit Details…** to correct it first
+(what you change is recorded as your own edit). The added book opens. Offline, or when Open
+Library can't answer, the screen says so (no error dialog) and offers **Enter Manually** with
+the ISBN filled in.
+
+Debug builds' UI tests answer lookups from canned data (`TOKU_METADATA_STUB=fixture|offline`,
+only with a throwaway `toku-uitest-*` `TOKU_DATA_DIR`); Release builds don't contain it.
+Scanning with a real camera is checked by hand on a device (#297).
+
+### TokuKit metadata API
+
+TokuKit looks books up in Open Library and adds them with their metadata; `AddBookViewModel`
+drives the add screen.
 
 - **`lookupISBN(_:)`** (ISBN-10 or 13): if the library already has the ISBN in either form, it
   returns `.owned(bookID:)` without using the network. Otherwise it returns a

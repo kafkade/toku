@@ -174,13 +174,17 @@ private struct ObservedPhoneTabs: View {
 private struct PhoneTabsContent: View {
     @EnvironmentObject var appState: AppState
     let conflictCount: Int
+    /// Books opened in the Library tab (by tapping one, or after adding one).
+    @State private var libraryPath: [String] = []
 
     var body: some View {
         TabView {
             Tab("Library", systemImage: "books.vertical") {
-                NavigationStack {
+                NavigationStack(path: $libraryPath) {
                     if let vm = appState.libraryVM {
-                        LibraryView(viewModel: vm, ffi: appState.ffi)
+                        LibraryView(
+                            viewModel: vm, ffi: appState.ffi,
+                            openBook: { libraryPath.append($0) })
                     }
                 }
             }
@@ -216,12 +220,6 @@ struct MoreView: View {
                     Label("Import Goodreads CSV", systemImage: "square.and.arrow.down")
                         .accessibilityIdentifier("more.import")
                 }
-            }
-
-            NavigationLink {
-                BarcodeScannerView(ffi: appState.ffi)
-            } label: {
-                Label("Scan ISBN Barcode", systemImage: "barcode.viewfinder")
             }
 
             if let vm = appState.syncVM {

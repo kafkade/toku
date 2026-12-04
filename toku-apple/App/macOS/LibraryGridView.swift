@@ -7,6 +7,7 @@ struct LibraryGridView: View {
     @ObservedObject var viewModel: LibraryViewModel
     @Binding var selectedBookID: String?
     var onImport: () -> Void
+    var onAdd: () -> Void
 
     private let columns = [
         GridItem(.adaptive(minimum: 140, maximum: 180), spacing: 16),
@@ -36,14 +37,23 @@ struct LibraryGridView: View {
             LibraryEmptyState(
                 viewModel: viewModel,
                 firstRunActions: AnyView(
-                    Button("Import from Goodreads…", action: onImport)
-                        .buttonStyle(.borderedProminent)
-                        .accessibilityIdentifier("library.firstRun.import")))
+                    HStack {
+                        Button("Import from Goodreads…", action: onImport)
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("library.firstRun.import")
+                        Button("Add a Book…", action: onAdd)
+                            .accessibilityIdentifier("library.firstRun.add")
+                    }))
         }
         .libraryActionAlert(viewModel)
         .navigationTitle("Library")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                Button(action: onAdd) {
+                    Label("Add Book", systemImage: "plus")
+                }
+                .help("Add a book (⌘N)")
+                .accessibilityIdentifier("library.add")
                 LibrarySortMenu(viewModel: viewModel)
                 LibraryFilterMenu(viewModel: viewModel)
             }

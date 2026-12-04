@@ -16,15 +16,17 @@ struct LibraryTableView: View {
     @ObservedObject var viewModel: LibraryViewModel
     @Binding var selectedBookID: String?
     var onImport: () -> Void
+    var onAdd: () -> Void
     @State private var sortOrder: [KeyPathComparator<Book>]
 
     init(
         viewModel: LibraryViewModel, selectedBookID: Binding<String?>,
-        onImport: @escaping () -> Void
+        onImport: @escaping () -> Void, onAdd: @escaping () -> Void
     ) {
         self.viewModel = viewModel
         _selectedBookID = selectedBookID
         self.onImport = onImport
+        self.onAdd = onAdd
         _sortOrder = State(initialValue: [Self.comparator(viewModel.sort, viewModel.descending)])
     }
 
@@ -103,6 +105,11 @@ struct LibraryTableView: View {
         .navigationTitle("Library")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                Button(action: onAdd) {
+                    Label("Add Book", systemImage: "plus")
+                }
+                .help("Add a book (⌘N)")
+                .accessibilityIdentifier("library.add")
                 LibraryFilterMenu(viewModel: viewModel)
             }
         }
@@ -120,9 +127,13 @@ struct LibraryTableView: View {
     }
 
     private var firstRunActions: some View {
-        Button("Import from Goodreads…", action: onImport)
-            .buttonStyle(.borderedProminent)
-            .accessibilityIdentifier("library.firstRun.import")
+        HStack {
+            Button("Import from Goodreads…", action: onImport)
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("library.firstRun.import")
+            Button("Add a Book…", action: onAdd)
+                .accessibilityIdentifier("library.firstRun.add")
+        }
     }
 
     private func syncHeader() {

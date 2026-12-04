@@ -183,7 +183,13 @@ final class LibraryUITests: XCTestCase {
 
         // Delete the mistaken progress entry.
         open(element("history.progress.delete"))
+        #if os(macOS)
+        // Search the window (the dialog is its sheet): a Mac with a Touch Bar, like CI
+        // runners, mirrors dialog buttons there, and those can't be clicked.
+        let confirm = app.windows.firstMatch.buttons["Delete"].firstMatch
+        #else
         let confirm = app.buttons["Delete"].firstMatch
+        #endif
         try waitFor(confirm)
         open(confirm)
         let gone = NSPredicate(format: "exists == false")

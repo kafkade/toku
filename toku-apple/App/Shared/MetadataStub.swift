@@ -1,6 +1,9 @@
 #if DEBUG
+import CoreGraphics
 import Foundation
+import ImageIO
 @_spi(Testing) import TokuKit
+import UniformTypeIdentifiers
 
 /// Canned Open Library answers for UI tests (Debug builds only): `TOKU_METADATA_STUB=fixture`
 /// or `offline`, honored only for a throwaway `toku-uitest-…` library (see `AppState`). The
@@ -20,7 +23,8 @@ enum UITestMetadataStub {
     private static let offline = MetadataStub(
         lookupISBN: { _ in throw TokuError.network("offline (UI test)") },
         lookupEdition: { _ in throw TokuError.network("offline (UI test)") },
-        search: { _ in throw TokuError.network("offline (UI test)") })
+        search: { _ in throw TokuError.network("offline (UI test)") },
+        cover: { _ in throw TokuError.network("offline (UI test)") })
 
     private static let fixture = MetadataStub(
         lookupISBN: { isbn in
@@ -38,7 +42,36 @@ enum UITestMetadataStub {
             let q = query.lowercased()
             guard q.contains("cabal") || q.contains("barker") else { return [] }
             return try JSONDecoder().decode([MetadataSearchHit].self, from: Data(cabalHit.utf8))
+        },
+        cover: { key in
+            // Dune, Cabal, and the large library's books have covers; other books don't.
+            let withCovers = [
+                "isbn:9780441172719", "olid:OL22597282M", "isbn:9780002235730", "olid:OL7255645M",
+                "isbn:9780804429573",
+            ]
+            return withCovers.contains(key) || key.hasPrefix("isbn:978000") ? coverImage : nil
         })
+
+    /// A plain generated PNG cover.
+    private static let coverImage: Data = {
+        let (width, height) = (60, 90)
+        guard
+            let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return Data() }
+        context.setFillColor(CGColor(red: 0.55, green: 0.25, blue: 0.2, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let data = NSMutableData()
+        guard let image = context.makeImage(),
+            let destination = CGImageDestinationCreateWithData(
+                data, UTType.png.identifier as CFString, 1, nil)
+        else { return Data() }
+        CGImageDestinationAddImage(destination, image, nil)
+        CGImageDestinationFinalize(destination)
+        return data as Data
+    }()
 
     private static func preview(_ json: String) throws -> MetadataPreview {
         try JSONDecoder().decode(MetadataPreview.self, from: Data(json.utf8))

@@ -30,6 +30,8 @@ public struct NewBook: Codable, Equatable, Sendable {
     public var userEdited: [String]
     public var openlibraryEditionKey: String?
     public var openlibraryWorkKey: String?
+    /// Open Library's cover ID for the edition (its cover is fetched by it).
+    public var coverID: Int?
 
     public init(
         title: String,
@@ -69,6 +71,7 @@ public struct NewBook: Codable, Equatable, Sendable {
         case userEdited = "user_edited"
         case openlibraryEditionKey = "openlibrary_edition_key"
         case openlibraryWorkKey = "openlibrary_work_key"
+        case coverID = "cover_id"
     }
 }
 
@@ -172,6 +175,10 @@ struct MetadataSource: Sendable {
     var search:
         @Sendable (_ query: String, _ limit: Int, _ language: String?, _ operation: TokuOperation)
             throws -> [MetadataSearchHit]
+    /// Download a cover by key into a directory (tests that don't set it never reach the network).
+    var downloadCover:
+        @Sendable (_ key: String, _ directory: URL, _ operation: TokuOperation) throws -> CoverDownload =
+            { _, _, _ in throw TokuError.network("no cover source") }
 
     static let live = MetadataSource(
         lookupISBN: { isbn, op in
@@ -193,6 +200,13 @@ struct MetadataSource: Sendable {
                         }
                     }
                     return toku_meta_search(q, UInt32(clamping: limit), nil, op.pointer, &out)
+                }
+            }
+        },
+        downloadCover: { key, directory, op in
+            try decode(CoverDownload.self) { out in
+                key.withCString { k in
+                    directory.path.withCString { toku_cover_download(k, $0, op.pointer, &out) }
                 }
             }
         }
@@ -217,15 +231,22 @@ struct MetadataSource: Sendable {
 @_spi(Testing) public struct MetadataStub: Sendable {
     let source: MetadataSource
 
+    /// `cover` returns image bytes for a cover key (`id:…`, `olid:…`, `isbn:…`), or nil for
+    /// "no cover"; they are saved content-addressed like real downloads.
     public init(
         lookupISBN: @escaping @Sendable (_ isbn: String) throws -> MetadataPreview,
         lookupEdition: @escaping @Sendable (_ key: String) throws -> MetadataPreview,
-        search: @escaping @Sendable (_ query: String) throws -> [MetadataSearchHit]
+        search: @escaping @Sendable (_ query: String) throws -> [MetadataSearchHit],
+        cover: @escaping @Sendable (_ key: String) throws -> Data? = { _ in nil }
     ) {
         source = MetadataSource(
             lookupISBN: { isbn, _ in try lookupISBN(isbn) },
             lookupEdition: { key, _ in try lookupEdition(key) },
-            search: { query, _, _, _ in try search(query) })
+            search: { query, _, _, _ in try search(query) },
+            downloadCover: { key, directory, _ in
+                guard let data = try cover(key) else { return .none }
+                return try CoverDownload.save(data, in: directory)
+            })
     }
 }
 

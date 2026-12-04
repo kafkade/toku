@@ -2093,7 +2093,8 @@ impl<'a> BookRepository<'a> {
 /// Mirrors the schema consumed by [`crate::merge`] (`BOOK_FIELDS`): enums are
 /// serialized via their string form, numbers as integers. `work_id` is omitted
 /// intentionally — Work rows are not synced yet, so shipping the reference would
-/// dangle on the receiving device.
+/// dangle on the receiving device. `cover_hash` is omitted too: it names a file in this
+/// device's cover cache; other devices fetch covers by the book's identifiers (ADR-017 D-08).
 ///
 /// Exposed so importers (which insert books via raw SQL to also persist source
 /// IDs) can emit the exact same Book Create op as [`BookRepository::create_book`].
@@ -2107,7 +2108,6 @@ pub fn book_op_fields(book: &Book) -> serde_json::Value {
         "language": book.language,
         "format": book.format.as_str(),
         "duration_minutes": book.duration_minutes,
-        "cover_hash": book.cover_hash,
         "status": book.status.as_str(),
         "rating": book.rating,
     })

@@ -234,6 +234,7 @@ struct MoreView: View {
 
             Section("About") {
                 LabeledContent("Version", value: "0.2.1")
+                LabeledContent("Book details and covers", value: "Open Library")
             }
         }
         .navigationTitle("More")

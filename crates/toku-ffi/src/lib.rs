@@ -178,6 +178,7 @@ macro_rules! acquire_db {
     };
 }
 
+pub mod covers;
 pub mod metadata;
 
 // ── FFI-specific DTOs ───────────────────────────────────────────────────
@@ -1374,6 +1375,33 @@ pub unsafe extern "C" fn toku_create_demo_library(path: *const c_char) -> TokuSt
             Ok(()) => TokuStatus::Ok,
             Err(e) => {
                 set_last_error(&format!("failed to create demo library: {e}"));
+                TokuStatus::ErrorDb
+            }
+        }
+    }))
+}
+
+/// Create a NEW library at `path` with `count` generated books, each with an ISBN (for
+/// checking a large grid). Same safety as `toku_create_demo_library`. For tests and UI tests.
+///
+/// # Safety
+/// - `path` must be a valid NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn toku_create_large_library(path: *const c_char, count: u32) -> TokuStatus {
+    ffi_guard(AssertUnwindSafe(|| {
+        clear_last_error();
+        let path = match unsafe { cstr_to_str(path) } {
+            Ok(s) => s,
+            Err(st) => return st,
+        };
+        match toku_db::fixtures::create_large_library(
+            Path::new(path),
+            chrono::Utc::now().date_naive(),
+            count.min(10_000) as usize,
+        ) {
+            Ok(()) => TokuStatus::Ok,
+            Err(e) => {
+                set_last_error(&format!("failed to create the library: {e}"));
                 TokuStatus::ErrorDb
             }
         }

@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Real book covers on iPhone and Mac: in the library grid and list, the Mac table, the book
+  screen, and the add preview. Covers are fetched from Open Library only for books you look at
+  (and for a book you just added), kept in a cache on each device, and replaced by a generated
+  placeholder when there is none or you're offline, without error messages. toku respects Open
+  Library's limits and waits when it's asked to slow down, even across relaunches (#267)
 - Add books on iPhone and Mac: scan the barcode (iPhone), type an ISBN, or search by title or
   author, see the edition before adding it, and choose whether you want to read it, are
   reading it, or have read it. A book you already have opens instead of being added twice.
@@ -193,6 +198,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `toku add --isbn` no longer treats Open Library throttling or a server error as "no cover";
+  it reports the error and adds the book without a cover (#267)
 - `toku lookup` shows the ISBN and language of the edition it lists, instead of an ISBN from
   any edition of the work; its JSON output adds `edition_key` and `edition_language` (#242)
 - `toku reading finish` now closes the reading with its finish date, so finished books count

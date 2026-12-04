@@ -113,8 +113,8 @@ File ▸ Add Book…, or **+** in the library toolbar) opens one screen with fou
   audiobook), ISBNs, and status optional. Works offline.
 
 An ISBN you already have (in either form) opens your copy right away, without going online.
-Otherwise the preview shows that edition (title, authors, pages, language, publisher, date,
-ISBNs) with a generated cover; real covers come with #267. Choose **Want to Read**, **Reading**,
+Otherwise the preview shows that edition with its cover (title, authors, pages, language,
+publisher, date, ISBNs). Choose **Want to Read**, **Reading**,
 or **Read** and the format, then **Add to Library**, or **Edit Details…** to correct it first
 (what you change is recorded as your own edit). The added book opens. Offline, or when Open
 Library can't answer, the screen says so (no error dialog) and offers **Enter Manually** with
@@ -149,6 +149,35 @@ main thread, and a result arriving after the library is closed (locked) is disca
 `.invalid` (not an ISBN), `.notFound`, `.network` (offline), `.provider` (throttled, server
 error, or unreadable data), and `.timeout` (30 s). Requests go to Open Library only, one at a
 time and about one per second; nothing is sent but the ISBN or search text.
+
+## Covers (R-06)
+
+Covers show in the library grid and list, the Mac table, the book screen, and the add preview.
+They come from Open Library and are fetched only for books on screen (and for a book just
+added), never in bulk. Until a cover arrives, or when there is none, the generated placeholder
+is shown; failures never show a dialog.
+
+- **Which cover**: the Open Library cover ID the book was added with, else its edition, else one
+  ISBN (ISBN-13 preferred). Open Library limits ISBN-keyed cover requests (100 per 5 minutes per
+  IP), so those are spaced at least 3.1 seconds apart; every cover and metadata request shares
+  one budget (one request at a time, about one per second). A key moves on to the next one only
+  when Open Library says it has no cover; "no cover" is asked again after 30 days.
+- **Throttling and offline**: a 403 for an ISBN cover pauses ISBN covers, and a 429 or 503 pauses
+  all requests, for the response's `Retry-After` or a default that doubles while it continues.
+  Pauses are saved in `provider-pauses.json` next to the library, so relaunching doesn't bypass
+  them. Offline, covers stay placeholders and fetching resumes when the network returns, the
+  app comes back to the foreground, or the retry time passes; nothing is recorded for being
+  offline.
+- **Cache**: images are `<sha256>.jpg|png` in the app's caches directory (`Caches/com.kafkade.toku/covers`),
+  which the system may purge; a missing file is fetched again on view. Only JPEG and PNG images up
+  to 5 MB and 4096×4096 are kept, and only from `covers.openlibrary.org` and archive.org over HTTPS.
+  Unused files are removed after a day. The index of what is cached is device-local: it isn't
+  synced or backed up, and sync no longer carries `cover_hash`. Another device fetches covers by
+  the book's identifiers, once ISBNs sync (#286) and the edition key is a synced identifier.
+- Images are decoded off the main thread as thumbnails at the size shown, and covers are
+  only fetched for what is on screen, to keep large grids scrolling smoothly (checked by hand
+  with a 1,000-book library; frame timing on a device is still to be measured). Debug builds' UI tests answer cover downloads from canned images
+  (`TOKU_METADATA_STUB`) and can seed a 1,000-book library (`TOKU_FIXTURE=large`).
 
 ## Moving the earlier Mac library (R-14)
 

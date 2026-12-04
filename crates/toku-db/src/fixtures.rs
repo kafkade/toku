@@ -256,6 +256,44 @@ pub fn create_demo_library(path: &Path, today: NaiveDate) -> Result<(), DbError>
     create_demo_library_with(path, today, seed_demo_library)
 }
 
+/// Create a new library at `path` with `count` generated books ("Large Book 0001" …), each with
+/// a valid ISBN-13 and an author, for checking a large grid (#267). Same safety as
+/// [`create_demo_library`].
+pub fn create_large_library(path: &Path, today: NaiveDate, count: usize) -> Result<(), DbError> {
+    create_demo_library_with(path, today, |db, _| seed_large_library(db, count))
+}
+
+/// Seed `count` generated books in one transaction.
+pub fn seed_large_library(db: &Database, count: usize) -> Result<(), DbError> {
+    let tx = db.conn.unchecked_transaction()?;
+    let repo = BookRepository::new(db);
+    for i in 1..=count {
+        let mut book = Book::new(format!("Large Book {i:04}"));
+        book.page_count = Some(100 + (i % 400) as i32);
+        repo.create_book(&book)?;
+        repo.add_book_author(
+            &Author::new(format!("Author {:02}", i % 50)),
+            &book.id,
+            ContributorRole::Author,
+            0,
+        )?;
+        repo.add_isbn(&generated_isbn(i), &book.id)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// A valid ISBN-13 (978 prefix) numbered `n`.
+fn generated_isbn(n: usize) -> String {
+    let body = format!("978{:09}", n % 1_000_000_000);
+    let sum: u32 = body
+        .bytes()
+        .enumerate()
+        .map(|(i, b)| u32::from(b - b'0') * if i % 2 == 0 { 1 } else { 3 })
+        .sum();
+    format!("{body}{}", (10 - sum % 10) % 10)
+}
+
 fn create_demo_library_with(
     path: &Path,
     today: NaiveDate,
@@ -291,6 +329,34 @@ fn create_demo_library_with(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_large_library_has_valid_isbns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("large.db");
+        create_large_library(&path, chrono::Utc::now().date_naive(), 1000).unwrap();
+        let db = Database::open(&path).unwrap();
+        let books: i64 = db
+            .conn
+            .query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(books, 1000);
+        let isbns: Vec<String> = db
+            .conn
+            .prepare("SELECT isbn FROM isbns")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(isbns.len(), 1000);
+        assert!(
+            isbns
+                .iter()
+                .all(|i| toku_core::Isbn::parse_strict(i).is_ok())
+        );
+    }
+
     use super::*;
 
     fn today() -> NaiveDate {

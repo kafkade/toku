@@ -215,6 +215,9 @@ public final class AddBookViewModel: ObservableObject {
     /// main actor) once the save has finished, even if this view model is gone. Owners use it
     /// to hold off work that needs the library unchanged.
     public var onSaveStarted: (@MainActor () -> (@MainActor () -> Void))?
+    /// Called on the main actor after a book was created (for example to fetch its cover), even
+    /// if the add screen has been closed.
+    public var onBookAdded: (@MainActor (_ bookID: String, _ book: NewBook) -> Void)?
 
     /// Statuses a new book can start with.
     public static let initialStatuses: [ReadingStatus] = [.wantToRead, .reading, .read]
@@ -415,12 +418,16 @@ public final class AddBookViewModel: ObservableObject {
         saveError = nil
         let ffi = self.ffi
         let changed = onLibraryChanged
+        let addedHook = onBookAdded
         let finished = onSaveStarted?()
         worker.async { [weak self] in
             let result = Result { try ffi.addBook(book) }
             Task { @MainActor in
                 finished?()
-                if case .success(let added) = result, added.created { changed?() }
+                if case .success(let added) = result, added.created {
+                    addedHook?(added.bookID, book)
+                    changed?()
+                }
                 guard let self else { return }
                 switch result {
                 case .success(let added):

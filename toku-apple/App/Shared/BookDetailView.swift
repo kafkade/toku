@@ -162,8 +162,11 @@ struct BookDetailView: View {
     private func headerSection(_ detail: BookDetail) -> some View {
         let book = detail.book
         HStack(alignment: .top, spacing: 16) {
-            CoverPlaceholder(title: book.title, cornerRadius: 10)
-                .frame(width: 100, height: 150)
+            CoverView(
+                bookID: book.id, title: book.title, author: book.authors.first, cornerRadius: 10,
+                height: 150, testID: "detail.cover"
+            )
+            .frame(width: 100, height: 150)
                 .shadow(radius: 3)
 
             VStack(alignment: .leading, spacing: 8) {

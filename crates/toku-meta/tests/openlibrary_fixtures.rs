@@ -259,9 +259,9 @@ async fn failures_are_classified() {
         ("/isbn/9781861972712.json", status(503)),
         ("/isbn/9780131103627.json", json("{not json")),
     ]));
-    let ol = client(&server, 0);
+    // A fresh client per case: a 429 or 503 pauses the client that received it.
     let lookup = |isbn: &'static str| {
-        let ol = ol.clone();
+        let ol = client(&server, 0);
         async move { ol.edition_by_isbn(&Isbn::parse(isbn).unwrap()).await }
     };
     assert!(matches!(
@@ -283,6 +283,20 @@ async fn failures_are_classified() {
         lookup("9780131103627").await,
         Err(MetaError::Parse(_))
     ));
+
+    // After a 429, the same client makes no request until the pause ends.
+    let ol = client(&server, 0);
+    let _ = ol
+        .edition_by_isbn(&Isbn::parse("9780306406157").unwrap())
+        .await;
+    let before = server.log.lock().unwrap().len();
+    let paused = ol
+        .edition_by_isbn(&Isbn::parse("9780000000002").unwrap())
+        .await;
+    assert!(
+        matches!(paused, Err(MetaError::Provider { status: 429, retry_after: Some(s) }) if s > 100)
+    );
+    assert_eq!(server.log.lock().unwrap().len(), before, "nothing was sent");
 }
 
 #[tokio::test]

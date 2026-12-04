@@ -61,7 +61,7 @@ class TokuUITestCase: XCTestCase {
         throw NSError(domain: "TokuUITests", code: 1)
     }
 
-    private func attachTree() {
+    func attachTree() {
         let tree = XCTAttachment(string: app.debugDescription)
         tree.name = "Accessibility tree"
         tree.lifetime = .keepAlways

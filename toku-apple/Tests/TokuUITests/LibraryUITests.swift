@@ -182,6 +182,8 @@ final class LibraryUITests: XCTestCase {
             ).firstMatch)
 
         // Delete the mistaken progress entry.
+        let row = element("detail.history").descendants(matching: .any)["history.progress"]
+        try waitFor(row)
         open(element("history.progress.delete"))
         #if os(macOS)
         // Search the window (the dialog is its sheet): a Mac with a Touch Bar, like CI
@@ -192,9 +194,10 @@ final class LibraryUITests: XCTestCase {
         #endif
         try waitFor(confirm)
         open(confirm)
-        let gone = NSPredicate(format: "exists == false")
-        expectation(for: gone, evaluatedWith: element("history.progress"))
-        waitForExpectations(timeout: 10)
+        // The dialog closed (so the tap reached it), then the row goes away. Look only inside
+        // the history section: whole-app queries take seconds each on a busy CI simulator.
+        try waitForGone(confirm)
+        try waitForGone(row)
 
         // The finish counts this year.
         #if os(iOS)
@@ -309,6 +312,24 @@ final class LibraryUITests: XCTestCase {
         menu.click()
         app.menuItems[name].firstMatch.click()
         #endif
+    }
+
+    /// Wait for `element` to disappear; on timeout, attach the accessibility tree and fail.
+    @MainActor
+    private func waitForGone(
+        _ element: XCUIElement, timeout: TimeInterval = 30,
+        file: StaticString = #filePath, line: UInt = #line
+    ) throws {
+        let gone = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"), object: element)
+        if XCTWaiter().wait(for: [gone], timeout: timeout) == .completed { return }
+        let tree = XCTAttachment(string: app.debugDescription)
+        tree.name = "Accessibility tree"
+        tree.lifetime = .keepAlways
+        add(tree)
+        print(app.debugDescription)
+        XCTFail("Still showing after \(Int(timeout)) s: \(element)", file: file, line: line)
+        throw NSError(domain: "LibraryUITests", code: 2)
     }
 
     /// Wait for `element`; on timeout, attach the accessibility tree and fail.

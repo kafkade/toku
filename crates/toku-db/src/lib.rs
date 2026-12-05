@@ -1,5 +1,6 @@
 mod add_book;
 mod backfill;
+pub mod covers;
 #[cfg(feature = "sqlcipher")]
 pub mod crypt_migrate;
 mod database;

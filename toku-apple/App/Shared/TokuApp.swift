@@ -28,6 +28,8 @@ struct TokuApp: App {
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .background || newPhase == .inactive {
                 appState.performBackgroundSync()
+            } else if newPhase == .active {
+                appState.coverStore?.wake()
             }
         }
 
@@ -59,6 +61,8 @@ enum LaunchState: Equatable {
 @MainActor
 final class AppState: ObservableObject {
     private(set) var ffi: TokuFFI?
+    /// Covers for the open library (R-06).
+    private(set) var coverStore: CoverStore?
     /// Directory holding `library.db` (and sync configuration).
     let dataDirectory: URL
     let legacyMigration: LegacyMigrationPolicy
@@ -153,6 +157,8 @@ final class AppState: ObservableObject {
                 try? Data().write(to: initializedMarkerURL)
             }
             self.ffi = ffi
+            coverStore?.close()
+            coverStore = makeCoverStore(ffi)
             let libraryVM = LibraryViewModel(ffi: ffi)
             self.libraryVM = libraryVM
             self.statsVM = StatsViewModel(ffi: ffi)
@@ -170,6 +176,8 @@ final class AppState: ObservableObject {
             return true
         } catch {
             self.ffi = nil
+            coverStore?.close()
+            coverStore = nil
             self.errorMessage = "Failed to open the library: \(error.localizedDescription)"
             self.launchState = .ready
             return false
@@ -210,6 +218,8 @@ final class AppState: ObservableObject {
         statsVM = nil
         importVM = nil
         syncVM = nil
+        coverStore?.close()
+        coverStore = nil
         ffi?.close()
         ffi = nil
     }
@@ -366,7 +376,40 @@ final class AppState: ObservableObject {
         viewModel.onSaveStarted = { [weak self] in
             self?.beginAddSave() ?? {}
         }
+        viewModel.onBookAdded = { [weak self] bookID, book in
+            self?.coverStore?.added(bookID: bookID, book: book)
+        }
         return viewModel
+    }
+
+    // MARK: - Covers
+
+    /// The cover cache: the caches directory (the system may purge it; covers are fetched
+    /// again on view). UI-test libraries keep theirs next to the library.
+    var coversDirectory: URL {
+        #if DEBUG
+        if isUITestLibrary() { return dataDirectory.appendingPathComponent("covers", isDirectory: true) }
+        #endif
+        let caches =
+            FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return caches.appendingPathComponent("com.kafkade.toku/covers", isDirectory: true)
+    }
+
+    private static var coversConfigured = false
+
+    private func makeCoverStore(_ ffi: TokuFFI) -> CoverStore {
+        // Open Library throttling pauses, kept outside the cache and the library.
+        if !Self.coversConfigured {
+            Self.coversConfigured = true
+            TokuFFI.configureCovers(
+                statePath: dataDirectory.appendingPathComponent("provider-pauses.json").path)
+        }
+        let directory = coversDirectory
+        DispatchQueue.global(qos: .utility).async {
+            _ = try? ffi.pruneCovers(in: directory)
+        }
+        return CoverStore(ffi: ffi, directory: directory)
     }
 
     /// An add screen appeared (`id` identifies its presentation, so repeats are harmless).
@@ -411,7 +454,7 @@ final class AppState: ObservableObject {
 
     #if DEBUG
     /// Environment variable (Debug builds) that seeds the shared demo fixture into a new
-    /// library: `TOKU_FIXTURE=demo`. Only together with a bare-name `TOKU_DATA_DIR` (a folder in
+    /// library: `TOKU_FIXTURE=demo` (or `large`: 1,000 generated books). Only together with a bare-name `TOKU_DATA_DIR` (a folder in
     /// the app's own temporary directory), only when that library doesn't exist yet; never the
     /// real library, never on relaunch. UI tests use it.
     nonisolated static let fixtureEnvironmentKey = "TOKU_FIXTURE"
@@ -432,16 +475,19 @@ final class AppState: ObservableObject {
 
     /// Seed the demo library if requested; returns an error message on failure.
     private func seedDemoLibraryIfRequested() -> String? {
-        guard ProcessInfo.processInfo.environment[Self.fixtureEnvironmentKey] == "demo",
-            isUITestLibrary()
-        else { return nil }
+        let fixture = ProcessInfo.processInfo.environment[Self.fixtureEnvironmentKey]
+        guard fixture == "demo" || fixture == "large", isUITestLibrary() else { return nil }
         let path = Self.databasePath(in: dataDirectory)
         // Never reseed: not over a library, nor one that existed before and went missing.
         guard !FileManager.default.fileExists(atPath: path),
             !FileManager.default.fileExists(atPath: initializedMarkerURL.path)
         else { return nil }
         do {
-            try TokuFFI.createDemoLibrary(atPath: path)
+            if fixture == "large" {
+                try TokuFFI.createLargeLibrary(atPath: path, count: 1000)
+            } else {
+                try TokuFFI.createDemoLibrary(atPath: path)
+            }
             return nil
         } catch {
             return "Failed to create the demo library: \(error.localizedDescription)"
@@ -514,6 +560,18 @@ struct SettingsView: View {
     @EnvironmentObject var appState: AppState
 
     var body: some View {
+        VStack(spacing: 0) {
+            settings
+            Text("Book details and covers from Open Library")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(8)
+        }
+        .frame(width: 460, height: 440)
+    }
+
+    @ViewBuilder
+    private var settings: some View {
         Group {
             if let syncVM = appState.syncVM {
                 SyncSettingsView(viewModel: syncVM)
@@ -525,7 +583,6 @@ struct SettingsView: View {
                 }
             }
         }
-        .frame(width: 460, height: 420)
     }
 }
 #endif

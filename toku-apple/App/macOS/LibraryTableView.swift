@@ -33,18 +33,8 @@ struct LibraryTableView: View {
     var body: some View {
         Table(viewModel.books, selection: $selectedBookID, sortOrder: $sortOrder) {
             TableColumn("Title", value: \.title) { book in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(book.title)
-                        .fontWeight(.medium)
-                    if let subtitle = book.subtitle {
-                        Text(subtitle)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("book.\(book.title)")
-                .onAppear { viewModel.loadMoreIfNeeded(current: book) }
+                TitleCell(book: book)
+                    .onAppear { viewModel.loadMoreIfNeeded(current: book) }
             }
             .width(min: 150, ideal: 250)
 
@@ -162,5 +152,33 @@ struct LibraryTableView: View {
         case \Book.addedSortKey: return .dateAdded
         default: return .title
         }
+    }
+}
+
+/// The title cell: a small cover, the title, and the subtitle.
+private struct TitleCell: View {
+    let book: Book
+    @State private var hasCover = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            CoverView(
+                bookID: book.id, title: book.title, cornerRadius: 3, height: 36,
+                onImage: { hasCover = $0 }
+            )
+            .frame(width: 24, height: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(book.title)
+                    .fontWeight(.medium)
+                if let subtitle = book.subtitle {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("book.\(book.title)")
+        .coverStateValue(hasCover)
     }
 }

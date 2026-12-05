@@ -270,7 +270,7 @@ async fn cover_not_available() {
     let tmp = tempfile::TempDir::new().unwrap();
     let start = Instant::now();
     // Use the bogus ISBN
-    let result = fetch_cover("9799999999999", tmp.path()).await.unwrap();
+    let result = fetch_cover("9790000000001", tmp.path()).await.unwrap();
     let elapsed = start.elapsed();
 
     println!("  Cover hash:  {result:?}");
@@ -329,4 +329,24 @@ async fn response_time_isbn_batch() {
     let min = times.iter().min().unwrap();
     println!("\n  Avg: {avg}ms  Min: {min}ms  Max: {max}ms");
     println!("  (5 sequential requests, no parallelism)");
+}
+
+/// A cover by ID redirects through archive.org storage, which the allow-list permits.
+#[tokio::test]
+#[ignore = "requires network"]
+async fn cover_by_id_follows_archive_redirects() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ol = toku_meta::OpenLibrary::new().unwrap();
+    let outcome = ol
+        .download_cover(
+            &"id:8231856".parse().unwrap(),
+            toku_meta::CoverSize::Medium,
+            tmp.path(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(outcome, toku_meta::CoverOutcome::Saved { .. }),
+        "{outcome:?}"
+    );
 }

@@ -275,11 +275,15 @@ extension View {
 /// A compact book row for lists.
 struct BookRow: View {
     let book: Book
+    @State private var hasCover = false
 
     var body: some View {
         HStack(spacing: 12) {
-            CoverPlaceholder(title: book.title, cornerRadius: 4)
-                .frame(width: 40, height: 60)
+            CoverView(
+                bookID: book.id, title: book.title, cornerRadius: 4, height: 60,
+                onImage: { hasCover = $0 }
+            )
+            .frame(width: 40, height: 60)
             VStack(alignment: .leading, spacing: 3) {
                 Text(book.title)
                     .font(.body.weight(.medium))
@@ -300,6 +304,7 @@ struct BookRow: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("book.\(book.title)")
+        .coverStateValue(hasCover)
     }
 }
 
@@ -307,11 +312,15 @@ struct BookRow: View {
 struct BookCard: View {
     let book: Book
     var isSelected = false
+    @State private var hasCover = false
 
     var body: some View {
         VStack(spacing: 6) {
-            CoverPlaceholder(title: book.title, author: book.authorDisplay, cornerRadius: 10)
-                .frame(height: 200)
+            CoverView(
+                bookID: book.id, title: book.title, author: book.authorDisplay, cornerRadius: 10,
+                height: 200, onImage: { hasCover = $0 }
+            )
+            .frame(width: 160, height: 200)
                 .overlay(
                     RoundedRectangle(cornerRadius: 10)
                         .stroke(isSelected ? Color.accentColor : .clear, lineWidth: 3)
@@ -328,5 +337,18 @@ struct BookCard: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(book.title), \(book.authorDisplay), \(book.status.displayName)")
         .accessibilityIdentifier("book.\(book.title)")
+        .coverStateValue(hasCover)
+    }
+}
+
+extension View {
+    /// Debug builds: a book cell's value says whether its cover image is shown (UI tests).
+    @ViewBuilder
+    func coverStateValue(_ hasCover: Bool) -> some View {
+        #if DEBUG
+        self.accessibilityValue(hasCover ? "cover" : "")
+        #else
+        self
+        #endif
     }
 }

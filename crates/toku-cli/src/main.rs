@@ -1683,8 +1683,10 @@ fn cmd_add(
 
                 // Fetch cover
                 let covers_dir = db_path.parent().unwrap().join("covers");
-                if let Ok(Some(hash)) = rt.block_on(toku_meta::fetch_cover(&isbn13, &covers_dir)) {
-                    book.cover_hash = Some(hash);
+                match rt.block_on(toku_meta::fetch_cover(&isbn13, &covers_dir)) {
+                    Ok(Some(hash)) => book.cover_hash = Some(hash),
+                    Ok(None) => {}
+                    Err(e) => eprintln!("Couldn't fetch the cover ({e}); adding without one."),
                 }
 
                 repo.create_book(&book)?;

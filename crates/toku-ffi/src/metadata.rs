@@ -34,7 +34,7 @@ const MAX_SEARCH_LIMIT: u32 = 20;
 
 /// The production Open Library client. Endpoints are fixed; tests pass their own client to the
 /// private functions below.
-fn open_library() -> Result<&'static OpenLibrary, NetError> {
+pub(crate) fn open_library() -> Result<&'static OpenLibrary, NetError> {
     static CLIENT: OnceLock<Result<OpenLibrary, String>> = OnceLock::new();
     CLIENT
         .get_or_init(|| OpenLibrary::new().map_err(|e| format!("failed to create client: {e}")))
@@ -43,7 +43,7 @@ fn open_library() -> Result<&'static OpenLibrary, NetError> {
 }
 
 /// Record the message for `toku_last_error` and map a metadata error to a status.
-fn meta_status(error: MetaError) -> TokuStatus {
+pub(crate) fn meta_status(error: MetaError) -> TokuStatus {
     set_last_error(&error.to_string());
     match error {
         MetaError::Unavailable(_) => TokuStatus::ErrorNetwork,
@@ -55,7 +55,7 @@ fn meta_status(error: MetaError) -> TokuStatus {
     }
 }
 
-fn db_status(error: toku_db::DbError, context: &str) -> TokuStatus {
+pub(crate) fn db_status(error: toku_db::DbError, context: &str) -> TokuStatus {
     match error {
         toku_db::DbError::InvalidInput(msg) => {
             set_last_error(&msg);
@@ -122,6 +122,7 @@ impl Preview {
             source: NewBookSource::OpenLibrary,
             openlibrary_edition_key: Some(edition.edition_key.clone()),
             openlibrary_work_key: edition.work_key.clone(),
+            cover_id: edition.cover_id,
             ..NewBook::default()
         };
         Preview {
@@ -191,7 +192,7 @@ impl From<EditionHit> for SearchHit {
 
 /// Run a metadata request on the network runtime, blocking until it ends, times out, or `op`
 /// is cancelled.
-fn run<T, F>(op: *const TokuOperation, make: impl FnOnce() -> F) -> Result<T, TokuStatus>
+pub(crate) fn run<T, F>(op: *const TokuOperation, make: impl FnOnce() -> F) -> Result<T, TokuStatus>
 where
     F: Future<Output = Result<T, MetaError>>,
 {
@@ -639,6 +640,7 @@ mod tests {
             [
                 "authors",
                 "authors_from_work",
+                "cover_id",
                 "description",
                 "duration_minutes",
                 "format",

@@ -361,6 +361,15 @@ enum TokuStatus toku_get_book_detail(struct TokuDb *db, const char *id, char **o
 enum TokuStatus toku_create_demo_library(const char *path);
 
 /**
+ * Create a NEW library at `path` with `count` generated books, each with an ISBN (for
+ * checking a large grid). Same safety as `toku_create_demo_library`. For tests and UI tests.
+ *
+ * # Safety
+ * - `path` must be a valid NUL-terminated UTF-8 string.
+ */
+enum TokuStatus toku_create_large_library(const char *path, uint32_t count);
+
+/**
  * Get reading statistics as a JSON object. Pass `year = 0` for all-time stats,
  * or a specific year (e.g. 2025) for year-scoped stats.
  *
@@ -601,6 +610,75 @@ void toku_operation_progress(const struct TokuOperation *op,
  * `op` must be null or a live operation from `toku_operation_new`, freed only once.
  */
 void toku_operation_free(struct TokuOperation *op);
+
+/**
+ * Where to save Open Library throttling pauses so relaunching doesn't bypass them. Call once
+ * at launch, before any cover or metadata request (a file outside the cover cache and the
+ * library).
+ *
+ * # Safety
+ * `state_path` must be a valid NUL-terminated UTF-8 path.
+ */
+enum TokuStatus toku_cover_configure(const char *state_path);
+
+/**
+ * What to do for each book's cover. `book_ids_json` is a JSON array of book IDs (at most 200);
+ * writes `[{"book_id", "state": "cached"|"none"|"wait"|"fetch"|"unavailable", …}]`:
+ * `cached` has `file_name` (in the cover cache; if missing, fetch `source`), `wait` has
+ * `retry_at`, `fetch` has `key`. Never uses the network.
+ *
+ * # Safety
+ * - `db` must be a valid handle from `toku_open`.
+ * - `book_ids_json` must be a valid NUL-terminated UTF-8 string.
+ * - `out_json` must be a valid pointer to a `*mut c_char`.
+ */
+enum TokuStatus toku_cover_states(struct TokuDb *db, const char *book_ids_json, char **out_json);
+
+/**
+ * Download the cover for `key` (`id:<n>`, `olid:OL<n>M`, or `isbn:<isbn>`) into `covers_dir`.
+ * Writes `{"outcome": "saved", "hash", "file_name"}`, `{"outcome": "none"}` (Open Library has
+ * no cover), or `{"outcome": "throttled", "scope": "isbn"|"all", "until"}` (nothing requested;
+ * retry after `until`). Errors as `toku_meta_lookup_isbn` (offline → `ERROR_NETWORK`;
+ * `ERROR_PROVIDER` also for an unusable image). Blocks; keep `op` alive until it returns.
+ *
+ * # Safety
+ * - `key` and `covers_dir` must be valid NUL-terminated UTF-8 strings.
+ * - `op` must be null or a live operation from `toku_operation_new`.
+ * - `out_json` must be a valid pointer to a `*mut c_char`.
+ */
+enum TokuStatus toku_cover_download(const char *key,
+                                    const char *covers_dir,
+                                    const struct TokuOperation *op,
+                                    char **out_json);
+
+/**
+ * Record a download for `book_id` by `key`: `result_json` is a `toku_cover_download` outcome,
+ * or `{"outcome": "failed", "retry_at"}` (a server error or an image the app couldn't decode).
+ * Don't record being offline or cancelled. Writes whether it was recorded to `*out_recorded`
+ * (false when the book was deleted or its identifiers changed meanwhile).
+ *
+ * # Safety
+ * - `db` must be a valid handle from `toku_open`.
+ * - `book_id`, `key`, and `result_json` must be valid NUL-terminated UTF-8 strings.
+ * - `out_recorded` must be a valid pointer to a `bool`.
+ */
+enum TokuStatus toku_cover_record(struct TokuDb *db,
+                                  const char *book_id,
+                                  const char *key,
+                                  const char *result_json,
+                                  bool *out_recorded);
+
+/**
+ * Delete cover-cache files in `covers_dir` that no book refers to and that are older than a
+ * day (and leftover temporary files). Writes the number removed to `*out_removed`. Only files
+ * the cache itself writes are touched.
+ *
+ * # Safety
+ * - `db` must be a valid handle from `toku_open`.
+ * - `covers_dir` must be a valid NUL-terminated UTF-8 string.
+ * - `out_removed` must be a valid pointer to a `u32`.
+ */
+enum TokuStatus toku_cover_prune(struct TokuDb *db, const char *covers_dir, uint32_t *out_removed);
 
 /**
  * Look up an ISBN (10 or 13, hyphens allowed) in Open Library and write the edition preview as

@@ -1244,6 +1244,38 @@ mod tests {
         assert_eq!(title, "Dune");
     }
 
+    /// Devices no longer send `cover_hash` (ADR-017 D-08), but an op from an older device that
+    /// carries one still merges.
+    #[test]
+    fn a_legacy_cover_hash_in_a_book_create_still_merges() {
+        let db = setup_db();
+        let engine = MergeEngine::new(&db);
+        let dev_a = Uuid::now_v7();
+        let mut clock = make_clock(&dev_a);
+        let book_id = Uuid::now_v7();
+        let op = SyncOp::new(
+            dev_a,
+            clock.now(),
+            EntityType::Book,
+            book_id,
+            OpType::Create,
+            Some(serde_json::json!({
+                "title": "Old", "status": "want-to-read", "format": "physical",
+                "cover_hash": "abc123",
+            })),
+        );
+        assert!(engine.apply_op(&op).unwrap().was_applied());
+        let hash: Option<String> = db
+            .conn
+            .query_row(
+                "SELECT cover_hash FROM books WHERE id = ?1",
+                params![book_id.to_string()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(hash.as_deref(), Some("abc123"));
+    }
+
     #[test]
     fn book_different_fields_no_conflict() {
         let db = setup_db();

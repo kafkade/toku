@@ -58,6 +58,8 @@ pub struct NewBook {
     pub user_edited: Vec<String>,
     pub openlibrary_edition_key: Option<String>,
     pub openlibrary_work_key: Option<String>,
+    /// Open Library's cover ID for the edition (fetching the cover by it isn't rate-limited).
+    pub cover_id: Option<i64>,
 }
 
 /// The result of an add: the new book, or the library's existing copy.
@@ -102,6 +104,10 @@ pub fn add_book_full(db: &Database, new: &NewBook) -> Result<AddOutcome, DbError
         .as_deref()
         .map(|k| ol_key(k, "/works/", 'W'))
         .transpose()?;
+
+    if new.cover_id.is_some_and(|id| id <= 0) {
+        return Err(invalid("A cover ID must be a positive number.".to_string()));
+    }
 
     let guard = SavepointGuard::begin(&db.conn)?;
     let mut live = Vec::new();
@@ -199,6 +205,9 @@ pub fn add_book_full(db: &Database, new: &NewBook) -> Result<AddOutcome, DbError
     if let Some(key) = &work_key {
         let src = format!("open_library:{key}");
         upsert_provenance(db, &book.id, "openlibrary_work", &src, &now, false)?;
+    }
+    if let Some(cover_id) = new.cover_id {
+        crate::covers::set_cover_hint(db, &book.id, cover_id)?;
     }
 
     guard.release()?;

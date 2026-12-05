@@ -264,9 +264,11 @@ private struct PreviewPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top, spacing: 16) {
-                // Real covers come with #267; until then, the generated placeholder.
-                CoverPlaceholder(title: preview.title, author: preview.authors.first)
-                    .frame(width: 100, height: 150)
+                PreviewCoverView(
+                    keys: CoverStore.keys(for: preview.newBook), title: preview.title,
+                    author: preview.authors.first
+                )
+                .frame(width: 100, height: 150)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(preview.title)
                         .font(.title2.weight(.semibold))

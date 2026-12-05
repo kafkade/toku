@@ -33,6 +33,7 @@ struct LibraryGridView: View {
             }
             .padding()
         }
+        .accessibilityIdentifier("library.grid")
         .overlay {
             LibraryEmptyState(
                 viewModel: viewModel,

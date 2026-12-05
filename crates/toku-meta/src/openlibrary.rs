@@ -2,24 +2,24 @@
 //!
 //! Every request goes through a [`Pacer`] (one request at a time, at most one start per
 //! second by default — Open Library's rate for clients without a contact address), so lookups
-//! from the apps and cover fetches (#267) share one budget. A throttled request (429) with a
-//! short `Retry-After` is retried once.
+//! and cover downloads share one budget, and through a [`ProviderBackoff`]: a throttled request
+//! (429) with a short `Retry-After` is retried once; otherwise 429 or 503 pauses requests.
 //!
 //! Search asks Open Library for the best matching **edition** of each work (`lang` is a
 //! preference), so what is shown is a specific edition with its own ISBNs and language — the
 //! edition that gets added (#242).
 
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
-use tokio::time::Instant;
 use toku_core::Isbn;
 
-use crate::MetaError;
+use crate::backoff::{PauseScope, ProviderBackoff, parse_retry_after};
+use crate::covers::{CoverKey, CoverOutcome, CoverSize};
+use crate::{Lane, MetaError, Pacer};
 
 /// Production API root.
 pub const OPEN_LIBRARY: &str = "https://openlibrary.org";
@@ -38,45 +38,6 @@ pub const MAX_AUTHOR_LOOKUPS: usize = 3;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(5);
 /// Most redirects followed for one request (each is paced).
 const MAX_REDIRECTS: usize = 3;
-
-// ── Pacing ───────────────────────────────────────────────────────────────
-
-/// Serializes requests and spaces their starts by `interval`.
-pub struct Pacer {
-    interval: Duration,
-    last_start: tokio::sync::Mutex<Option<Instant>>,
-}
-
-impl Pacer {
-    pub fn new(interval: Duration) -> Self {
-        Self {
-            interval,
-            last_start: tokio::sync::Mutex::new(None),
-        }
-    }
-
-    /// The process-wide pacer for Open Library (1 request per second).
-    pub fn global() -> Arc<Pacer> {
-        static GLOBAL: OnceLock<Arc<Pacer>> = OnceLock::new();
-        GLOBAL
-            .get_or_init(|| Arc::new(Pacer::new(Duration::from_secs(1))))
-            .clone()
-    }
-
-    /// Run `request` when it's this caller's turn. One request runs at a time; dropping the
-    /// returned future (cancellation) frees the slot.
-    pub async fn run<F, T>(&self, request: impl FnOnce() -> F) -> T
-    where
-        F: std::future::Future<Output = T>,
-    {
-        let mut last = self.last_start.lock().await;
-        if let Some(t) = *last {
-            tokio::time::sleep_until(t + self.interval).await;
-        }
-        *last = Some(Instant::now());
-        request().await
-    }
-}
 
 // ── Types ────────────────────────────────────────────────────────────────
 
@@ -182,21 +143,40 @@ impl Fetched {
 /// An Open Library client sharing a pacer. It follows redirects itself, so every hop is paced.
 #[derive(Clone)]
 pub struct OpenLibrary {
-    client: reqwest::Client,
+    pub(crate) client: reqwest::Client,
     base: String,
-    /// Every request, including each redirect hop, must stay on this origin.
+    /// Every metadata request, including each redirect hop, must stay on this origin.
     origin: reqwest::Url,
-    pacer: Arc<Pacer>,
+    pub(crate) covers_base: reqwest::Url,
+    /// Covers may also come from the covers origin itself (a test fixture server).
+    pub(crate) fixture_origin: bool,
+    pub(crate) pacer: Arc<Pacer>,
+    pub(crate) backoff: Arc<ProviderBackoff>,
 }
 
 impl OpenLibrary {
-    /// The production API with the process-wide pacer.
+    /// The production API and Covers API with the process-wide pacer and backoff.
     pub fn new() -> Result<Self, MetaError> {
-        Self::with_base_url(OPEN_LIBRARY, Pacer::global())
+        let mut ol = Self::build(OPEN_LIBRARY, Pacer::global())?;
+        ol.covers_base = reqwest::Url::parse(COVERS).expect("valid covers URL");
+        ol.fixture_origin = false;
+        ol.backoff = ProviderBackoff::global();
+        Ok(ol)
     }
 
-    /// Another API root (tests use a local fixture server) and pacer.
+    /// A local fixture server for tests, serving both the API and covers, with its own pacer and
+    /// an unsaved backoff. Not used by the apps.
     pub fn with_base_url(base: &str, pacer: Arc<Pacer>) -> Result<Self, MetaError> {
+        Self::build(base, pacer)
+    }
+
+    /// Use `backoff` instead (tests).
+    pub fn with_backoff(mut self, backoff: Arc<ProviderBackoff>) -> Self {
+        self.backoff = backoff;
+        self
+    }
+
+    fn build(base: &str, pacer: Arc<Pacer>) -> Result<Self, MetaError> {
         let client = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(10))
@@ -209,8 +189,11 @@ impl OpenLibrary {
         Ok(Self {
             client,
             base: base.trim_end_matches('/').to_string(),
+            covers_base: origin.clone(),
             origin,
+            fixture_origin: true,
             pacer,
+            backoff: Arc::new(ProviderBackoff::in_memory()),
         })
     }
 
@@ -302,48 +285,6 @@ impl OpenLibrary {
                 retry_after: None,
             })?;
         Ok(raw.docs.into_iter().map(EditionHit::from).collect())
-    }
-
-    /// Download a cover by ISBN into `covers_dir`, content-addressed; `None` when there is none.
-    pub async fn fetch_cover(
-        &self,
-        covers_base: &str,
-        isbn: &str,
-        covers_dir: &Path,
-    ) -> Result<Option<String>, MetaError> {
-        // Covers redirect to archive.org storage, which reqwest follows within this one paced
-        // request (covers are revisited in #267).
-        let url = format!("{covers_base}/b/isbn/{isbn}-L.jpg?default=false");
-        let client = reqwest::Client::builder()
-            .user_agent(USER_AGENT)
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30))
-            .build()
-            .map_err(MetaError::from_transport)?;
-        let resp = self
-            .pacer
-            .run(|| client.get(&url).send())
-            .await
-            .map_err(MetaError::from_transport)?;
-        if !resp.status().is_success() {
-            return Ok(None);
-        }
-        let bytes = resp.bytes().await.map_err(MetaError::from_transport)?;
-        // Open Library returns a 1x1 pixel placeholder for missing covers.
-        if bytes.len() < 1000 {
-            return Ok(None);
-        }
-        let hash = Sha256::digest(&bytes)
-            .iter()
-            .fold(String::new(), |mut acc, b| {
-                use std::fmt::Write;
-                let _ = write!(acc, "{b:02x}");
-                acc
-            });
-        let hash_short = &hash[..16];
-        std::fs::create_dir_all(covers_dir)?;
-        std::fs::write(covers_dir.join(format!("{hash_short}.jpg")), &bytes)?;
-        Ok(Some(hash_short.to_string()))
     }
 
     // ── Internals ────────────────────────────────────────────────────────
@@ -450,11 +391,49 @@ impl OpenLibrary {
             if url.origin() != self.origin.origin() {
                 return Err(MetaError::Parse(format!("refusing to request {url}")));
             }
-            let resp = self
+            // Refused at admission while paused; throttling and success are recorded before the
+            // next request is admitted.
+            let sent = self
                 .pacer
-                .run(|| self.client.get(url.clone()).send())
-                .await
-                .map_err(MetaError::from_transport)?;
+                .run_checked(
+                    Lane::Default,
+                    || self.backoff.paused_until(false),
+                    || async {
+                        let resp = self.client.get(url.clone()).send().await?;
+                        let status = resp.status();
+                        let retry_after = resp
+                            .headers()
+                            .get(reqwest::header::RETRY_AFTER)
+                            .and_then(|v| v.to_str().ok())
+                            .and_then(|v| parse_retry_after(v, chrono::Utc::now()));
+                        if status == reqwest::StatusCode::TOO_MANY_REQUESTS
+                            || status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+                        {
+                            self.backoff.pause(PauseScope::All, retry_after);
+                        } else if status.is_success() {
+                            self.backoff.succeeded(false);
+                        }
+                        Ok::<_, reqwest::Error>((resp, retry_after))
+                    },
+                )
+                .await;
+            let (resp, retry_after) = match sent {
+                Err(until) => {
+                    let wait = (until - chrono::Utc::now()).to_std().unwrap_or_default();
+                    // A short pause (for example a 429 with a brief Retry-After) is waited out
+                    // once; a longer one is reported.
+                    if !retried && wait <= MAX_RETRY_AFTER {
+                        retried = true;
+                        tokio::time::sleep(wait).await;
+                        continue;
+                    }
+                    return Err(MetaError::Provider {
+                        status: 429,
+                        retry_after: Some(wait.as_secs().max(1)),
+                    });
+                }
+                Ok(result) => result.map_err(MetaError::from_transport)?,
+            };
             let status = resp.status();
             if status.is_redirection() {
                 let location = resp
@@ -495,23 +474,16 @@ impl OpenLibrary {
                         }
                     });
             }
-            let retry_after = resp
-                .headers()
-                .get(reqwest::header::RETRY_AFTER)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.trim().parse::<u64>().ok());
+            // A 429 with a short Retry-After: wait out the pause it set, once, and retry.
             if status == reqwest::StatusCode::TOO_MANY_REQUESTS
                 && !retried
-                && let Some(secs) = retry_after
-                && Duration::from_secs(secs) <= MAX_RETRY_AFTER
+                && retry_after.is_some_and(|after| after <= MAX_RETRY_AFTER)
             {
-                retried = true;
-                tokio::time::sleep(Duration::from_secs(secs)).await;
                 continue;
             }
             return Err(MetaError::Provider {
                 status: status.as_u16(),
-                retry_after,
+                retry_after: retry_after.map(|d| d.as_secs()),
             });
         }
     }
@@ -664,20 +636,40 @@ pub async fn fetch_by_isbn(isbn: &str) -> Result<OpenLibraryBook, MetaError> {
     })
 }
 
-/// Download a cover image and save it content-addressed by SHA-256.
-/// Returns the hash filename (e.g., "a1b2c3d4e5f6").
+/// Download a cover by ISBN (large) for `toku add --isbn`, saved as `<hash16>.jpg` in
+/// `covers_dir` (the CLI's and canonical backup's naming). `None` only when Open Library has no
+/// cover; throttling and errors are errors.
 ///
-/// This function is intended for user-initiated single-book enrichment only
-/// (e.g., `toku add --isbn`). Callers must NOT use this for bulk pre-fetching
-/// or crawling — Open Library's Covers API prohibits that usage and rate-limits
-/// to 100 requests per 5 minutes for ISBN-based lookups.
-///
-/// Cover images from Open Library: on-demand local caching is permitted per OL's
-/// API guidelines. See `docs/validations/cover-image-licensing.md`.
+/// For user-initiated, single-book use only — never bulk prefetching (Open Library's Covers API
+/// prohibits crawling). See `docs/validations/cover-image-licensing.md`.
 pub async fn fetch_cover(isbn: &str, covers_dir: &Path) -> Result<Option<String>, MetaError> {
-    default_client()?
-        .fetch_cover(COVERS, isbn, covers_dir)
-        .await
+    let key = CoverKey::Isbn(
+        Isbn::parse(isbn)
+            .map_err(|e| MetaError::InvalidInput(e.to_string()))?
+            .as_str()
+            .to_string(),
+    );
+    match default_client()?
+        .download_cover(&key, CoverSize::Large, covers_dir)
+        .await?
+    {
+        CoverOutcome::Saved { hash, file_name } => {
+            let short = hash[..16].to_string();
+            let target = covers_dir.join(format!("{short}.jpg"));
+            let saved = covers_dir.join(&file_name);
+            if target.exists() {
+                std::fs::remove_file(&saved)?;
+            } else {
+                std::fs::rename(&saved, &target)?;
+            }
+            Ok(Some(short))
+        }
+        CoverOutcome::NoCover => Ok(None),
+        CoverOutcome::Throttled { until, .. } => Err(MetaError::Provider {
+            status: 429,
+            retry_after: Some((until - chrono::Utc::now()).num_seconds().max(1) as u64),
+        }),
+    }
 }
 
 // ── Raw API response structs ─────────────────────────────────────────────

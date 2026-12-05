@@ -28,7 +28,7 @@ impl<'a> SnapshotRepository<'a> {
     ) -> Result<LibrarySnapshot, DbError> {
         let books = self.export_table(
             "SELECT id, title, subtitle, description, page_count, pub_date,
-             language, format, duration_minutes, cover_hash, work_id, status,
+             language, format, duration_minutes, work_id, status,
              rating, created_at, updated_at, deleted_at, deleted_by_device
              FROM books ORDER BY id",
             &[
@@ -41,7 +41,6 @@ impl<'a> SnapshotRepository<'a> {
                 "language",
                 "format",
                 "duration_minutes",
-                "cover_hash",
                 "work_id",
                 "status",
                 "rating",

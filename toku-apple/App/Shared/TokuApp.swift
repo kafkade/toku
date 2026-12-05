@@ -165,10 +165,14 @@ final class AppState: ObservableObject {
             // App state owns the post-import refresh so it happens even if the
             // import screen has been left.
             let statsVM = self.statsVM
-            self.importVM = ImportViewModel(ffi: ffi, onLibraryChanged: { [weak libraryVM, weak statsVM] in
+            let importVM = ImportViewModel(ffi: ffi, onLibraryChanged: { [weak libraryVM, weak statsVM] in
                 libraryVM?.loadBooks()
                 statsVM?.loadStats()
             })
+            #if DEBUG
+            importVM.pickedFileOverride = uiTestImportFile()
+            #endif
+            self.importVM = importVM
             self.syncVM = SyncViewModel(ffi: ffi)
             self.errorMessage = nil
             self.libraryFileMissing = false
@@ -471,6 +475,28 @@ final class AppState: ObservableObject {
         else { return false }
         return dataDirectory.standardizedFileURL
             == temp.appendingPathComponent(override, isDirectory: true).standardizedFileURL
+    }
+
+    /// Environment variable (Debug builds) with a Goodreads CSV, base64-encoded, that the import
+    /// screen's "Choose…" picks instead of showing the system picker. Only for a UI-test library;
+    /// the file is written inside it. UI tests use it: the iPhone app can't read the test
+    /// runner's files, and the sandboxed Mac app can't read the repository.
+    nonisolated static let importFileEnvironmentKey = "TOKU_IMPORT_CSV"
+
+    /// The CSV from `TOKU_IMPORT_CSV`, written into the UI-test library (fixture-sized: at most
+    /// 256 KB, well within what a launch environment can carry).
+    private func uiTestImportFile() -> URL? {
+        guard isUITestLibrary(),
+            let encoded = ProcessInfo.processInfo.environment[Self.importFileEnvironmentKey],
+            let data = Data(base64Encoded: encoded), data.count <= 256_000
+        else { return nil }
+        let url = dataDirectory.appendingPathComponent("goodreads_library_export.csv")
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
     }
 
     /// Seed the demo library if requested; returns an error message on failure.

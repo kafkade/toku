@@ -41,6 +41,12 @@ public final class ImportViewModel: ObservableObject {
     /// Called on the main actor after an import that changed the library.
     public var onLibraryChanged: (() -> Void)?
 
+    #if DEBUG
+    /// UI tests (Debug builds only): choosing a file selects this one instead of showing the
+    /// system picker. Everything after the picker (staging, preview, import) runs as usual.
+    @_spi(Testing) public var pickedFileOverride: URL?
+    #endif
+
     private let ffi: TokuFFI
     private let worker = DispatchQueue(label: "dev.toku.import", qos: .userInitiated)
     /// Copies run concurrently so an abandoned (e.g. slow iCloud) copy never delays the

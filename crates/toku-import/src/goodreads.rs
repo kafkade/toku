@@ -7,7 +7,7 @@ use rusqlite::{Transaction, TransactionBehavior, params};
 use toku_core::{
     Author, Book, BookFormat, ContributorRole, EntityType, Isbn, OpType, ReadingStatus,
 };
-use toku_db::{BookRepository, Database, SyncRepository};
+use toku_db::{BookRepository, Database, SyncRepository, claim_isbn, live_isbn_owners};
 use uuid::Uuid;
 
 use crate::ImportError;
@@ -32,7 +32,11 @@ pub struct GoodreadsImportOptions {
 /// finishes, so other writers on the same database wait or get `SQLITE_BUSY`.
 /// Books whose Goodreads `Book Id` is already in the library are skipped
 /// untouched, so re-importing never overwrites user edits (including tags the
-/// user removed). Rows without a `Book Id` are reported as errors and skipped,
+/// user removed). So are rows whose ISBN belongs to a book already in the library
+/// (added by hand or by lookup): that book is left as the user has it, and if it
+/// has no Goodreads id it gets the row's (counted in `linked`), so later imports
+/// recognize it by id. A row whose ISBNs point to two different books can't be
+/// imported (reported in `error_details`). Rows without a `Book Id` are reported as errors and skipped,
 /// because they could not be de-duplicated on a later import.
 pub fn import_goodreads(
     db: &Database,
@@ -117,6 +121,7 @@ struct UnimportedFields {
     read_count: usize,
     publisher: usize,
     invalid_rating: usize,
+    invalid_isbn: usize,
 }
 
 impl UnimportedFields {
@@ -132,6 +137,22 @@ impl UnimportedFields {
         .into_iter()
         .filter(|(n, _)| *n > 0)
         .map(|(n, field)| format!("{field} on {n} {} isn't imported yet", books(n)))
+        .chain((self.invalid_isbn > 0).then(|| {
+            format!(
+                "{} {} an ISBN that isn't valid; {} imported without it",
+                self.invalid_isbn,
+                if self.invalid_isbn == 1 {
+                    "book has"
+                } else {
+                    "books have"
+                },
+                if self.invalid_isbn == 1 {
+                    "it is"
+                } else {
+                    "they are"
+                },
+            )
+        }))
         .chain((self.invalid_rating > 0).then(|| {
             format!(
                 "{} {} an out-of-range rating that was ignored",
@@ -320,14 +341,56 @@ fn import_rows(
         // Already in the library (from an earlier import or earlier in this file):
         // skip untouched so user edits — including removed tags — are preserved.
         if existing_gr_ids.contains_key(&gr_id) {
-            report.skipped += 1;
-            if report.skipped_samples.len() < MAX_REPORT_SAMPLES {
-                report.skipped_samples.push(RowSummary {
-                    title: title.clone(),
-                    author: author_name.clone(),
-                    status: status_str.clone(),
-                });
+            report.skip(&title, &author_name, &status_str);
+            emit_event(
+                observer,
+                report.total_rows,
+                total_rows,
+                &title,
+                &author_name,
+                &status_str,
+                RowOutcome::Skipped,
+            )?;
+            continue;
+        }
+
+        let (row_isbns, rejected_isbn) = row_isbns(get(col_isbn13), get(col_isbn));
+
+        // Already in the library by ISBN (added by hand or by lookup, or by another row of this
+        // file): skip it untouched too. A book without a Goodreads id gets this row's, so later
+        // imports recognize it by id; nothing else about it changes. ISBNs that point to
+        // different books are ambiguous: the row can't be imported rather than be guessed or
+        // duplicated.
+        let owners = live_isbn_owners(db, &row_isbns)?;
+        if owners.len() > 1 {
+            report.errors += 1;
+            if report.error_details.len() < MAX_REPORT_SAMPLES {
+                report.error_details.push(format!(
+                    "Row {}: \"{title}\" — its ISBNs point to different books in your library",
+                    report.total_rows
+                ));
             }
+            emit_event(
+                observer,
+                report.total_rows,
+                total_rows,
+                &title,
+                &author_name,
+                &status_str,
+                RowOutcome::Error("ISBNs point to different books".to_string()),
+            )?;
+            continue;
+        }
+        if let [owner] = owners[..] {
+            let linked = db.conn.execute(
+                "UPDATE books SET goodreads_id = ?1 WHERE id = ?2 AND goodreads_id IS NULL",
+                params![gr_id, owner.to_string()],
+            )?;
+            if linked > 0 {
+                report.linked += 1;
+                existing_gr_ids.insert(gr_id, owner);
+            }
+            report.skip(&title, &author_name, &status_str);
             emit_event(
                 observer,
                 report.total_rows,
@@ -342,11 +405,6 @@ fn import_rows(
 
         // Build the book
         let mut book = Book::new(&title);
-
-        // ISBN
-        let isbn13_raw = get(col_isbn13).map(|s| clean_isbn(&s));
-        let isbn_raw = get(col_isbn).map(|s| clean_isbn(&s));
-
         // Status from Exclusive Shelf
         if let Some(shelf) = get(col_exclusive) {
             book.status = map_shelf_to_status(&shelf);
@@ -403,22 +461,10 @@ fn import_rows(
             ],
         )?;
 
-        // Store ISBNs
-        if let Some(ref isbn13) = isbn13_raw
-            && isbn13.len() == 13
-            && let Ok(validated) = Isbn::parse(isbn13)
-        {
-            repo.add_isbn(validated.as_str(), &book.id)?;
-        }
-        if let Some(ref isbn) = isbn_raw
-            && (isbn.len() == 10 || isbn.len() == 13)
-            && let Ok(validated) = Isbn::parse(isbn)
-        {
-            let isbn_str = validated.as_str().to_string();
-            // Avoid duplicate if same as isbn13
-            if Some(&isbn_str) != isbn13_raw.as_ref() {
-                let _ = repo.add_isbn(&isbn_str, &book.id);
-            }
+        // Store ISBNs (taking over any still held by a deleted book, so later rows and imports
+        // find this book by them).
+        for isbn in &row_isbns {
+            claim_isbn(db, isbn.as_str(), &book.id)?;
         }
 
         // Author
@@ -479,6 +525,7 @@ fn import_rows(
         unimported.review += usize::from(has(col_review));
         unimported.private_notes += usize::from(has(col_private_notes));
         unimported.publisher += usize::from(has(col_publisher));
+        unimported.invalid_isbn += usize::from(rejected_isbn);
         unimported.read_count += usize::from(
             get(col_read_count)
                 .and_then(|n| n.parse::<u32>().ok())
@@ -511,7 +558,34 @@ fn import_rows(
     Ok(())
 }
 
+/// The valid ISBNs of a row (ISBN13 column first), without duplicates, and whether a non-empty
+/// field wasn't one. Only the Goodreads `="…"` wrapper is removed; anything else that isn't an
+/// ISBN is left out rather than guessed.
+fn row_isbns(isbn13: Option<String>, isbn: Option<String>) -> (Vec<Isbn>, bool) {
+    let mut out: Vec<Isbn> = Vec::new();
+    let mut rejected = false;
+    for raw in [isbn13, isbn].into_iter().flatten() {
+        let cleaned = clean_isbn(&raw);
+        if cleaned.is_empty() {
+            continue;
+        }
+        match Isbn::parse_strict(&cleaned) {
+            Ok(parsed) => {
+                if !out.iter().any(|i| i.as_str() == parsed.as_str()) {
+                    out.push(parsed);
+                }
+            }
+            Err(_) => rejected = true,
+        }
+    }
+    (out, rejected)
+}
+
 /// Undo an import by removing all books added by it.
+///
+/// Goodreads ids the import recorded on books already in the library stay. An ISBN the
+/// import took over from a deleted book is removed with the imported book rather than given
+/// back (the deleted book keeps no ISBN), as with adding a book; only the CLI offers undo.
 pub fn undo_import(db: &Database, import_id: &str) -> Result<usize, ImportError> {
     let count: i64 = db.conn.query_row(
         "SELECT COUNT(*) FROM import_books WHERE import_id = ?1",
@@ -566,8 +640,14 @@ fn map_binding_to_format(binding: &str) -> BookFormat {
 }
 
 /// Strip the ="..." quoting that Goodreads uses for ISBN fields.
+/// Remove surrounding whitespace and Goodreads' `="…"` wrapper (only as a whole).
 fn clean_isbn(raw: &str) -> String {
-    raw.trim_matches(|c: char| c == '=' || c == '"' || c.is_whitespace())
+    let trimmed = raw.trim();
+    trimmed
+        .strip_prefix("=\"")
+        .and_then(|inner| inner.strip_suffix('"'))
+        .unwrap_or(trimmed)
+        .trim()
         .to_string()
 }
 
@@ -1097,5 +1177,295 @@ mod tests {
         .unwrap();
         assert_eq!(r2.imported, 0);
         assert_eq!(repo.list_books().unwrap().len(), 8);
+    }
+
+    // ── Rows already in the library by ISBN ─────────────────────────────
+
+    const ISBN_HEADER: &str =
+        "Book Id,Title,Author,ISBN,ISBN13,My Rating,Exclusive Shelf,Bookshelves";
+
+    fn write_isbn_csv(dir: &Path, rows: &[&str]) -> std::path::PathBuf {
+        let path = dir.join("isbn_rows.csv");
+        let mut f = std::fs::File::create(&path).unwrap();
+        writeln!(f, "{ISBN_HEADER}").unwrap();
+        for row in rows {
+            writeln!(f, "{row}").unwrap();
+        }
+        path
+    }
+
+    /// A book the user added by hand (R-04/R-05), with these ISBNs and a 3-star rating.
+    fn add_by_hand(db: &Database, title: &str, isbns: &[&str]) -> Uuid {
+        let outcome = toku_db::add_book_full(
+            db,
+            &toku_db::NewBook {
+                title: title.to_string(),
+                authors: vec!["Someone".to_string()],
+                isbns: isbns.iter().map(|s| s.to_string()).collect(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        BookRepository::new(db)
+            .update_book_rating(&outcome.book_id, 6)
+            .unwrap();
+        outcome.book_id
+    }
+
+    fn goodreads_id(db: &Database, id: &Uuid) -> Option<String> {
+        db.conn
+            .query_row(
+                "SELECT goodreads_id FROM books WHERE id = ?1",
+                [id.to_string()],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    fn live_books(db: &Database) -> usize {
+        BookRepository::new(db).list_books().unwrap().len()
+    }
+
+    fn import(db: &Database, csv: &Path, dry_run: bool) -> ImportReport {
+        import_goodreads(db, csv, &GoodreadsImportOptions { dry_run }, None).unwrap()
+    }
+
+    #[test]
+    fn a_book_added_by_isbn_is_recognized_and_left_as_the_user_has_it() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db = Database::open_in_memory().unwrap();
+        let dune = add_by_hand(&db, "Dune (my copy)", &["9780441172719"]);
+        let sync = SyncRepository::new(&db);
+        sync.get_or_create_device("test-device").unwrap();
+        let ops_before = sync.count_unpushed_ops().unwrap();
+        // Goodreads has it with other data, its ISBN-10, and its ISBN-13.
+        let csv = write_isbn_csv(
+            tmp.path(),
+            &[
+                r#"3,Dune,Frank Herbert,="0441172717",="9780441172719",5,read,classics"#,
+                r#"6,Neuromancer,William Gibson,,="9780441569595",4,to-read,"#,
+            ],
+        );
+
+        let preview = import(&db, &csv, true);
+        assert_eq!(
+            (preview.imported, preview.skipped, preview.linked),
+            (1, 1, 1)
+        );
+        assert_eq!(goodreads_id(&db, &dune), None, "a preview writes nothing");
+
+        let report = import(&db, &csv, false);
+        assert_eq!((report.imported, report.skipped, report.linked), (1, 1, 1));
+        assert_eq!(live_books(&db), 2, "no second Dune");
+        assert_eq!(goodreads_id(&db, &dune).as_deref(), Some("3"));
+        let repo = BookRepository::new(&db);
+        let book = repo.get_book(&dune).unwrap();
+        assert_eq!(book.title, "Dune (my copy)");
+        assert_eq!(book.rating, Some(6));
+        assert_eq!(book.status, ReadingStatus::WantToRead);
+        assert!(repo.get_book_tags(&dune).unwrap().is_empty());
+        assert_eq!(
+            sync.count_unpushed_ops().unwrap(),
+            ops_before + 1,
+            "only Neuromancer's Create; recording the id isn't an op"
+        );
+
+        // Later imports recognize it by id, even without the ISBN columns.
+        let again = import(&db, &csv, false);
+        assert_eq!((again.imported, again.skipped, again.linked), (0, 2, 0));
+        let no_isbn = write_csv(tmp.path(), &["3,Dune,Frank Herbert,5,read,classics"]);
+        let by_id = import(&db, &no_isbn, false);
+        assert_eq!((by_id.imported, by_id.skipped), (0, 1));
+        assert_eq!(live_books(&db), 2);
+    }
+
+    #[test]
+    fn a_file_with_only_matches_can_be_committed_and_then_has_nothing_to_do() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db = Database::open_in_memory().unwrap();
+        let dune = add_by_hand(&db, "Dune", &["0441172717"]);
+        let csv = write_isbn_csv(
+            tmp.path(),
+            &[r#"3,Dune,Frank Herbert,,="9780441172719",5,read,"#],
+        );
+
+        let preview = import(&db, &csv, true);
+        assert_eq!(
+            (preview.imported, preview.updated, preview.linked),
+            (0, 0, 1)
+        );
+        import(&db, &csv, false);
+        assert_eq!(goodreads_id(&db, &dune).as_deref(), Some("3"));
+        assert_eq!(import(&db, &csv, true).linked, 0);
+    }
+
+    #[test]
+    fn a_book_with_another_goodreads_id_is_matched_but_not_relinked() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db = Database::open_in_memory().unwrap();
+        let first = write_isbn_csv(
+            tmp.path(),
+            &[r#"3,Dune,Frank Herbert,,="9780441172719",5,read,"#],
+        );
+        import(&db, &first, false);
+        // Another Goodreads entry for the same edition, and the same edition twice in one file.
+        let second = write_isbn_csv(
+            tmp.path(),
+            &[
+                r#"300,Dune (again),Frank Herbert,,="9780441172719",4,read,"#,
+                r#"301,Dune (and again),Frank Herbert,="0441172717",,4,read,"#,
+            ],
+        );
+        let report = import(&db, &second, false);
+        assert_eq!((report.imported, report.skipped, report.linked), (0, 2, 0));
+        assert_eq!(live_books(&db), 1);
+        let dune = BookRepository::new(&db)
+            .find_book_by_title("Dune")
+            .unwrap()
+            .unwrap();
+        assert_eq!(goodreads_id(&db, &dune.id).as_deref(), Some("3"));
+    }
+
+    #[test]
+    fn isbns_pointing_to_two_books_cannot_be_imported() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db = Database::open_in_memory().unwrap();
+        // Stored as given, each form on a different book (only possible from older data).
+        let a = add_by_hand(&db, "Copy A", &[]);
+        let b = add_by_hand(&db, "Copy B", &[]);
+        let repo = BookRepository::new(&db);
+        repo.add_isbn("0441172717", &a).unwrap();
+        repo.add_isbn("9780441172719", &b).unwrap();
+        // The ISBN-13 column alone resolves to both books through its ISBN-10 form.
+        let csv = write_isbn_csv(
+            tmp.path(),
+            &[r#"3,Dune,Frank Herbert,,="9780441172719",5,read,"#],
+        );
+        let report = import(&db, &csv, false);
+        assert_eq!(
+            (
+                report.imported,
+                report.skipped,
+                report.linked,
+                report.errors
+            ),
+            (0, 0, 0, 1)
+        );
+        assert!(
+            report.error_details[0].contains("point to different books"),
+            "{:?}",
+            report.error_details
+        );
+        assert_eq!(live_books(&db), 2);
+        assert_eq!(goodreads_id(&db, &a), None);
+        assert_eq!(goodreads_id(&db, &b), None);
+    }
+
+    #[test]
+    fn an_isbn_held_by_a_deleted_book_moves_to_the_imported_one() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db = Database::open_in_memory().unwrap();
+        let deleted = add_by_hand(&db, "Old Dune", &["9780441172719"]);
+        BookRepository::new(&db).delete_book(&deleted).unwrap();
+        // Two Goodreads entries share the ISBN; the first is imported, the second recognized.
+        let csv = write_isbn_csv(
+            tmp.path(),
+            &[
+                r#"3,Dune,Frank Herbert,,="9780441172719",5,read,"#,
+                r#"300,Dune (again),Frank Herbert,,="9780441172719",4,read,"#,
+            ],
+        );
+        let first = import(&db, &csv, false);
+        assert_eq!((first.imported, first.skipped), (1, 1));
+        let again = import(&db, &csv, false);
+        assert_eq!(
+            (again.imported, again.skipped),
+            (0, 2),
+            "stable on re-import"
+        );
+        assert_eq!(live_books(&db), 1);
+        let repo = BookRepository::new(&db);
+        let dune = repo.find_book_by_title("Dune").unwrap().unwrap();
+        assert_eq!(
+            repo.get_book_isbns(&dune.id).unwrap(),
+            vec!["9780441172719"]
+        );
+    }
+
+    #[test]
+    fn a_goodreads_id_held_by_a_deleted_book_wins_over_an_isbn_match() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db = Database::open_in_memory().unwrap();
+        let csv = write_isbn_csv(
+            tmp.path(),
+            &[r#"3,Dune,Frank Herbert,,="9780441172719",5,read,"#],
+        );
+        import(&db, &csv, false);
+        let repo = BookRepository::new(&db);
+        let imported = repo.find_book_by_title("Dune").unwrap().unwrap();
+        repo.delete_book(&imported.id).unwrap();
+        let mine = add_by_hand(&db, "My Dune", &["9780441172719"]);
+
+        let report = import(&db, &csv, false);
+        assert_eq!((report.imported, report.skipped, report.linked), (0, 1, 0));
+        assert_eq!(goodreads_id(&db, &mine), None);
+    }
+
+    #[test]
+    fn malformed_isbns_neither_match_nor_are_stored() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db = Database::open_in_memory().unwrap();
+        let dune = add_by_hand(&db, "Dune", &["9780441172719"]);
+        let csv = write_isbn_csv(
+            tmp.path(),
+            &[
+                r#"3,Dune,Frank Herbert,,x9780441172719,5,read,"#,
+                r#"4,Also Dune,Frank Herbert,,Order 9780441172719,5,read,"#,
+                r#"6,Dune Again,Frank Herbert,,9780441172719=,5,read,"#,
+                r#"7,Dune Once More,Frank Herbert,,"""9780441172719",5,read,"#,
+                // A valid EAN-13 that isn't an ISBN (no 978/979 prefix).
+                r#"8,Boxed Set,Someone,,="4006381333931",3,read,"#,
+                r#"5,Ten Digits,Someone,080442957x,,3,read,"#,
+            ],
+        );
+        let report = import(&db, &csv, false);
+        assert_eq!((report.imported, report.linked), (6, 0));
+        assert_eq!(goodreads_id(&db, &dune), None);
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| w.starts_with("5 books have an ISBN that isn't valid")),
+            "{:?}",
+            report.warnings
+        );
+        let repo = BookRepository::new(&db);
+        for title in ["Also Dune", "Dune Again", "Dune Once More", "Boxed Set"] {
+            let book = repo.find_book_by_title(title).unwrap().unwrap();
+            assert!(repo.get_book_isbns(&book.id).unwrap().is_empty(), "{title}");
+        }
+        let ten = repo.find_book_by_title("Ten Digits").unwrap().unwrap();
+        assert_eq!(repo.get_book_isbns(&ten.id).unwrap(), vec!["080442957X"]);
+    }
+
+    #[test]
+    fn undo_keeps_recorded_goodreads_ids() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db = Database::open_in_memory().unwrap();
+        let dune = add_by_hand(&db, "Dune", &["9780441172719"]);
+        let csv = write_isbn_csv(
+            tmp.path(),
+            &[
+                r#"3,Dune,Frank Herbert,,="9780441172719",5,read,"#,
+                r#"6,Neuromancer,William Gibson,,="9780441569595",4,to-read,"#,
+            ],
+        );
+        let report = import(&db, &csv, false);
+        assert_eq!(
+            undo_import(&db, report.import_id.as_deref().unwrap()).unwrap(),
+            1
+        );
+        assert_eq!(live_books(&db), 1);
+        assert_eq!(goodreads_id(&db, &dune).as_deref(), Some("3"));
     }
 }

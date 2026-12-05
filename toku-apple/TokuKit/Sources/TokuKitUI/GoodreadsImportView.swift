@@ -1,6 +1,9 @@
 import SwiftUI
 import TokuKit
 import UniformTypeIdentifiers
+#if DEBUG
+@_spi(Testing) import TokuKit
+#endif
 
 /// Goodreads import screen shared by the iPhone and Mac apps: choose a CSV, review a
 /// preview of exactly what will change, then import.
@@ -109,6 +112,7 @@ public struct GoodreadsImportView: View {
             }
             if cancellable {
                 Button("Cancel", role: .cancel) { viewModel.cancel() }
+                    .accessibilityIdentifier("import.cancel")
             }
         }
         .padding(.vertical, 32)
@@ -121,17 +125,26 @@ public struct GoodreadsImportView: View {
                 Button {
                     viewModel.commit()
                 } label: {
-                    Text("Import \(report.imported) \(report.imported == 1 ? "Book" : "Books")")
+                    Text(commitTitle(report))
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
+                .accessibilityIdentifier("import.commit")
             } else {
                 Label(nothingToImportMessage(report), systemImage: "info.circle")
                     .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("import.nothingNew")
             }
             chooseButton(title: "Choose Another File", prominent: false)
         }
+    }
+
+    /// With nothing new but books recognized by ISBN, the import only records their Goodreads
+    /// ids, so later imports recognize them.
+    private func commitTitle(_ report: ImportReport) -> String {
+        if report.imported == 0 { return "Finish Import" }
+        return "Import \(report.imported) \(report.imported == 1 ? "Book" : "Books")"
     }
 
     private func nothingToImportMessage(_ report: ImportReport) -> String {
@@ -153,8 +166,9 @@ public struct GoodreadsImportView: View {
                 .font(.system(size: 44))
                 .foregroundStyle(.green)
                 .accessibilityHidden(true)
-            Text(report.imported == 1 ? "Imported 1 book" : "Imported \(report.imported) books")
+            Text(finishedTitle(report))
                 .font(.title2.weight(.semibold))
+                .accessibilityIdentifier("import.finished")
             if report.skipped > 0 {
                 Text("\(report.skipped) already in your library were left unchanged.")
                     .foregroundStyle(.secondary)
@@ -165,9 +179,18 @@ public struct GoodreadsImportView: View {
             }
             Button("Done") { viewModel.reset() }
                 .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("import.done")
         }
         .multilineTextAlignment(.center)
         .padding(.vertical, 24)
+    }
+
+    private func finishedTitle(_ report: ImportReport) -> String {
+        switch report.imported {
+        case 0: return "Import finished"
+        case 1: return "Imported 1 book"
+        default: return "Imported \(report.imported) books"
+        }
     }
 
     private func failed(_ message: String) -> some View {
@@ -184,15 +207,27 @@ public struct GoodreadsImportView: View {
 
     @ViewBuilder
     private func chooseButton(title: String, prominent: Bool) -> some View {
-        let button = Button(title) { showPicker = true }
+        let button = Button(title) { choose() }
             #if os(macOS)
             .keyboardShortcut("o", modifiers: .command)
             #endif
         if prominent {
             button.buttonStyle(.borderedProminent).controlSize(.large)
+                .accessibilityIdentifier("import.choose")
         } else {
             button.buttonStyle(.bordered)
+                .accessibilityIdentifier("import.chooseAnother")
         }
+    }
+
+    private func choose() {
+        #if DEBUG
+        if let url = viewModel.pickedFileOverride {
+            viewModel.selectFile(url)
+            return
+        }
+        #endif
+        showPicker = true
     }
 
     #if os(macOS)
@@ -221,8 +256,20 @@ struct ImportPreviewCard: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 countRow("New books", report.imported, systemImage: "plus.circle")
+                    .accessibilityIdentifier("import.preview.new")
                 countRow("Already in your library (left unchanged)", report.skipped,
                          systemImage: "checkmark.circle")
+                    .accessibilityIdentifier("import.preview.skipped")
+                if report.linked > 0 {
+                    Text(
+                        report.linked == 1
+                            ? "1 of them, added here without Goodreads, is recognized by its ISBN. Importing remembers its Goodreads entry, so it's recognized next time too."
+                            : "\(report.linked) of them, added here without Goodreads, are recognized by their ISBNs. Importing remembers their Goodreads entries, so they're recognized next time too."
+                    )
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("import.preview.linked")
+                }
                 if report.errors > 0 {
                     countRow("Can't be imported", report.errors,
                              systemImage: "exclamationmark.triangle")

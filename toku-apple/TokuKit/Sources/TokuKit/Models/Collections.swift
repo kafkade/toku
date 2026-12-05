@@ -69,6 +69,9 @@ public struct ImportReport: Codable, Sendable {
     public let imported: Int
     /// Rows for books already in the library; left untouched.
     public let skipped: Int
+    /// Of `skipped`, books recognized by ISBN that get the row's Goodreads id (nothing else
+    /// about them changes), so later imports recognize them by id.
+    public let linked: Int
     public let updated: Int
     /// Rows that can't be imported (see `errorDetails`).
     public let errors: Int
@@ -81,7 +84,7 @@ public struct ImportReport: Codable, Sendable {
     public let importId: String?
 
     /// Whether committing this preview would change the library.
-    public var hasChanges: Bool { imported > 0 || updated > 0 }
+    public var hasChanges: Bool { imported > 0 || updated > 0 || linked > 0 }
 
     /// Human-readable summary.
     public var summary: String {
@@ -94,6 +97,7 @@ public struct ImportReport: Codable, Sendable {
         totalRows = try c.decode(Int.self, forKey: .totalRows)
         imported = try c.decode(Int.self, forKey: .imported)
         skipped = try c.decode(Int.self, forKey: .skipped)
+        linked = try c.decodeIfPresent(Int.self, forKey: .linked) ?? 0
         updated = try c.decode(Int.self, forKey: .updated)
         errors = try c.decode(Int.self, forKey: .errors)
         errorDetails = try c.decodeIfPresent([String].self, forKey: .errorDetails) ?? []

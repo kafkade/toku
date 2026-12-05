@@ -24,6 +24,12 @@ Every importer implements a common `ImportEngine` trait with these capabilities:
    - High: Title + Author exact match → auto-merge with summary
    - Fuzzy: Partial title match → flagged for user review
    - None: New entry created
+
+   **Goodreads (alpha, #272):** an exact ISBN match is recognized but not merged: the row is
+   skipped and the library's book is left as the user has it (R-09), except that it records
+   the row's Goodreads `Book Id` if it has none, so re-imports match by id. A row whose ISBNs
+   point to two different books can't be imported (reported with the reason). Title + author and fuzzy matching are not
+   implemented for Goodreads.
 4. **Partial failure handling**: Progress checkpointed every 100 books. `--resume`
    continues from last checkpoint.
 5. **Field mapping report**: Post-import summary of fields imported, matched, and skipped.

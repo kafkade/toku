@@ -83,6 +83,42 @@ final class ImportViewModelTests: XCTestCase {
         XCTAssertEqual(refreshes, 1)
     }
 
+    /// A file whose only book is already in the library by ISBN (added by hand) can still be
+    /// imported: that records its Goodreads id and adds nothing.
+    func testABookAddedByISBNIsRecognizedAndALinkOnlyImportCommits() async throws {
+        _ = try ffi.addBook(NewBook(title: "Dune", authors: ["Frank Herbert"], isbns: ["0441172717"]))
+        let csv = dir.appendingPathComponent("dune.csv")
+        try Data(
+            """
+            Book Id,Title,Author,ISBN,ISBN13,My Rating,Exclusive Shelf,Bookshelves
+            3,Dune,Frank Herbert,,="9780441172719",5,read,classics
+
+            """.utf8
+        ).write(to: csv)
+        var refreshes = 0
+        let vm = ImportViewModel(ffi: ffi, onLibraryChanged: { refreshes += 1 })
+
+        vm.selectFile(csv)
+        try await waitFor("preview") { previewReport(vm) != nil }
+        let preview = try XCTUnwrap(previewReport(vm))
+        XCTAssertEqual([preview.imported, preview.skipped, preview.linked], [0, 1, 1])
+        XCTAssertTrue(preview.hasChanges, "recording the Goodreads id is worth committing")
+
+        vm.commit()
+        try await waitFor("finished") {
+            if case .finished = vm.phase { return true }
+            return false
+        }
+        XCTAssertEqual(try ffi.listBooks().count, 1)
+        XCTAssertEqual(refreshes, 1)
+
+        vm.selectFile(csv)
+        try await waitFor("second preview") { previewReport(vm) != nil }
+        let again = try XCTUnwrap(previewReport(vm))
+        XCTAssertEqual([again.imported, again.skipped, again.linked], [0, 1, 0])
+        XCTAssertFalse(again.hasChanges)
+    }
+
     /// Choosing (or dropping) another file while an import commits must not lose the
     /// import's result or its library refresh.
     func testChoosingAFileDuringCommitIsIgnored() async throws {

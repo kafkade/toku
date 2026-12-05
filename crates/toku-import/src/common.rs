@@ -65,6 +65,10 @@ pub struct ImportReport {
     pub total_rows: usize,
     pub imported: usize,
     pub skipped: usize,
+    /// Skipped rows recognized by ISBN as a book already in the library that had no Goodreads
+    /// id: the import records the row's id on that book (and changes nothing else), so later
+    /// imports recognize it by id. Part of `skipped`.
+    pub linked: usize,
     pub updated: usize,
     pub errors: usize,
     pub error_details: Vec<String>,
@@ -81,6 +85,20 @@ pub struct ImportReport {
     pub warnings: Vec<String>,
 }
 
+impl ImportReport {
+    /// Count a row for a book already in the library (and sample it).
+    pub(crate) fn skip(&mut self, title: &str, author: &str, status: &str) {
+        self.skipped += 1;
+        if self.skipped_samples.len() < MAX_REPORT_SAMPLES {
+            self.skipped_samples.push(RowSummary {
+                title: title.to_string(),
+                author: author.to_string(),
+                status: status.to_string(),
+            });
+        }
+    }
+}
+
 impl std::fmt::Display for ImportReport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(f, "Import summary:")?;
@@ -92,6 +110,13 @@ impl std::fmt::Display for ImportReport {
             self.updated
         )?;
         writeln!(f, "  Skipped:     {} (already in library)", self.skipped)?;
+        if self.linked > 0 {
+            writeln!(
+                f,
+                "  Recognized:  {} of those by ISBN (Goodreads id recorded)",
+                self.linked
+            )?;
+        }
         writeln!(f, "  Errors:      {}", self.errors)?;
         if !self.error_details.is_empty() {
             writeln!(f, "  Error details:")?;

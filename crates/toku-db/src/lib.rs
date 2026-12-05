@@ -15,7 +15,10 @@ mod repo;
 mod snapshot;
 mod sync_repo;
 
-pub use add_book::{AddOutcome, NewBook, NewBookSource, add_book_full, find_owned_isbns};
+pub use add_book::{
+    AddOutcome, NewBook, NewBookSource, add_book_full, claim_isbn, find_owned_isbns,
+    live_isbn_owners,
+};
 pub use backfill::{BackfillCounts, backfill_sync_ops};
 pub use database::Database;
 #[cfg(feature = "sqlcipher")]

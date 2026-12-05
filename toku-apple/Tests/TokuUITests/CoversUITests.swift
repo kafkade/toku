@@ -5,12 +5,8 @@ import XCTest
 /// cover image is shown: a book cell's value is "cover", and `detail.cover` /
 /// `add.preview.cover` have the value "image" or "placeholder".
 final class CoversUITests: TokuUITestCase {
-    private func launch(stub: String, fixture: String = "demo") {
-        continueAfterFailure = false
-        app = XCUIApplication()
-        app.launchEnvironment["TOKU_DATA_DIR"] = "toku-uitest-covers-\(UUID().uuidString)"
-        app.launchEnvironment["TOKU_FIXTURE"] = fixture
-        app.launchEnvironment["TOKU_METADATA_STUB"] = stub
+    private func launch(stub: String, fixture: String = "demo", pinLayout: Bool = true) {
+        makeApp("covers", fixture: fixture, stub: stub, pinLayout: pinLayout)
         app.launch()
     }
 
@@ -20,8 +16,8 @@ final class CoversUITests: TokuUITestCase {
 
     @MainActor
     func testGridListAndDetailShowCovers() throws {
-        launch(stub: "fixture")
-        openLibrary()
+        launch(stub: "fixture", pinLayout: false)
+        try openLibrary()
         #if os(macOS)
         // The table's title cell shows a small cover too.
         try waitForValue(element("book.Dune"), "cover")
@@ -31,7 +27,10 @@ final class CoversUITests: TokuUITestCase {
         try waitForValue(element("book.Dune"), "cover")
 
         #if os(iOS)
-        app.buttons["library.layout"].tap()  // The list shows covers too.
+        // Both layouts show covers: switch from whichever was saved to the other.
+        let other = element("library.grid").exists ? "library.list" : "library.grid"
+        app.buttons["library.layout"].tap()
+        try waitFor(element(other))
         try waitForValue(element("book.Dune"), "cover")
         #endif
 
@@ -45,7 +44,7 @@ final class CoversUITests: TokuUITestCase {
     @MainActor
     func testABookWithoutACoverKeepsItsPlaceholder() throws {
         launch(stub: "fixture")
-        openLibrary()
+        try openLibrary()
         try waitFor(element("book.Dune"))
         open(element("book.Dune"))
         #if os(macOS)
@@ -76,7 +75,7 @@ final class CoversUITests: TokuUITestCase {
     @MainActor
     func testOfflineShowsPlaceholdersWithoutDialogs() throws {
         launch(stub: "offline")
-        openLibrary()
+        try openLibrary()
         try waitFor(element("book.Dune"))
         open(element("book.Dune"))
         #if os(macOS)
@@ -93,7 +92,7 @@ final class CoversUITests: TokuUITestCase {
     @MainActor
     func testThePreviewCoverCarriesOverToTheAddedBook() throws {
         launch(stub: "fixture")
-        openLibrary()
+        try openLibrary()
         try waitFor(element("book.Dune"))
         #if os(iOS)
         let add = app.buttons["library.add"]
@@ -128,7 +127,7 @@ final class CoversUITests: TokuUITestCase {
     @MainActor
     func testALargeGridScrollsWithCovers() throws {
         launch(stub: "fixture", fixture: "large")
-        openLibrary()
+        try openLibrary()
         #if os(macOS)
         open(element("sidebar.grid"))
         #endif
@@ -162,7 +161,7 @@ final class CoversUITests: TokuUITestCase {
         try XCTSkipUnless(
             ProcessInfo.processInfo.environment["TOKU_PERF"] == "1", "set TOKU_PERF=1 to measure")
         launch(stub: "fixture", fixture: "large")
-        openLibrary()
+        try openLibrary()
         try waitFor(element("book.Large Book 0001"))
         let options = XCTMeasureOptions()
         options.invocationOptions = [.manuallyStop]

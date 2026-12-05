@@ -215,6 +215,7 @@ struct LibraryEmptyState: View {
     var body: some View {
         if viewModel.isLoading && !viewModel.hasLoaded {
             ProgressView("Loading…")
+                .accessibilityIdentifier("library.loading")
         } else if let error = viewModel.errorMessage, viewModel.books.isEmpty {
             ContentUnavailableView {
                 Label("Couldn't Load the Library", systemImage: "exclamationmark.triangle")
@@ -223,6 +224,9 @@ struct LibraryEmptyState: View {
             } actions: {
                 Button("Try Again") { viewModel.loadBooks() }
             }
+            // A container, so its buttons keep their own identifiers.
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("library.error")
         } else if viewModel.isLibraryEmpty {
             ContentUnavailableView {
                 Label("Your Library Is Empty", systemImage: "books.vertical")
@@ -231,6 +235,7 @@ struct LibraryEmptyState: View {
             } actions: {
                 firstRunActions
             }
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("library.empty")
         } else if viewModel.hasNoResults {
             ContentUnavailableView {
@@ -243,6 +248,7 @@ struct LibraryEmptyState: View {
             } actions: {
                 Button("Clear Search and Filters") { viewModel.clearFilters() }
             }
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("library.noResults")
         }
     }

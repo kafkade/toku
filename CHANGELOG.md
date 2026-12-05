@@ -202,6 +202,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Importing a Goodreads export no longer adds a second copy of a book you added yourself (by
+  scanning, ISBN, or search): a row whose ISBN matches a book in your library counts as
+  already there and leaves that book as you have it. toku remembers its Goodreads entry, so
+  later imports recognize it too, and the preview says so; a file with nothing new but such
+  matches can still be imported ("Finish Import"). A row whose ISBNs point to two different
+  books in your library is listed as one that can't be imported instead of guessed, and ISBN
+  fields that aren't valid ISBNs are left out with a warning (#272)
+
 - `toku add --isbn` no longer treats Open Library throttling or a server error as "no cover";
   it reports the error and adds the book without a cover (#267)
 - `toku lookup` shows the ISBN and language of the edition it lists, instead of an ISBN from

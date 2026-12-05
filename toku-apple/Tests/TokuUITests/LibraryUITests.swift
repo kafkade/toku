@@ -4,14 +4,8 @@ import XCTest
 /// The app seeds it into a fresh library in its temporary directory (`TOKU_FIXTURE=demo`,
 /// Debug builds only). Expected numbers are documented in `crates/toku-db/src/fixtures.rs`.
 final class LibraryUITests: TokuUITestCase {
-    private var libraryName = ""
-
     override func setUpWithError() throws {
-        continueAfterFailure = false
-        libraryName = "toku-uitest-demo-\(UUID().uuidString)"
-        app = XCUIApplication()
-        app.launchEnvironment["TOKU_DATA_DIR"] = libraryName
-        app.launchEnvironment["TOKU_FIXTURE"] = "demo"
+        makeApp("demo")
     }
 
     override func tearDownWithError() throws {
@@ -21,9 +15,12 @@ final class LibraryUITests: TokuUITestCase {
     @MainActor
     func testBrowseSearchFilterDetailAndRelaunch() throws {
         app.launch()
-        openLibrary()
+        try openLibrary()
         try waitFor(element("book.Dune"))
-        try waitFor(countLabel("129 books"))
+        try waitForLibrary(count: "129 books")
+        #if os(iOS)
+        XCTAssertTrue(element("library.grid").exists, "the layout is pinned to the grid")
+        #endif
 
         // Page two: a book that sorts after the first 100 titles.
         #if os(iOS)
@@ -65,23 +62,40 @@ final class LibraryUITests: TokuUITestCase {
         // Relaunch on the same library: data persists and nothing is reseeded.
         app.terminate()
         app.launch()
-        openLibrary()
-        try waitFor(countLabel("129 books"))
+        try openLibrary()
+        try waitForLibrary(count: "129 books")
         try waitFor(element("book.Dune"))
+        #if os(iOS)
+        XCTAssertTrue(element("library.grid").exists, "still pinned after relaunch")
+        #endif
     }
 
     @MainActor
     func testGridAndListLayouts() throws {
-        app.launch()
-        openLibrary()
-        try waitFor(element("book.Dune"))
         #if os(iOS)
+        // Starts from whichever layout was saved, switches to the other and back.
+        makeApp("demo", pinLayout: false)
+        app.launch()
+        try openLibrary()
+        try waitFor(element("book.Dune"))
+        let start = element("library.grid").exists ? "library.grid" : "library.list"
+        let other = start == "library.grid" ? "library.list" : "library.grid"
+        try waitFor(element(start))
         app.buttons["library.layout"].tap()
-        #else
-        app.descendants(matching: .any)["sidebar.grid"].firstMatch.click()
-        #endif
+        try waitFor(element(other))
         try waitFor(element("book.Dune"))
         try waitFor(element("book.Good Omens"))
+        app.buttons["library.layout"].tap()
+        try waitFor(element(start))
+        try waitFor(element("book.Dune"))
+        #else
+        app.launch()
+        try openLibrary()
+        try waitFor(element("book.Dune"))
+        app.descendants(matching: .any)["sidebar.grid"].firstMatch.click()
+        try waitFor(element("book.Dune"))
+        try waitFor(element("book.Good Omens"))
+        #endif
     }
 
     @MainActor
@@ -102,17 +116,7 @@ final class LibraryUITests: TokuUITestCase {
             monthly.label.contains("\(months[0]) 1, \(months[1]) 0, \(months[2]) 1, \(months[3]) 0"),
             monthly.label)
 
-        #if os(iOS)
-        let allTime = app.segmentedControls["stats.scope"].buttons["All Time"]
-        #else
-        let allTime = app.radioGroups["stats.scope"].radioButtons["All Time"]
-        #endif
-        try waitFor(allTime)
-        #if os(iOS)
-        allTime.tap()
-        #else
-        allTime.click()
-        #endif
+        try chooseSegment("stats.scope", "All Time")
         try waitFor(statValue("stats.booksRead", 3))
         try waitFor(statValue("stats.pagesRead", 1325))
         try waitFor(statValue("stats.periodFinishes", 3))
@@ -123,7 +127,7 @@ final class LibraryUITests: TokuUITestCase {
     @MainActor
     func testStartLogFinishAndDeleteProgress() throws {
         app.launch()
-        openLibrary()
+        try openLibrary()
         try waitFor(element("book.Dune"))
         search("neuromancer")
         try waitFor(countLabel("1 book"))
@@ -139,7 +143,7 @@ final class LibraryUITests: TokuUITestCase {
         #if os(iOS)
         try waitFor(element("action.progress"))
         open(element("action.progress"))
-        app.segmentedControls["progress.type"].buttons["Percent"].tap()
+        try chooseSegment("progress.type", "Percent")
         #else
         try waitFor(element("progress.log"))
         #endif

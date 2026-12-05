@@ -244,6 +244,46 @@ pub fn find_owned_isbns(
     Ok(owned)
 }
 
+/// Every live book owning any of `isbns`, checking both forms of each, without duplicates and
+/// in first-seen order. Unlike [`find_owned_isbns`], an ISBN whose two forms belong to
+/// different books yields both, so callers can tell a match from an ambiguous one.
+pub fn live_isbn_owners(db: &Database, isbns: &[Isbn]) -> Result<Vec<Uuid>, DbError> {
+    let mut owners = Vec::new();
+    for isbn in isbns {
+        for alias in std::iter::once(isbn.to_isbn13()).chain(isbn.to_isbn10()) {
+            if let Some((owner, false)) = isbn_owner(db, &alias)?
+                && !owners.contains(&owner)
+            {
+                owners.push(owner);
+            }
+        }
+    }
+    Ok(owners)
+}
+
+/// Store `isbn` for `book_id`, taking it over from a deleted book that still holds it (as adding
+/// a book does). Returns false, writing nothing, when a live book already owns it.
+pub fn claim_isbn(db: &Database, isbn: &str, book_id: &Uuid) -> Result<bool, DbError> {
+    match isbn_owner(db, isbn)? {
+        Some((owner, _)) if owner == *book_id => Ok(true),
+        Some((_, false)) => Ok(false),
+        Some((_, true)) => {
+            db.conn.execute(
+                "UPDATE isbns SET book_id = ?1 WHERE isbn = ?2",
+                params![book_id.to_string(), isbn],
+            )?;
+            Ok(true)
+        }
+        None => {
+            db.conn.execute(
+                "INSERT INTO isbns (isbn, book_id) VALUES (?1, ?2)",
+                params![isbn, book_id.to_string()],
+            )?;
+            Ok(true)
+        }
+    }
+}
+
 fn invalid(message: String) -> DbError {
     DbError::InvalidInput(message)
 }

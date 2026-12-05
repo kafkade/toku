@@ -98,6 +98,7 @@ struct LibraryView: View {
                     LoadMoreFooter(viewModel: viewModel)
                 }
             }
+            .accessibilityIdentifier("library.grid")
         case .list:
             List {
                 Section {
@@ -111,6 +112,7 @@ struct LibraryView: View {
                 LoadMoreFooter(viewModel: viewModel)
             }
             .listStyle(.plain)
+            .accessibilityIdentifier("library.list")
         }
     }
 

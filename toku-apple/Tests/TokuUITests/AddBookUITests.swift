@@ -5,11 +5,7 @@ import XCTest
 /// need a physical iPhone and are checked by hand (#297).
 final class AddBookUITests: TokuUITestCase {
     private func launch(stub: String) {
-        continueAfterFailure = false
-        app = XCUIApplication()
-        app.launchEnvironment["TOKU_DATA_DIR"] = "toku-uitest-add-\(UUID().uuidString)"
-        app.launchEnvironment["TOKU_FIXTURE"] = "demo"
-        app.launchEnvironment["TOKU_METADATA_STUB"] = stub
+        makeApp("add", stub: stub)
         app.launch()
     }
 
@@ -22,7 +18,7 @@ final class AddBookUITests: TokuUITestCase {
     @MainActor
     func testOwnedISBNOpensTheBookAndANewEditionIsAddedWithItsStatus() throws {
         launch(stub: "fixture")
-        openLibrary()
+        try openLibrary()
         try waitFor(element("book.Dune"))
 
         // Dune's ISBN is in the library: it opens without a preview. On the Mac, while a search
@@ -39,7 +35,7 @@ final class AddBookUITests: TokuUITestCase {
 
         // A new edition: preview, choose Reading, add. On iPhone, an ISBN-10 ending in X.
         #if os(iOS)
-        app.tabBars.buttons["Library"].tap()  // Back to the library.
+        try openLibrary()  // Back to the library.
         let isbn = "080442957X"
         let title = "A Test of Ten Digits"
         #else
@@ -56,8 +52,7 @@ final class AddBookUITests: TokuUITestCase {
         try waitFor(element("action.finish"))  // Reading: it can be finished.
 
         #if os(iOS)
-        openLibrary()
-        app.tabBars.buttons["Library"].tap()
+        try openLibrary()
         #else
         // The library reloaded with the search still hiding the new book; its detail stays.
         try waitFor(countLabel("1 book"))
@@ -71,12 +66,11 @@ final class AddBookUITests: TokuUITestCase {
     @MainActor
     func testSearchAndAddAnEdition() throws {
         launch(stub: "fixture")
-        openLibrary()
+        try openLibrary()
         try waitFor(element("book.Dune"))
         try startAdding()
-        try chooseSegment("add.mode", "Search")
+        try chooseSegment("add.mode", "Search", pane: "add.query")
         let query = addElement("add.query")
-        try waitFor(query)
         open(query)
         #if os(iOS)
         query.typeText("cabal")
@@ -97,7 +91,7 @@ final class AddBookUITests: TokuUITestCase {
     @MainActor
     func testOfflineLookupOffersManualEntryWhichWorks() throws {
         launch(stub: "offline")
-        openLibrary()
+        try openLibrary()
         try waitFor(element("book.Dune"))
         try startAdding()
         try typeISBN("9780002235730")
@@ -135,63 +129,7 @@ final class AddBookUITests: TokuUITestCase {
     /// Elements of the add screen. On the Mac, only inside the window (and its sheet): a Mac
     /// with a Touch Bar mirrors some sheet controls there, and those can't be clicked.
     private func addElement(_ identifier: String) -> XCUIElement {
-        #if os(macOS)
-        app.windows.firstMatch.descendants(matching: .any)[identifier].firstMatch
-        #else
-        element(identifier)
-        #endif
-    }
-
-    @MainActor
-    private func startAdding() throws {
-        #if os(iOS)
-        let add = app.buttons["library.add"]
-        try waitFor(add)
-        add.tap()
-        // No camera in the Simulator: the scanner offers typing the ISBN.
-        let type = addElement("scan.typeISBN")
-        try waitFor(type)
-        type.tap()
-        #else
-        // ⌘N; if the window wasn't key yet (as on CI runners), activate it and press again.
-        app.typeKey("n", modifierFlags: .command)
-        if !addElement("add.mode").waitForExistence(timeout: 5) {
-            app.windows.firstMatch.click()
-            app.typeKey("n", modifierFlags: .command)
-        }
-        #endif
-        try waitFor(addElement("add.mode"))
-    }
-
-    @MainActor
-    private func typeISBN(_ isbn: String) throws {
-        try chooseSegment("add.mode", "ISBN")
-        try type(isbn, into: "add.isbn")
-        open(addElement("add.lookup"))
-    }
-
-    @MainActor
-    private func type(_ text: String, into identifier: String) throws {
-        let field = addElement(identifier)
-        try waitFor(field)
-        open(field)
-        field.typeText(text)
-    }
-
-    @MainActor
-    private func chooseSegment(_ identifier: String, _ title: String) throws {
-        #if os(iOS)
-        let segment = app.segmentedControls[identifier].buttons[title]
-        #else
-        let segment = app.windows.firstMatch.radioGroups[identifier].radioButtons[title]
-        #endif
-        try waitFor(segment)
-        open(segment)
-    }
-
-    @MainActor
-    private func waitForAddScreenToClose() throws {
-        try waitForGone(addElement("add.mode"))
+        inWindow(identifier)
     }
 
     /// The book screen shows `title`, on screen.

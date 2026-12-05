@@ -18,7 +18,7 @@ SwiftUI views → TokuKit view models → TokuFFI (Swift) → TokuFFI.xcframewor
 | `App/*.entitlements` | Per-platform entitlements (see [Signing](#signing)) |
 | `TokuKit/` | Swift package: `TokuKit` (FFI wrapper, models, view models), `TokuKitUI` (shared views) |
 | `Tests/TokuTests/` | App unit tests (library location, `AppState`, earlier-library migration) |
-| `Tests/TokuUITests/` | Launch smoke tests; browse, search, filter, detail, and statistics on the demo fixture |
+| `Tests/TokuUITests/` | Launch smoke tests; browse, search, filter, detail, statistics, adding, covers, and Goodreads import |
 | `build-xcframework.sh` | Builds `build/TokuFFI.xcframework` (git-ignored) |
 | `TokuWatch*/` | **Dormant** watchOS app sources (`DORMANT.md`); not in the project or CI (see below) |
 
@@ -233,6 +233,17 @@ cd TokuKit && swift test
 CI (`.github/workflows/validate.yml`, job *Apple app (iOS + macOS)*) runs the same
 commands on `macos-26`.
 
+The library, add-book, and cover UI tests start each case from the same state
+(`TokuUITestCase.makeApp`): a new throwaway library, Open Library answered in-process
+(`TOKU_METADATA_STUB`, `offline` by default, so these tests don't touch the network), and the
+iPhone library pinned to the grid with the launch arguments `-library.layout grid` (they
+override the saved layout without changing it; the two tests that switch layouts opt out and
+start from whichever layout is saved). The shared helpers wait for the state an action
+produces: a segment is chosen with one tap and must then be selected with its screen showing,
+navigation decides from what is on screen before each tap, and a library wait that times out
+reports what the library shows instead (launch error, loading, failed query, empty, other
+count).
+
 ## Signing
 
 | File | Platform | Entitlements |
@@ -257,11 +268,20 @@ The app uses `GoodreadsImportView` (TokuKitUI) driven by `ImportViewModel` (Toku
 2. **Preview** — a full import that is rolled back, so the counts, warnings (data
    that isn't imported yet, such as read dates), and unimportable rows match exactly
    what the import will do.
-3. **Import** — commits the same work. Books already in the library (same Goodreads
-   `Book Id`) are skipped untouched, so re-importing never overwrites edits.
+3. **Import** — commits the same work. Books already in the library are skipped
+   untouched, so re-importing never overwrites edits: by Goodreads `Book Id`, or by ISBN
+   for a book added by scan, ISBN, search, or hand. Such a book gets the row's Goodreads id
+   (if it has none) so later imports recognize it by id; that is the only change, and a file
+   with nothing else to do can still be imported ("Finish Import"). A row whose ISBNs point
+   to two different books can't be imported (listed with the reason).
 
 Preview and import show progress and can be cancelled; a cancelled import writes
 nothing. App state (not the view) refreshes the library once after an import.
+
+The UI tests (`ImportUITests`) import the importer's fixture on iPhone and Mac. In Debug
+builds with a throwaway `toku-uitest-*` library, `TOKU_IMPORT_CSV` (a fixture-sized CSV,
+base64, up to 256 KB) replaces only the system file picker; Release builds don't contain it. Picking a real
+export through Files (iPhone) or the open panel (sandboxed Mac) is checked by hand.
 
 ## Dormant: watchOS
 

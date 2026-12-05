@@ -761,6 +761,8 @@ struct FfiImportReport {
     total_rows: usize,
     imported: usize,
     skipped: usize,
+    /// Skipped rows recognized by ISBN whose Goodreads id gets recorded (part of `skipped`).
+    linked: usize,
     updated: usize,
     errors: usize,
     /// Per-row problems (capped); `errors` is the full count.
@@ -782,6 +784,7 @@ impl FfiImportReport {
             total_rows: report.total_rows,
             imported: report.imported,
             skipped: report.skipped,
+            linked: report.linked,
             updated: report.updated,
             errors: report.errors,
             error_details: report.error_details,
@@ -1650,8 +1653,10 @@ pub unsafe extern "C" fn toku_import_goodreads(
 /// - Cancellation: `toku_operation_cancel(op)` stops the import before the next row or
 ///   before commit and returns `TOKU_STATUS_ERROR_CANCELLED`; nothing is written. A
 ///   cancel that arrives after the commit has no effect and the call returns OK.
-/// - Books whose Goodreads `Book Id` is already in the library are skipped untouched;
-///   rows without a `Book Id` are reported in `error_details` and skipped.
+/// - Books whose Goodreads `Book Id` is already in the library are skipped untouched, and so
+///   are rows whose ISBN belongs to a book already there; such a book without a Goodreads id
+///   gets the row's (`linked`, part of `skipped`), so later imports find it by id. Rows without
+///   a `Book Id` are reported in `error_details` and skipped.
 /// - The handle stays locked for the whole call; keep `op` alive until it returns.
 ///
 /// # Safety

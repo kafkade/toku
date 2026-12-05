@@ -34,6 +34,11 @@ pub enum ExportError {
     #[error("malformed backup: {0}")]
     Malformed(String),
 
+    /// The backup's parts disagree (for example its manifest and its library): it was changed
+    /// or damaged.
+    #[error("inconsistent backup: {0}")]
+    Inconsistent(String),
+
     #[error("export error: {0}")]
     Other(String),
 }

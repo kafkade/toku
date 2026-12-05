@@ -8,6 +8,7 @@ enum SidebarItem: String, Identifiable, CaseIterable {
     case libraryGrid = "Grid View"
     case stats = "Statistics"
     case importBooks = "Import"
+    case backup = "Backup & Export"
 
     var id: String { rawValue }
 
@@ -17,6 +18,7 @@ enum SidebarItem: String, Identifiable, CaseIterable {
         case .libraryGrid: return "square.grid.2x2"
         case .stats: return "chart.bar"
         case .importBooks: return "square.and.arrow.down"
+        case .backup: return "externaldrive"
         }
     }
 }
@@ -47,6 +49,9 @@ struct SidebarView: View {
                 Label("Import", systemImage: SidebarItem.importBooks.systemImage)
                     .accessibilityIdentifier("sidebar.import")
                     .tag(SidebarItem.importBooks)
+                Label("Backup & Export", systemImage: SidebarItem.backup.systemImage)
+                    .accessibilityIdentifier("sidebar.backup")
+                    .tag(SidebarItem.backup)
             }
         }
         .listStyle(.sidebar)

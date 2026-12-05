@@ -8,12 +8,25 @@ struct ContentView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
-        if let errorMessage = appState.errorMessage {
-            errorView(errorMessage)
-        } else if sizeClass == .regular {
-            iPadLayout
-        } else {
-            iPhoneLayout
+        Group {
+            if let errorMessage = appState.errorMessage {
+                errorView(errorMessage)
+            } else if sizeClass == .regular {
+                iPadLayout
+            } else {
+                iPhoneLayout
+            }
+        }
+        .alert(
+            "Library Restored",
+            isPresented: Binding(
+                get: { appState.restoreNotice != nil },
+                set: { if !$0 { appState.restoreNotice = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+                .accessibilityIdentifier("restore.notice.ok")
+        } message: {
+            Text(appState.restoreNotice ?? "")
         }
     }
 
@@ -53,6 +66,8 @@ struct ContentView: View {
                 if let vm = appState.importVM {
                     GoodreadsImportView(viewModel: vm)
                 }
+            case .backup:
+                BackupView(viewModel: appState.backupVM)
             case .sync:
                 if let vm = appState.syncVM {
                     SyncSettingsView(viewModel: vm)
@@ -72,6 +87,10 @@ struct ContentView: View {
         .task {
             appState.performLaunchSync()
         }
+        // A restore reopened the library: the book shown may no longer exist.
+        .onChange(of: appState.libraryVM.map(ObjectIdentifier.init)) { _, _ in
+            selectedBookID = nil
+        }
     }
 
     private var iPadSidebar: some View {
@@ -89,6 +108,8 @@ struct ContentView: View {
             Section("Manage") {
                 Label("Import", systemImage: "square.and.arrow.down")
                     .tag(SidebarItem.importBooks)
+                Label("Backup & Export", systemImage: "externaldrive")
+                    .tag(SidebarItem.backup)
             }
 
             Section("Settings") {
@@ -141,6 +162,7 @@ enum SidebarItem: String, Identifiable, CaseIterable {
     case library = "Library"
     case stats = "Statistics"
     case importBooks = "Import"
+    case backup = "Backup & Export"
     case sync = "Sync"
 
     var id: String { rawValue }
@@ -204,6 +226,10 @@ private struct PhoneTabsContent: View {
             }
             .badge(conflictCount)
         }
+        // A restore reopened the library: books pushed before may no longer exist.
+        .onChange(of: appState.libraryVM.map(ObjectIdentifier.init)) { _, _ in
+            libraryPath = []
+        }
     }
 }
 
@@ -220,6 +246,13 @@ struct MoreView: View {
                     Label("Import Goodreads CSV", systemImage: "square.and.arrow.down")
                         .accessibilityIdentifier("more.import")
                 }
+            }
+
+            NavigationLink {
+                BackupView(viewModel: appState.backupVM)
+            } label: {
+                Label("Backup & Export", systemImage: "externaldrive")
+                    .accessibilityIdentifier("more.backup")
             }
 
             if let vm = appState.syncVM {

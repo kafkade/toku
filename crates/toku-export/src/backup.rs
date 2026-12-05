@@ -13,6 +13,13 @@
 //! Export and restore both work fully offline. Encryption is an optional outer
 //! wrapper over `library.json` using the snapshot AEAD path; the unencrypted
 //! plaintext backup is the default artifact (ADR-012 D4).
+//!
+//! A sealed (encrypted) backup carries **no binaries**: nothing is written in the
+//! clear beside the sealed payload. Covers are a per-device cache fetched again on
+//! view, and ebook files are reported as left out ([`BackupSummary::files_omitted`]);
+//! a plaintext backup keeps both. On restore, the manifest's (unauthenticated)
+//! entity counts must match the payload's, so a tampered or mismatched manifest is
+//! rejected rather than shown.
 
 use std::collections::HashSet;
 use std::fs;
@@ -21,7 +28,9 @@ use std::path::Path;
 
 use zip::write::SimpleFileOptions;
 
-use toku_core::backup_schema::{BACKUP_FORMAT_VERSION, BackupKdf, BackupManifest, LibraryData};
+use toku_core::backup_schema::{
+    BACKUP_FORMAT_VERSION, BackupCounts, BackupKdf, BackupManifest, LibraryData,
+};
 use toku_core::crypto::{EncryptedEnvelope, SyncKey, decrypt_snapshot, encrypt_snapshot};
 use toku_db::{Database, LibraryIo, RestoreMode, RestoreResult};
 
@@ -29,17 +38,29 @@ use crate::ExportError;
 
 /// Create a canonical lossless backup ZIP.
 ///
-/// When `key` is `Some`, `library.json` is sealed with the library data key and
-/// the manifest records the AEAD envelope; binaries remain plaintext in the
-/// archive (at-rest binary sealing is deferred to a later phase). With `None`,
-/// a fully plaintext backup is written — the default offline artifact.
+/// When `key` is `Some`, `library.json` is sealed with the library data key, the
+/// manifest records the AEAD envelope, and no binaries are written (see the module
+/// docs). With `None`, a fully plaintext backup with covers and ebook files is
+/// written — the default offline artifact.
 pub fn export_backup(
     db: &Database,
     data_dir: &Path,
     output_path: &Path,
     key: Option<&SyncKey>,
-) -> Result<(), ExportError> {
+) -> Result<BackupSummary, ExportError> {
     write_backup(db, data_dir, output_path, key, None)
+}
+
+/// What a backup contains.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct BackupSummary {
+    /// Entity counts of the library in the backup.
+    pub counts: BackupCounts,
+    /// Whether the library is sealed.
+    pub encrypted: bool,
+    /// Ebook files (from the `files` table) whose contents aren't in the archive: an
+    /// encrypted backup carries no binaries. Their records are kept.
+    pub files_omitted: usize,
 }
 
 /// Create an encrypted backup sealed with a **passphrase-derived local key**,
@@ -53,7 +74,7 @@ pub fn export_backup_with_kdf(
     output_path: &Path,
     key: &SyncKey,
     kdf: BackupKdf,
-) -> Result<(), ExportError> {
+) -> Result<BackupSummary, ExportError> {
     write_backup(db, data_dir, output_path, Some(key), Some(kdf))
 }
 
@@ -65,7 +86,7 @@ fn write_backup(
     output_path: &Path,
     key: Option<&SyncKey>,
     kdf: Option<BackupKdf>,
-) -> Result<(), ExportError> {
+) -> Result<BackupSummary, ExportError> {
     let data = LibraryIo::new(db).export_library()?;
     let library_json = serde_json::to_string_pretty(&data)?;
 
@@ -89,10 +110,11 @@ fn write_backup(
         zip.write_all(library_json.as_bytes())?;
     }
 
-    // Cover binaries, content-addressed and de-duplicated by hash.
+    // Cover binaries, content-addressed and de-duplicated by hash (plaintext
+    // backups only: a sealed backup writes nothing in the clear).
     let covers_dir = data_dir.join("covers");
     let mut written_covers: HashSet<String> = HashSet::new();
-    for book in &data.books {
+    for book in data.books.iter().filter(|_| !encrypted) {
         if let Some(hash) = &book.cover_hash
             && written_covers.insert(hash.clone())
         {
@@ -105,9 +127,15 @@ fn write_backup(
         }
     }
 
-    // Ebook binaries, content-addressed by checksum and de-duplicated.
+    // Ebook binaries, content-addressed by checksum and de-duplicated (plaintext
+    // backups only).
     let mut written_files: HashSet<String> = HashSet::new();
+    let mut files_omitted = 0;
     for f in &data.files {
+        if encrypted {
+            files_omitted += 1;
+            continue;
+        }
         let entry = format!("files/{}.{}", f.checksum, f.format);
         if !written_files.insert(entry.clone()) {
             continue;
@@ -125,7 +153,7 @@ fn write_backup(
     let manifest = BackupManifest {
         format_version: BACKUP_FORMAT_VERSION,
         created_at: chrono::Utc::now().to_rfc3339(),
-        counts,
+        counts: counts.clone(),
         encrypted,
         envelope,
         kdf,
@@ -133,8 +161,12 @@ fn write_backup(
     zip.start_file("manifest.json", options)?;
     zip.write_all(serde_json::to_string_pretty(&manifest)?.as_bytes())?;
 
-    zip.finish()?;
-    Ok(())
+    zip.finish()?.sync_all()?;
+    Ok(BackupSummary {
+        counts,
+        encrypted,
+        files_omitted,
+    })
 }
 
 /// Read and validate the manifest of a backup ZIP without restoring anything.
@@ -162,7 +194,27 @@ pub fn import_backup(
     let file = fs::File::open(zip_path)?;
     let mut archive = zip::ZipArchive::new(file)?;
 
-    let manifest = parse_manifest(&mut archive)?;
+    let (_, data) = read_backup_data(&mut archive, key)?;
+
+    let result = LibraryIo::new(db).restore_library(&data, mode)?;
+
+    extract_binaries(&mut archive, data_dir, &data)?;
+
+    Ok(result)
+}
+
+// ---------------------------------------------------------------------------
+// Internals
+// ---------------------------------------------------------------------------
+
+/// Read the manifest and the library of a backup, decrypting it with `key` when
+/// sealed. The manifest's entity counts (stored in the clear) must match the
+/// library's, so they can be trusted once this returns.
+pub(crate) fn read_backup_data<R: Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    key: Option<&SyncKey>,
+) -> Result<(BackupManifest, LibraryData), ExportError> {
+    let manifest = parse_manifest(archive)?;
 
     let library_json = if manifest.encrypted {
         let envelope = manifest
@@ -176,22 +228,22 @@ pub fn import_backup(
         })?;
         decrypt_snapshot(key, envelope).map_err(|e| ExportError::Crypto(e.to_string()))?
     } else {
-        read_zip_entry_string(&mut archive, "library.json")?
+        read_zip_entry_string(archive, "library.json")?
     };
 
     let data: LibraryData = serde_json::from_str(&library_json)
         .map_err(|e| ExportError::Malformed(format!("library.json: {e}")))?;
 
-    let result = LibraryIo::new(db).restore_library(&data, mode)?;
+    let mut stated = manifest.counts.clone();
+    stated.covers = 0;
+    if stated != data.counts() {
+        return Err(ExportError::Inconsistent(
+            "the manifest's counts don't match the library inside the backup".into(),
+        ));
+    }
 
-    extract_binaries(&mut archive, data_dir, &data)?;
-
-    Ok(result)
+    Ok((manifest, data))
 }
-
-// ---------------------------------------------------------------------------
-// Internals
-// ---------------------------------------------------------------------------
 
 /// Parse and version-check `manifest.json`, distinguishing a superseded v1 flat
 /// archive from a current v2 lossless one.

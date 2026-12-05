@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Back up, restore, and export on iPhone and Mac, offline (**Backup & Export** in More on
+  iPhone, in the sidebar on Mac). A backup is an encrypted copy of your whole library, locked
+  with a passphrase you choose, that you save to Files or Finder or share. Restoring checks the
+  backup before anything changes and only then replaces your library; if the app stops midway,
+  your previous library comes back. Restoring turns sync off until you turn it on again.
+  Export your library as JSON or CSV for spreadsheets and other apps (#287)
+
 - The iPhone app's About section and the Mac app's Settings say plainly that your data is
   yours: your library stays on your devices with no toku account or servers, sync (when you
   turn it on) is end-to-end encrypted through your own iCloud, your data is never sold or
@@ -146,6 +153,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   On the Mac you can also drop the CSV onto the import screen (#272)
 
 ### Changed
+
+- Encrypted backups (`toku export backup --encrypt`) no longer store covers or ebook file
+  contents unencrypted beside the encrypted library; they leave them out (covers are fetched
+  again) and say how many ebook files weren't included. Restoring a backup whose summary
+  doesn't match the library inside it is refused (#287)
 
 - Changing a book's status follows the reading rules everywhere: for example, a book you
   want to read must be started before it can be finished, and progress can only be logged

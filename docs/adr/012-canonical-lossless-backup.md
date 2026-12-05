@@ -166,7 +166,9 @@ they cannot silently drift the way `LibraryExport` and `SnapshotLibrary` have.
     content, per ADR-011).
 - **Merge vs replace.** The default is **merge** (additive, precedence-respecting) into a
   possibly non-empty library. An explicit **`--replace`** performs a verbatim restore into a
-  cleared/fresh library for disaster recovery. The #185 / #200 round-trip fidelity test uses the
+  cleared/fresh library for disaster recovery. The apps restore by **staged replace** (#287,
+  `toku_export::restore`): into a new database, verified (integrity, foreign keys, canonical
+  re-export equality), then swapped in under a journal; a restore turns sync enrollment off. The #185 / #200 round-trip fidelity test uses the
   fresh-DB restore path so that export → import → structural-equality holds exactly.
 
 ### D4 — Optional encryption is a wrapper, not a separate schema
@@ -186,6 +188,10 @@ An encrypted backup is the **same artifact, sealed** — never a second format:
   server.
 - This is the natural home for the at-rest / backup-encryption work in **seq-10 (#204)**; the
   format is designed so #204 adds a wrapper, not a new serializer.
+- **Implemented (#287):** binaries are **not** sealed; a sealed backup carries none (covers are
+  a per-device cache; ebook contents are reported as left out), so nothing sits in the clear
+  beside the sealed payload. The manifest's counts are checked against the decrypted library
+  on restore.
 
 ### D5 — Versioning and forward/backward compatibility
 

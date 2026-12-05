@@ -41,7 +41,7 @@ Cargo workspace with 12 crates:
 |---|---|---|
 | User's book library, reading sessions, notes, ratings | Local SQLite — plaintext at rest (OS full-disk encryption only; app-level DB encryption is future #204) | Never sent unless sync opted in |
 | Book metadata from APIs | Cached locally after fetch | Open Library / Google Books (optional) |
-| Cover images | Local filesystem, content-addressed (SHA-256) | Fetched once, stored locally forever |
+| Cover images | Per-device cache (the app's caches directory), content-addressed (SHA-256); never synced or backed up | Fetched from Open Library on add and on view (paced, backed off); fetched again if the system clears the cache |
 | Import source data (Goodreads CSV, Calibre DB) | Parsed on-device, stored in local DB | Never leaves device |
 | Statistics and analytics | Computed locally from user data | Never sent anywhere |
 

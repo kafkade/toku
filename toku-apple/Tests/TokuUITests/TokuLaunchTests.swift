@@ -17,6 +17,8 @@ final class TokuLaunchTests: XCTestCase {
         let more = app.tabBars.buttons["More"]
         try waitFor(more, in: app)
         more.tap()
+        // The privacy promise is shown in About (N-10).
+        try waitFor(app.descendants(matching: .any)["about.privacy"].firstMatch, in: app)
         let importEntry = app.descendants(matching: .any)["more.import"].firstMatch
         #else
         try waitFor(app.windows.firstMatch, in: app)

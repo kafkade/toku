@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The iPhone app's About section and the Mac app's Settings say plainly that your data is
+  yours: your library stays on your devices with no toku account or servers, sync (when you
+  turn it on) is end-to-end encrypted through your own iCloud, your data is never sold or
+  shared, and book lookups send only an ISBN or title to Open Library
 - Real book covers on iPhone and Mac: in the library grid and list, the Mac table, the book
   screen, and the add preview. Covers are fetched from Open Library only for books you look at
   (and for a book you just added), kept in a cache on each device, and replaced by a generated

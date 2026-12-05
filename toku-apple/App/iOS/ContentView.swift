@@ -233,6 +233,8 @@ struct MoreView: View {
             }
 
             Section("About") {
+                PrivacyStatementView()
+                    .padding(.vertical, 4)
                 LabeledContent("Version", value: "0.2.1")
                 LabeledContent("Book details and covers", value: "Open Library")
             }

@@ -56,10 +56,17 @@ final class CoversUITests: TokuUITestCase {
         app.tabBars.buttons["Library"].tap()
         #endif
         search("gibson")
-        try waitFor(element("book.Neuromancer"))
+        // Wait for the filtered list, not just the row: Neuromancer is also in the unfiltered
+        // list, and clicking it while the table reloads can be lost.
+        try waitFor(countLabel("1 book"))
         open(element("book.Neuromancer"))
         let title = app.descendants(matching: .any).matching(identifier: "detail.title")
             .matching(showing("Neuromancer")).firstMatch
+        #if os(macOS)
+        // Focus was in the toolbar search field: AppKit can use the first click on the table
+        // only to make it first responder (CI showed the table focused, the row not selected).
+        if !title.waitForExistence(timeout: 5) { open(element("book.Neuromancer")) }
+        #endif
         try waitFor(title)
         sleep(2)  // Its cover state settles (the stub has none).
         try waitForValue(element("detail.cover"), "placeholder", timeout: 10)

@@ -83,6 +83,7 @@ purposes. Requirement IDs below are stable; issues and tests reference them.
 | N-07 | Accessibility baseline | VoiceOver labels on all controls, Dynamic Type, no meaning by color alone. |
 | N-08 | FFI safety | No panics escape the FFI; one owner thread/actor opens, uses, and closes each database handle; network work never borrows the database handle; cancellation and in-flight work on lock or restore are defined and tested. |
 | N-09 | Distribution readiness | Privacy manifest and required-reason API declarations, export-compliance answers, and the CloudKit production schema are in place before the distribution candidate. |
+| N-10 | Data ownership promise | The app shows, in About (iPhone) and Settings (Mac), that the library stays on the user's devices with no toku account or servers, that sync is opt-in and end-to-end encrypted through the user's own iCloud, that data is never sold or shared, and that lookups send only an ISBN or search text to Open Library; every statement stays true of the shipped build (no analytics, no toku-operated servers). |
 
 Platform floor: iOS 26 / macOS 26. Distribution: development and TestFlight internal builds for
 the owner.

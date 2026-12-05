@@ -562,12 +562,17 @@ struct SettingsView: View {
     var body: some View {
         VStack(spacing: 0) {
             settings
+            Divider()
+            PrivacyStatementView()
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
             Text("Book details and covers from Open Library")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(8)
         }
-        .frame(width: 460, height: 440)
+        .frame(width: 460, height: 540)
     }
 
     @ViewBuilder

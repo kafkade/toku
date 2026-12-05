@@ -9,6 +9,11 @@
 
 Track what you read. Own your data. No accounts. No social features. No cloud dependency.
 
+> **Your data is yours.** Your library lives on your devices: no toku account, no toku
+> servers, nothing for us to see or sell. If you turn on sync, it travels end-to-end
+> encrypted through your own iCloud, so only your devices can read it. We will never sell or
+> share your data. Looking up a book sends only its ISBN or title to Open Library.
+
 Toku combines the metadata depth of [Calibre](https://calibre-ebook.com/), the reading
 tracking of [Goodreads](https://www.goodreads.com/), and the analytics of
 [StoryGraph](https://www.thestorygraph.com/) — in a native app for iPhone and Mac that

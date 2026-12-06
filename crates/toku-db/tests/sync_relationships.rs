@@ -315,3 +315,42 @@ fn a_restore_writes_no_ops_and_enrolling_afterwards_syncs_it_all() {
     assert_converged(&[&a, &b], "restore then enroll");
     assert_eq!(count(&b.db, "SELECT COUNT(*) FROM shelves"), 3);
 }
+
+#[test]
+fn a_metadata_edit_with_authors_tags_and_shelves_round_trips() {
+    let (mut a, mut b, mut relay, mut rng) = pair();
+    let book = add_book_full(&a.db, &dune()).unwrap().book_id;
+    BookRepository::new(&a.db)
+        .add_tag_to_book(&book, "desert")
+        .unwrap();
+    exchange(&mut a, &mut b, &mut relay, &mut rng);
+
+    let edit: toku_db::BookEdit = serde_json::from_value(serde_json::json!({
+        "title": "Dune (Deluxe)",
+        "page_count": 896,
+        "authors": [{"name": "Frank Herbert"}, {"name": "John Schoenherr", "role": "illustrator"}],
+    }))
+    .unwrap();
+    toku_db::update_book_metadata(&b.db, &book, &edit).unwrap();
+    toku_db::set_book_tags(&b.db, &book, &["classic".to_string()]).unwrap();
+    toku_db::set_book_shelves(&b.db, &book, &["Favorites".to_string()]).unwrap();
+    exchange(&mut a, &mut b, &mut relay, &mut rng);
+    assert_converged(&[&a, &b], "edit");
+
+    let repo = BookRepository::new(&a.db);
+    assert_eq!(repo.get_book(&book).unwrap().title, "Dune (Deluxe)");
+    let authors: Vec<String> = repo
+        .get_book_authors(&book)
+        .unwrap()
+        .into_iter()
+        .map(|(author, _)| author.name)
+        .collect();
+    assert_eq!(
+        authors,
+        ["Frank Herbert", "John Schoenherr"],
+        "Brian Herbert removed"
+    );
+    assert_eq!(count(&a.db, "SELECT COUNT(*) FROM book_tags"), 1);
+    assert_eq!(count(&a.db, "SELECT COUNT(*) FROM book_shelves"), 1);
+    assert_eq!(count(&a.db, "SELECT COUNT(*) FROM sync_conflicts"), 0);
+}

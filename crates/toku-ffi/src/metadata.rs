@@ -61,6 +61,10 @@ pub(crate) fn db_status(error: toku_db::DbError, context: &str) -> TokuStatus {
             set_last_error(&msg);
             TokuStatus::ErrorInvalidArgument
         }
+        toku_db::DbError::NotFound(msg) => {
+            set_last_error(&msg);
+            TokuStatus::ErrorNotFound
+        }
         e => {
             set_last_error(&format!("{context}: {e}"));
             TokuStatus::ErrorDb

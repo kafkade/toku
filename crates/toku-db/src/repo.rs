@@ -314,6 +314,33 @@ impl<'a> BookRepository<'a> {
         })
     }
 
+    /// Remove an author (by name and role) from a book. Does nothing if the book doesn't list
+    /// them.
+    pub fn remove_book_author(
+        &self,
+        book_id: &Uuid,
+        name: &str,
+        role: ContributorRole,
+    ) -> Result<(), DbError> {
+        self.with_sync_txn(|sync| {
+            let removed = self.db.conn.execute(
+                "DELETE FROM book_authors WHERE book_id = ?1 AND role = ?2
+                 AND author_id IN (SELECT id FROM authors WHERE name = ?3)",
+                params![book_id.to_string(), role.as_str(), name],
+            )?;
+            if removed > 0 {
+                self.update_search_text(book_id)?;
+                sync.emit_local_op(
+                    EntityType::BookAuthor,
+                    *book_id,
+                    OpType::Delete,
+                    Some(serde_json::json!({ "name": name, "role": role.as_str() })),
+                )?;
+            }
+            Ok(())
+        })
+    }
+
     /// Get authors for a book.
     pub fn get_book_authors(&self, book_id: &Uuid) -> Result<Vec<(Author, BookAuthor)>, DbError> {
         let mut stmt = self.db.conn.prepare(

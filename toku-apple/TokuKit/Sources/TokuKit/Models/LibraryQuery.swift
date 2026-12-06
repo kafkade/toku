@@ -122,6 +122,11 @@ public struct Contributor: Codable, Equatable, Hashable, Sendable {
     public let name: String
     /// `author`, `editor`, `translator`, `illustrator`, or `narrator`.
     public let role: String
+
+    public init(name: String, role: String = "author") {
+        self.name = name
+        self.role = role
+    }
 }
 
 public struct ReadingSessionEntry: Codable, Equatable, Identifiable, Sendable {

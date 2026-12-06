@@ -183,6 +183,7 @@ macro_rules! acquire_db {
 
 pub mod backup;
 pub mod covers;
+pub mod edit;
 pub mod metadata;
 
 // ── FFI-specific DTOs ───────────────────────────────────────────────────

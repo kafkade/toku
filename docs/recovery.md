@@ -181,6 +181,28 @@ If a sync server **is** configured, `--encrypt` keeps using your enrolled librar
 as before; the passphrase path is only the fallback for offline-only users. On restore Toku
 detects which kind of encrypted backup it is from the archive itself.
 
+An encrypted backup holds **only** the sealed library: nothing is stored in the clear beside
+it. Covers aren't included (they're a per-device cache, fetched again), and neither are the
+contents of ebook files, whose records are kept; `toku export backup --encrypt` says how many
+ebook files it left out. A plaintext backup still carries both. Restoring checks that the
+backup's (unencrypted) summary matches the library inside it and refuses a changed file.
+
+### In the iPhone and Mac apps
+
+**Backup & Export** (More on iPhone, the sidebar on Mac) makes the same passphrase-encrypted
+backup, offline, and saves it to Files or Finder (or shares it). **Restore** reads a backup
+(app- or CLI-made, encrypted with a passphrase or not), decrypts it into a separate library,
+and checks it — SQLite's integrity and foreign-key checks, and that the restored library is
+exactly the backup's — while your library stays open and untouched. Only after you confirm is
+your library replaced, through a journaled swap: if the app stops midway, the next launch
+puts your previous library back (or finishes the restore if it was already in place). A
+backup encrypted with a **sync** library key can only be restored with the CLI.
+
+**Restoring turns sync off.** The restored library has no sync enrollment (device, op log,
+cursors), the `[sync]` settings are removed, and the stored sync credentials are deleted.
+Turn sync on again afterwards; a restore never pushes the restored library over the one in
+sync, or pulls it in.
+
 > **⚠️ Lose the passphrase and the backup is gone.** A passphrase-encrypted backup has **no
 > backdoor and no reset** — the same zero-knowledge stance as the Secret Key. If you forget
 > the passphrase, that archive is permanently unrecoverable. Write the passphrase down and

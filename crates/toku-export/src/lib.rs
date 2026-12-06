@@ -3,8 +3,11 @@ mod csv_export;
 mod error;
 mod json_export;
 mod markdown_export;
+pub mod restore;
 
-pub use backup::{export_backup, export_backup_with_kdf, import_backup, read_backup_manifest};
+pub use backup::{
+    BackupSummary, export_backup, export_backup_with_kdf, import_backup, read_backup_manifest,
+};
 pub use csv_export::export_csv;
 pub use error::ExportError;
 pub use json_export::export_json;

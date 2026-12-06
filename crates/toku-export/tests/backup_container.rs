@@ -123,10 +123,16 @@ fn encrypted_roundtrip_seals_library_json() {
     let key = SyncKey::derive("correct horse battery staple", &salt).unwrap();
 
     let zip_path = tmp.path().join("secret.zip");
-    export_backup(&src, &src_dir, &zip_path, Some(&key)).unwrap();
+    let summary = export_backup(&src, &src_dir, &zip_path, Some(&key)).unwrap();
+    assert!(summary.encrypted);
+    assert_eq!(
+        summary.files_omitted, 1,
+        "the ebook's contents are left out"
+    );
 
     let manifest = read_backup_manifest(&zip_path).unwrap();
     assert!(manifest.encrypted, "manifest must flag encryption");
+    assert_eq!(manifest.counts.covers, 0);
     assert!(
         manifest.envelope.is_some(),
         "sealed payload must ride in the manifest"
@@ -139,6 +145,11 @@ fn encrypted_roundtrip_seals_library_json() {
         archive.by_name("library.json").is_err(),
         "encrypted archive must not contain a plaintext library.json"
     );
+    // Nothing else is in the clear either: no cover or ebook bytes beside the sealed payload.
+    let names: Vec<String> = (0..archive.len())
+        .map(|i| archive.by_index(i).unwrap().name().unwrap().to_string())
+        .collect();
+    assert_eq!(names, vec!["manifest.json".to_string()]);
     drop(archive);
 
     // Decrypt with the key → identical data.
@@ -213,6 +224,11 @@ fn passphrase_backup_restores_on_a_fresh_profile() {
         archive.by_name("library.json").is_err(),
         "encrypted archive must not contain a plaintext library.json"
     );
+    // Nothing else is in the clear either: no cover or ebook bytes beside the sealed payload.
+    let names: Vec<String> = (0..archive.len())
+        .map(|i| archive.by_index(i).unwrap().name().unwrap().to_string())
+        .collect();
+    assert_eq!(names, vec!["manifest.json".to_string()]);
     drop(archive);
 
     // Restore on a FRESH profile using only the passphrase + embedded salt — no
@@ -321,4 +337,39 @@ fn merge_import_is_idempotent_over_the_container() {
     let after_second = LibraryIo::new(&dst).export_library().unwrap();
 
     assert_eq!(after_first, after_second);
+}
+
+/// The manifest's counts are stored in the clear; a backup whose counts don't match its
+/// (authenticated) library is rejected instead of restored or shown.
+#[test]
+fn a_manifest_with_altered_counts_is_rejected() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src_dir = tmp.path().join("src");
+    fs::create_dir_all(&src_dir).unwrap();
+    let src = Database::open_in_memory().unwrap();
+    seed_with_binaries(&src, &src_dir);
+    let kdf = toku_core::backup_schema::BackupKdf::generate().unwrap();
+    let key = kdf.derive_key("passphrase").unwrap();
+    let zip_path = tmp.path().join("sealed.zip");
+    export_backup_with_kdf(&src, &src_dir, &zip_path, &key, kdf).unwrap();
+
+    // Rewrite the archive with the book count changed in the manifest.
+    let mut manifest = read_backup_manifest(&zip_path).unwrap();
+    manifest.counts.books += 1;
+    let altered = tmp.path().join("altered.zip");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&altered).unwrap());
+    zip.start_file("manifest.json", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(serde_json::to_string(&manifest).unwrap().as_bytes())
+        .unwrap();
+    zip.finish().unwrap();
+
+    let dst = Database::open_in_memory().unwrap();
+    let err =
+        import_backup(&altered, &dst, tmp.path(), RestoreMode::Replace, Some(&key)).unwrap_err();
+    assert!(err.to_string().contains("counts"), "{err}");
+    assert_eq!(
+        LibraryIo::new(&dst).export_library().unwrap().books.len(),
+        0
+    );
 }

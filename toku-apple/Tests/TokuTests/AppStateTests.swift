@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import Toku
+import TokuKit
 
 @MainActor
 final class AppStateTests: XCTestCase {
@@ -79,5 +80,74 @@ final class AppStateTests: XCTestCase {
         let state = AppState(dataDirectory: dir, legacyMigration: .disabled)
         XCTAssertNil(state.ffi)
         XCTAssertNotNil(state.errorMessage)
+    }
+
+    // MARK: - Restore (R-12)
+
+    /// A library with "Before" in it, backed up; then "After" added. Returns the backup.
+    private func libraryWithBackup() async throws -> (AppState, URL) {
+        let state = AppState(dataDirectory: dir, legacyMigration: .disabled)
+        let ffi = try XCTUnwrap(state.ffi)
+        _ = try ffi.addBook(title: "Before", author: "Someone")
+        let backup = dir.appendingPathComponent("backup.zip")
+        _ = try ffi.writeBackup(
+            to: backup, key: try TokuFFI.newBackupKey(passphrase: "passphrase words"))
+        _ = try ffi.addBook(title: "After", author: "Someone")
+        return (state, backup)
+    }
+
+    private func stage(_ backup: URL) throws -> StagedRestore {
+        try TokuFFI.stageRestore(
+            from: backup,
+            key: try TokuFFI.backupKey(for: backup, passphrase: "passphrase words"),
+            libraryPath: AppState.databasePath(in: dir))
+    }
+
+    func testARestoreReplacesTheOpenLibraryAndReopensIt() async throws {
+        let (state, backup) = try await libraryWithBackup()
+        let staged = try stage(backup)
+
+        try await state.installRestore(staged)
+        XCTAssertNil(state.errorMessage)
+        XCTAssertEqual(try XCTUnwrap(state.ffi).listBooks().map(\.title), ["Before"])
+        XCTAssertNotNil(state.restoreNotice)
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: dir.appendingPathComponent("restore-previous").path),
+            "committed")
+    }
+
+    func testARestoreInstalledBeforeAQuitIsKeptAtLaunch() async throws {
+        let (state, backup) = try await libraryWithBackup()
+        _ = try stage(backup)
+        try XCTUnwrap(state.ffi).close()
+        // The app quit right after the swap, before committing.
+        try TokuFFI.installRestore(libraryPath: AppState.databasePath(in: dir))
+
+        let relaunched = AppState(dataDirectory: dir, legacyMigration: .disabled)
+        XCTAssertNil(relaunched.errorMessage)
+        XCTAssertEqual(try XCTUnwrap(relaunched.ffi).listBooks().map(\.title), ["Before"])
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: dir.appendingPathComponent("restore-journal.json").path))
+    }
+
+    func testARestoreInterruptedMidSwapIsUndoneAtLaunch() async throws {
+        let (state, backup) = try await libraryWithBackup()
+        _ = try stage(backup)
+        try XCTUnwrap(state.ffi).close()
+        // The app died after moving the library aside, before the restored one was in place.
+        let previous = dir.appendingPathComponent("restore-previous")
+        try FileManager.default.createDirectory(at: previous, withIntermediateDirectories: true)
+        try Data(#"{"phase":"swapping","library":"library.db"}"#.utf8)
+            .write(to: dir.appendingPathComponent("restore-journal.json"))
+        try FileManager.default.moveItem(
+            at: URL(fileURLWithPath: AppState.databasePath(in: dir)),
+            to: previous.appendingPathComponent("library.db"))
+
+        let relaunched = AppState(dataDirectory: dir, legacyMigration: .disabled)
+        XCTAssertNil(relaunched.errorMessage)
+        XCTAssertEqual(
+            Set(try XCTUnwrap(relaunched.ffi).listBooks().map(\.title)), ["Before", "After"])
     }
 }

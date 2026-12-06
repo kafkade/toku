@@ -86,6 +86,15 @@ final class AppState: ObservableObject {
     /// empty) waits until this is false.
     var isAddingBook: Bool { !addPresentations.isEmpty || addSavesInProgress > 0 }
 
+    /// Backup, restore, and export (R-12). Kept across library reopens, so a restore's progress
+    /// stays on screen while the library is replaced.
+    private(set) lazy var backupVM: BackupViewModel = makeBackupViewModel()
+    /// A restored library was found installed at launch: commit it once it has opened.
+    private var restoreToCommit = false
+    /// Shown after a restore replaced the library (the iPhone's tabs start over then, so the
+    /// backup screen's own confirmation isn't on screen).
+    @Published var restoreNotice: String?
+
     init(
         dataDirectory: URL = AppState.defaultDataDirectory(),
         legacyMigration: LegacyMigrationPolicy = AppState.defaultLegacyMigrationPolicy()
@@ -105,6 +114,14 @@ final class AppState: ObservableObject {
     func launch() {
         errorMessage = nil
         libraryFileMissing = false
+        // Finish or undo a restore that was interrupted, before anything opens the library.
+        do {
+            let recovery = try TokuFFI.recoverRestore(libraryPath: libraryPath)
+            restoreToCommit = recovery == .installed
+        } catch {
+            errorMessage = "An earlier restore couldn't be finished: \(error.localizedDescription)"
+            return
+        }
         #if os(macOS)
         if case .offer = legacyMigration {
             launchWithLegacyMigration()
@@ -177,15 +194,82 @@ final class AppState: ObservableObject {
             self.errorMessage = nil
             self.libraryFileMissing = false
             self.launchState = .ready
+            if restoreToCommit {
+                restoreToCommit = false
+                // If this fails, the next launch finishes it.
+                try? TokuFFI.commitRestore(libraryPath: path)
+            }
             return true
         } catch {
             self.ffi = nil
             coverStore?.close()
             coverStore = nil
+            if restoreToCommit {
+                // The restored library found at launch doesn't open: put the previous one back.
+                restoreToCommit = false
+                if (try? TokuFFI.rollbackRestore(libraryPath: path)) != nil {
+                    return openLibrary(create: create, beforeShowing: beforeShowing)
+                }
+            }
             self.errorMessage = "Failed to open the library: \(error.localizedDescription)"
             self.launchState = .ready
             return false
         }
+    }
+
+    var libraryPath: String { AppState.databasePath(in: dataDirectory) }
+
+    // MARK: - Backup and restore
+
+    private func makeBackupViewModel() -> BackupViewModel {
+        let viewModel = BackupViewModel(libraryPath: libraryPath) { [weak self] in self?.ffi }
+        viewModel.install = { [weak self] staged in
+            guard let self else { return }
+            try await self.installRestore(staged)
+        }
+        #if DEBUG
+        if isUITestLibrary() {
+            viewModel.testFolder = dataDirectory.appendingPathComponent("test-files")
+        }
+        #endif
+        return viewModel
+    }
+
+    /// Replace the library with a verified staged restore: close it, swap the files, reopen.
+    /// If anything fails, the previous library is put back and reopened.
+    func installRestore(_ staged: StagedRestore) async throws {
+        guard launchState == .ready, ffi != nil, !isMigrating else {
+            throw TokuError.invalid("The library isn't open.")
+        }
+        guard !isAddingBook else { throw TokuError.invalid("Finish adding the book first.") }
+        guard importVM?.isBusy != true else {
+            throw TokuError.invalid("Wait for the import to finish.")
+        }
+        guard !backupVM.isBackingUp, !backupVM.isExporting else {
+            throw TokuError.invalid("Wait for the backup or export to finish.")
+        }
+        let path = libraryPath
+        closeLibrary()
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try TokuFFI.installRestore(libraryPath: path)
+            }.value
+        } catch {
+            openLibrary(create: false)
+            throw error
+        }
+        guard openLibrary(create: false) else {
+            let reason = errorMessage ?? "it didn't open"
+            closeLibrary()
+            try? TokuFFI.rollbackRestore(libraryPath: path)
+            openLibrary(create: false)
+            throw TokuError.invalid("The restored library didn't open (\(reason)).")
+        }
+        // If this fails, the next launch finishes it.
+        try? TokuFFI.commitRestore(libraryPath: path)
+        let books = staged.counts.books == 1 ? "1 book" : "\(staged.counts.books) books"
+        restoreNotice =
+            "Your library now has the backup's \(books). Sync is off; turn it on again in Settings to use it."
     }
 
     private func makeFFI(path: String, create: Bool) throws -> TokuFFI {
@@ -216,7 +300,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Close the library and drop the view models.
+    /// Close the library and drop the view models (not the backup view model).
     private func closeLibrary() {
         libraryVM = nil
         statsVM = nil

@@ -102,6 +102,9 @@ pub enum TokuStatus {
     /// The metadata provider answered with an error (for example throttling or a server error)
     /// or with data Toku couldn't read.
     ErrorProvider = 12,
+    /// A backup couldn't be decrypted: the passphrase is wrong, or the file was changed or
+    /// damaged.
+    ErrorWrongKey = 13,
 }
 
 // ── Opaque handle ───────────────────────────────────────────────────────
@@ -178,6 +181,7 @@ macro_rules! acquire_db {
     };
 }
 
+pub mod backup;
 pub mod covers;
 pub mod metadata;
 

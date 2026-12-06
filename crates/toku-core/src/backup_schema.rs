@@ -124,7 +124,7 @@ impl BackupKdf {
 }
 
 /// Row counts for each entity vector, surfaced in the manifest.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupCounts {
     #[serde(default)]
     pub books: usize,

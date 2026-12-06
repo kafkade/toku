@@ -19,6 +19,7 @@ sqlcipher = ["toku-db/sqlcipher"]
 [dependencies]
 toku-core.workspace = true
 toku-db.workspace = true
+toku-export.workspace = true
 toku-import.workspace = true
 toku-meta.workspace = true
 toku-sync-client.workspace = true

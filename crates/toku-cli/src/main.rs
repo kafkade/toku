@@ -2649,12 +2649,13 @@ fn cmd_export(db: &Database, data_dir: &Path, target: ExportTarget) -> Result<()
                     "cannot encrypt backup: enroll this device with `toku sync` first, \
                      or omit --encrypt for a plaintext backup",
                 )?;
-                toku_export::export_backup(db, data_dir, &output, Some(&key))
+                let summary = toku_export::export_backup(db, data_dir, &output, Some(&key))
                     .context("backup export failed")?;
                 eprintln!(
                     "✓ Backup saved to {} (encrypted with sync library key)",
                     output.display()
                 );
+                warn_files_omitted(&summary);
             } else {
                 let passphrase = read_backup_passphrase_new()?;
                 let kdf = toku_core::backup_schema::BackupKdf::generate()
@@ -2662,15 +2663,27 @@ fn cmd_export(db: &Database, data_dir: &Path, target: ExportTarget) -> Result<()
                 let key = kdf
                     .derive_key(&passphrase)
                     .map_err(|e| anyhow::anyhow!("failed to derive backup key: {e}"))?;
-                toku_export::export_backup_with_kdf(db, data_dir, &output, &key, kdf)
+                let summary = toku_export::export_backup_with_kdf(db, data_dir, &output, &key, kdf)
                     .context("backup export failed")?;
                 eprintln!(
                     "✓ Backup saved to {} (encrypted with passphrase)",
                     output.display()
                 );
+                warn_files_omitted(&summary);
             }
             Ok(())
         }
+    }
+}
+
+/// An encrypted backup carries no binaries: say which ebook files aren't in it.
+fn warn_files_omitted(summary: &toku_export::BackupSummary) {
+    if summary.files_omitted > 0 {
+        eprintln!(
+            "  Note: the contents of {} ebook file(s) aren't in an encrypted backup (their \
+             records are); keep copies of the files, or make a plaintext backup.",
+            summary.files_omitted
+        );
     }
 }
 

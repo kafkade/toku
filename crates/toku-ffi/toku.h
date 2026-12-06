@@ -66,7 +66,18 @@ typedef enum TokuStatus {
    * or with data Toku couldn't read.
    */
   TOKU_STATUS_ERROR_PROVIDER = 12,
+  /**
+   * A backup couldn't be decrypted: the passphrase is wrong, or the file was changed or
+   * damaged.
+   */
+  TOKU_STATUS_ERROR_WRONG_KEY = 13,
 } TokuStatus;
+
+/**
+ * A backup key derived from a passphrase. Create with `toku_backup_key_new` or
+ * `toku_backup_key_for`; free with `toku_backup_key_free`. Any thread may use it.
+ */
+typedef struct TokuBackupKey TokuBackupKey;
 
 /**
  * Opaque handle to an open Toku database, created by `toku_open` /
@@ -612,6 +623,126 @@ void toku_operation_progress(const struct TokuOperation *op,
  * `op` must be null or a live operation from `toku_operation_new`, freed only once.
  */
 void toku_operation_free(struct TokuOperation *op);
+
+/**
+ * Derive a new backup key from `passphrase` with a fresh random salt (Argon2id; takes about a
+ * second and 64 MB of memory). Writes the key to `*out_key`; free it with
+ * `toku_backup_key_free`.
+ *
+ * # Safety
+ * `passphrase` must be a valid NUL-terminated string; `out_key` a valid pointer.
+ */
+enum TokuStatus toku_backup_key_new(const char *passphrase, struct TokuBackupKey **out_key);
+
+/**
+ * Derive the key of the passphrase-encrypted backup at `backup_path` from `passphrase` (with
+ * the salt stored in the backup). A wrong passphrase isn't detected here but when staging.
+ *
+ * # Safety
+ * String arguments must be valid NUL-terminated strings; `out_key` a valid pointer.
+ */
+enum TokuStatus toku_backup_key_for(const char *backup_path,
+                                    const char *passphrase,
+                                    struct TokuBackupKey **out_key);
+
+/**
+ * Free a backup key (null is ignored).
+ *
+ * # Safety
+ * `key` must be null or come from `toku_backup_key_new` / `toku_backup_key_for`, and not be
+ * used afterwards.
+ */
+void toku_backup_key_free(struct TokuBackupKey *key);
+
+/**
+ * Describe the backup at `backup_path` without decrypting it: `{format_version, created_at,
+ * encryption, counts}` as JSON in `*out_json` (free with `toku_free_string`). Unsupported
+ * versions and files that aren't backups fail with a user-facing message.
+ *
+ * # Safety
+ * `backup_path` must be a valid NUL-terminated string; `out_json` a valid pointer.
+ */
+enum TokuStatus toku_backup_inspect(const char *backup_path, char **out_json);
+
+/**
+ * Write an encrypted backup of the library to `output_path` (replacing it), sealed with `key`.
+ * A summary `{counts, encrypted, files_omitted}` goes to `*out_json` (free with
+ * `toku_free_string`). Holds the handle only while the library is read and written out.
+ *
+ * # Safety
+ * `db` must be a handle from `toku_open`; `key` a live key; strings valid NUL-terminated
+ * strings; `out_json` a valid pointer.
+ */
+enum TokuStatus toku_backup_write(struct TokuDb *db,
+                                  const struct TokuBackupKey *key,
+                                  const char *output_path,
+                                  char **out_json);
+
+/**
+ * Decrypt the backup at `backup_path` with `key` (null for an unencrypted backup) into a new
+ * database beside `library_path`, and verify it. The library is not touched. Writes
+ * `{staged_path, created_at, encrypted, counts}` to `*out_json` (free with
+ * `toku_free_string`). A wrong passphrase fails with `TOKU_STATUS_ERROR_WRONG_KEY`.
+ *
+ * # Safety
+ * Strings must be valid NUL-terminated strings; `key` null or a live key; `out_json` valid.
+ */
+enum TokuStatus toku_restore_stage(const char *backup_path,
+                                   const struct TokuBackupKey *key,
+                                   const char *library_path,
+                                   char **out_json);
+
+/**
+ * Put the staged library in place of `library_path`, which must be closed. On failure,
+ * everything is put back. Then open the library and call `toku_restore_commit` (or
+ * `toku_restore_rollback` if it doesn't open).
+ *
+ * # Safety
+ * `library_path` must be a valid NUL-terminated string.
+ */
+enum TokuStatus toku_restore_install(const char *library_path);
+
+/**
+ * Finish an installed restore: delete the previous library and sync credentials.
+ *
+ * # Safety
+ * `library_path` must be a valid NUL-terminated string.
+ */
+enum TokuStatus toku_restore_commit(const char *library_path);
+
+/**
+ * Delete a staged restore that won't be installed.
+ *
+ * # Safety
+ * `library_path` must be a valid NUL-terminated string.
+ */
+enum TokuStatus toku_restore_discard(const char *library_path);
+
+/**
+ * Undo an installed or interrupted restore; the library must be closed.
+ *
+ * # Safety
+ * `library_path` must be a valid NUL-terminated string.
+ */
+enum TokuStatus toku_restore_rollback(const char *library_path);
+
+/**
+ * At launch, before opening the library: finish or undo an interrupted restore. Writes
+ * `"none"`, `"rolled_back"`, or `"installed"` (JSON) to `*out_json` (free with
+ * `toku_free_string`). For `installed`, open the library, then call `toku_restore_commit`.
+ *
+ * # Safety
+ * `library_path` must be a valid NUL-terminated string; `out_json` a valid pointer.
+ */
+enum TokuStatus toku_restore_recover(const char *library_path, char **out_json);
+
+/**
+ * Export the library to `output_path` (replacing it) as `format`: `json` or `csv`.
+ *
+ * # Safety
+ * `db` must be a handle from `toku_open`; strings valid NUL-terminated strings.
+ */
+enum TokuStatus toku_export_library(struct TokuDb *db, const char *format, const char *output_path);
 
 /**
  * Where to save Open Library throttling pauses so relaunching doesn't bypass them. Call once

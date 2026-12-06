@@ -18,7 +18,7 @@ SwiftUI views → TokuKit view models → TokuFFI (Swift) → TokuFFI.xcframewor
 | `App/*.entitlements` | Per-platform entitlements (see [Signing](#signing)) |
 | `TokuKit/` | Swift package: `TokuKit` (FFI wrapper, models, view models), `TokuKitUI` (shared views) |
 | `Tests/TokuTests/` | App unit tests (library location, `AppState`, earlier-library migration) |
-| `Tests/TokuUITests/` | Launch smoke tests; browse, search, filter, detail, statistics, adding, covers, and Goodreads import |
+| `Tests/TokuUITests/` | Launch smoke tests; browse, search, filter, detail, statistics, adding, covers, Goodreads import, and backup and restore |
 | `build-xcframework.sh` | Builds `build/TokuFFI.xcframework` (git-ignored) |
 | `TokuWatch*/` | **Dormant** watchOS app sources (`DORMANT.md`); not in the project or CI (see below) |
 
@@ -282,6 +282,29 @@ The UI tests (`ImportUITests`) import the importer's fixture on iPhone and Mac. 
 builds with a throwaway `toku-uitest-*` library, `TOKU_IMPORT_CSV` (a fixture-sized CSV,
 base64, up to 256 KB) replaces only the system file picker; Release builds don't contain it. Picking a real
 export through Files (iPhone) or the open panel (sandboxed Mac) is checked by hand.
+
+## Backup, restore, and export (R-12)
+
+**Backup & Export** (More on iPhone, the sidebar on Mac; `BackupView` in TokuKitUI, driven by
+`BackupViewModel`) works offline:
+
+- **Back up**: a passphrase-encrypted copy of the whole library (the canonical backup of
+  ADR-012, sealed per ADR-016 D7; no covers or other binaries) is written to a private
+  temporary file, then saved with the system's save panel (Files on iPhone, Finder on Mac) or
+  shared. The Argon2id key derivation runs without the library handle.
+- **Restore**: the chosen file is copied privately, inspected, decrypted, restored into
+  `library.db.restore-staged`, and verified while the library stays open. After the user
+  confirms, `AppState.installRestore` closes the library, swaps the files under a journal
+  (`toku_restore_install`), reopens, and commits. At launch, `toku_restore_recover` finishes
+  or undoes an interrupted restore before anything opens the library. A restore turns sync
+  off (see `docs/recovery.md`). Restoring is refused while an import, an add, or a backup is
+  running.
+- **Export**: JSON or CSV (`toku_export_library`), saved or shared.
+
+The UI test (`BackupUITests`) backs up the demo library, changes it, and restores it with a
+wrong and then the right passphrase. In Debug builds with a throwaway `toku-uitest-*`
+library, saving and choosing files use a folder in the test library instead of the system's
+save panel and picker; those are checked by hand.
 
 ## Dormant: watchOS
 

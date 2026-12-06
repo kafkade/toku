@@ -19,6 +19,9 @@ public enum TokuError: LocalizedError {
     case network(String)
     /// The metadata provider answered with an error (for example throttling) or unreadable data.
     case provider(String)
+    /// A backup couldn't be decrypted: wrong passphrase, or a changed or damaged file. The
+    /// message is user-facing.
+    case wrongKey(String)
     case unknown(Int32)
 
     public var errorDescription: String? {
@@ -47,6 +50,8 @@ public enum TokuError: LocalizedError {
             return "You're offline, or Open Library can't be reached."
         case .provider:
             return "Open Library couldn't answer right now. Try again later."
+        case .wrongKey(let msg):
+            return msg
         case .unknown(let code):
             return "Unknown error (code \(code))"
         }
@@ -572,6 +577,8 @@ public final class TokuFFI: @unchecked Sendable {
             throw TokuError.network(lastError())
         case TOKU_STATUS_ERROR_PROVIDER:
             throw TokuError.provider(lastError())
+        case TOKU_STATUS_ERROR_WRONG_KEY:
+            throw TokuError.wrongKey(lastError())
         default:
             throw TokuError.unknown(Int32(status.rawValue))
         }

@@ -75,6 +75,8 @@ struct ContentView: View {
                         if let vm = appState.importVM {
                             GoodreadsImportView(viewModel: vm)
                         }
+                    case .backup:
+                        BackupView(viewModel: appState.backupVM)
                     case .none:
                         Text("Select an item from the sidebar")
                             .foregroundStyle(.secondary)
@@ -104,6 +106,10 @@ struct ContentView: View {
             )
             .task {
                 appState.performLaunchSync()
+            }
+            // A restore reopened the library: the selected book may no longer exist.
+            .onChange(of: appState.libraryVM.map(ObjectIdentifier.init)) { _, _ in
+                selectedBookID = nil
             }
             .focusedSceneValue(\.addBook, canAdd ? presentAdd : nil)
             .sheet(item: $addRequest, onDismiss: openAddedBook) { request in

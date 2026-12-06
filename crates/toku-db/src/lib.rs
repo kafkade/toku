@@ -38,7 +38,8 @@ pub use merge::MergeEngine;
 mod sync_state;
 pub use reading::{FinishInput, ReadingTracker, available_transitions};
 pub use repo::{
-    BookRepository, book_op_fields, progress_op_fields, session_op_fields, tag_op_fields,
+    BookRepository, author_op_fields, book_op_fields, identifier_op_fields, progress_op_fields,
+    session_op_fields, shelf_book_op_fields, shelf_op_fields, tag_op_fields,
 };
 pub use snapshot::SnapshotRepository;
 pub use sync_repo::{ApplyReport, ConflictKeep, ReplayReport, SyncConflict, SyncRepository};

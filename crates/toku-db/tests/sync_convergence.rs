@@ -5,189 +5,14 @@
 //! devices and delivers each device's ops to the others as random subsets in random order,
 //! duplicates included. At the end every device has every op, and all must agree.
 
-use std::collections::BTreeSet;
+mod common;
 
+use common::{Device, Rng, assert_converged, random_id};
 use toku_core::{EntityType, OpType, ProgressType, ReadingStatus, SyncOp, TagType};
 use toku_db::{
     BookRepository, ConflictKeep, Database, FinishInput, ReadingTracker, SyncRepository,
 };
 use uuid::Uuid;
-
-/// Small deterministic PRNG (xorshift64*), so failures replay from their seed.
-struct Rng(u64);
-
-impl Rng {
-    fn new(seed: u64) -> Self {
-        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
-    }
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
-    }
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-    fn chance(&mut self, percent: u64) -> bool {
-        self.next() % 100 < percent
-    }
-    fn shuffle<T>(&mut self, items: &mut [T]) {
-        for i in (1..items.len()).rev() {
-            let j = self.below(i + 1);
-            items.swap(i, j);
-        }
-    }
-}
-
-struct Device {
-    db: Database,
-    /// Ops this device has received from the others.
-    seen: BTreeSet<Uuid>,
-}
-
-impl Device {
-    fn new(name: &str) -> Self {
-        let db = Database::open_in_memory().unwrap();
-        SyncRepository::new(&db).get_or_create_device(name).unwrap();
-        Self {
-            db,
-            seen: BTreeSet::new(),
-        }
-    }
-
-    fn sync(&self) -> SyncRepository<'_> {
-        SyncRepository::new(&self.db)
-    }
-
-    /// This device's new ops, handed to the relay.
-    fn push(&mut self, relay: &mut Vec<SyncOp>) {
-        let ops = self.sync().get_unpushed_ops().unwrap();
-        let ids: Vec<Uuid> = ops.iter().map(|o| o.op_id).collect();
-        self.sync().mark_ops_pushed(&ids).unwrap();
-        for op in ops {
-            self.seen.insert(op.op_id);
-            relay.push(op);
-        }
-    }
-
-    fn receive(&mut self, op: &SyncOp) {
-        self.sync().apply_remote_op(op).unwrap();
-        self.seen.insert(op.op_id);
-    }
-
-    /// Deliver some unseen relay ops in random order (sometimes again, as a duplicate).
-    fn pull_some(&mut self, relay: &[SyncOp], rng: &mut Rng) {
-        let mut ops: Vec<&SyncOp> = relay
-            .iter()
-            .filter(|o| (!self.seen.contains(&o.op_id) || rng.chance(5)) && rng.chance(60))
-            .collect();
-        rng.shuffle(&mut ops);
-        for op in ops {
-            self.receive(op);
-        }
-    }
-
-    fn pull_all(&mut self, relay: &[SyncOp], rng: &mut Rng) {
-        let mut ops: Vec<&SyncOp> = relay.iter().collect();
-        rng.shuffle(&mut ops);
-        for op in ops {
-            self.receive(op);
-        }
-    }
-
-    fn rows(&self, sql: &str) -> Vec<String> {
-        let mut stmt = self.db.conn.prepare(sql).unwrap();
-        let n = stmt.column_count();
-        stmt.query_map([], |r| {
-            Ok((0..n)
-                .map(|i| {
-                    r.get::<_, rusqlite::types::Value>(i)
-                        .map(|v| format!("{v:?}"))
-                        .unwrap()
-                })
-                .collect::<Vec<_>>()
-                .join(" | "))
-        })
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap()
-    }
-
-    /// Everything the user sees, and the conflict list. `updated_at` and tag/row ids are local
-    /// bookkeeping (a tag's id is per device; tags are matched by name).
-    fn projection(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        for (label, sql) in [
-            (
-                "book",
-                "SELECT id, title, subtitle, status, rating, page_count, created_at,
-                        deleted_at, deleted_by_device, search_text
-                 FROM books ORDER BY id",
-            ),
-            (
-                "session",
-                "SELECT id, book_id, started_at, finished_at, rating, notes, created_at
-                 FROM reading_sessions ORDER BY id",
-            ),
-            (
-                "progress",
-                "SELECT id, book_id, session_id, progress_type, value, note, logged_at, created_at
-                 FROM reading_progress ORDER BY id",
-            ),
-            (
-                "tag",
-                "SELECT bt.book_id, t.name, t.tag_type FROM book_tags bt
-                 JOIN tags t ON t.id = bt.tag_id ORDER BY bt.book_id, lower(t.name), t.tag_type",
-            ),
-            (
-                "tag row",
-                "SELECT name, tag_type, created_at FROM tags ORDER BY lower(name), tag_type",
-            ),
-            (
-                "conflict",
-                "SELECT entity_type, entity_id, field_name, local_value, remote_value, local_hlc,
-                        remote_hlc, loser_op_id, winner_op_id
-                 FROM sync_conflicts WHERE resolved = 0
-                 ORDER BY entity_id, field_name, loser_op_id",
-            ),
-        ] {
-            out.extend(self.rows(sql).into_iter().map(|r| format!("{label}: {r}")));
-        }
-        out
-    }
-}
-
-fn assert_converged(devices: &[&Device], context: &str) {
-    let first = devices[0].projection();
-    for (i, d) in devices.iter().enumerate().skip(1) {
-        let other = d.projection();
-        if other != first {
-            let only_a: Vec<_> = first.iter().filter(|r| !other.contains(r)).collect();
-            let only_b: Vec<_> = other.iter().filter(|r| !first.contains(r)).collect();
-            panic!(
-                "{context}: device 0 and {i} differ\n0 only: {only_a:#?}\n{i} only: {only_b:#?}"
-            );
-        }
-    }
-    for d in devices {
-        assert_eq!(
-            d.sync().count_deferred_ops().unwrap(),
-            0,
-            "{context}: ops left waiting"
-        );
-    }
-}
-
-fn random_id(db: &Database, sql: &str, rng: &mut Rng) -> Option<Uuid> {
-    let mut stmt = db.conn.prepare(sql).unwrap();
-    let ids: Vec<String> = stmt
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    (!ids.is_empty()).then(|| Uuid::parse_str(&ids[rng.below(ids.len())]).unwrap())
-}
 
 /// One random user action on `device`. Invalid actions for the device's current state (a
 /// transition it doesn't allow, progress on a book that isn't being read) are refused by the
@@ -197,7 +22,7 @@ fn act(device: &Device, books: &[Uuid], rng: &mut Rng) {
     let tracker = ReadingTracker::new(db);
     let repo = BookRepository::new(db);
     let book = books[rng.below(books.len())];
-    let _ = match rng.below(12) {
+    let _ = match rng.below(19) {
         0 => tracker.start(&book, None),
         1 => tracker.finish(
             &book,
@@ -245,6 +70,36 @@ fn act(device: &Device, books: &[Uuid], rng: &mut Rng) {
             let tag = ["SciFi", "classic", "Épico"][rng.below(3)];
             repo.remove_tag_from_book(&book, tag)
         }
+        11 => {
+            let shelf = ["Favorites", "Later", "favorites"][rng.below(3)];
+            repo.add_book_to_shelf(&book, shelf)
+        }
+        12 => {
+            let shelf = ["Favorites", "Later"][rng.below(2)];
+            repo.remove_book_from_shelf(&book, shelf)
+        }
+        13 => {
+            let shelf = ["Favorites", "Later"][rng.below(2)];
+            repo.delete_shelf(shelf).map(|_| ())
+        }
+        14 => {
+            let shelf = ["Favorites", "Later", "Empty"][rng.below(3)];
+            repo.create_shelf(shelf).map(|_| ())
+        }
+        15 => {
+            let name = ["Frank Herbert", "Brian Herbert", "Kevin J. Anderson"][rng.below(3)];
+            repo.add_book_author(
+                &toku_core::Author::new(name),
+                &book,
+                toku_core::ContributorRole::Author,
+                rng.below(3) as i32,
+            )
+        }
+        16 => {
+            let isbn = ["9780441172719", "0441172717", "9780441013593"][rng.below(3)];
+            repo.add_isbn(isbn, &book)
+        }
+        17 => toku_db::claim_isbn(db, "9780441172719", &book).map(|_| ()),
         _ => {
             if rng.chance(15) {
                 repo.delete_book(&book).map(|_| ())
@@ -307,6 +162,14 @@ fn simulate(seed: u64, devices: usize, steps: usize) {
             count("SELECT COUNT(*) FROM book_tags"),
             count("SELECT COUNT(*) FROM books WHERE deleted_at IS NOT NULL"),
             count("SELECT COUNT(*) FROM sync_tombstones"),
+        );
+        eprintln!(
+            "  authors {} isbns {} shelves {} memberships {} hidden links {}",
+            count("SELECT COUNT(*) FROM book_authors"),
+            count("SELECT COUNT(*) FROM isbns"),
+            count("SELECT COUNT(*) FROM shelves"),
+            count("SELECT COUNT(*) FROM book_shelves"),
+            count("SELECT COUNT(*) FROM sync_links WHERE present = 0"),
         );
     }
     assert_converged(&fleet.iter().collect::<Vec<_>>(), &format!("seed {seed}"));

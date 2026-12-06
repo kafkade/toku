@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Sync carries every relationship the app writes: a book's authors (in order), its ISBNs, its
+  Goodreads id, shelves (including smart shelves), and which books are on them. A book's
+  ISBN stays with one book on every device, even when two devices added the same book
+  offline, and moves to the new copy when you delete a book and add it again. Importing your
+  Goodreads export on a second device recognizes the books that synced, including books
+  without an ISBN, and leaves your edits (such as removed tags) alone (#286)
+
 - Back up, restore, and export on iPhone and Mac, offline (**Backup & Export** in More on
   iPhone, in the sidebar on Mac). A backup is an encrypted copy of your whole library, locked
   with a passphrase you choose, that you save to Files or Finder or share. Restoring checks the
@@ -213,6 +220,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Apple Watch app is no longer built; its sources are kept for a later release (#262)
 
 ### Fixed
+
+- Adding an author a book already lists (same name and role) updates that entry instead of
+  listing the author twice (#286)
 
 - Sync merges changes the same way whatever order they arrive in: every device that has
   received the same changes shows the same library, even when a change arrives before the

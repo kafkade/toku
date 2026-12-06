@@ -388,6 +388,12 @@ fn import_rows(
             )?;
             if linked > 0 {
                 report.linked += 1;
+                SyncRepository::new(db).emit_local_op(
+                    EntityType::BookIdentifier,
+                    owner,
+                    OpType::Create,
+                    Some(toku_db::identifier_op_fields("goodreads", &gr_id)),
+                )?;
                 existing_gr_ids.insert(gr_id, owner);
             }
             report.skip(&title, &author_name, &status_str);
@@ -510,11 +516,20 @@ fn import_rows(
         // Emit the Book Create sync op after provenance is written so the
         // importer's `source` labels survive (emit only advances `sync_hlc`).
         // Runs inside the importer's transaction; no-op without a device.
-        SyncRepository::new(db).emit_local_op(
+        let sync = SyncRepository::new(db);
+        sync.emit_local_op(
             EntityType::Book,
             book.id,
             OpType::Create,
             Some(toku_db::book_op_fields(&book)),
+        )?;
+        // The Goodreads id travels too, so importing the file on another device recognizes
+        // the book.
+        sync.emit_local_op(
+            EntityType::BookIdentifier,
+            book.id,
+            OpType::Create,
+            Some(toku_db::identifier_op_fields("goodreads", &gr_id)),
         )?;
 
         existing_gr_ids.insert(gr_id, book.id);
@@ -1264,11 +1279,30 @@ mod tests {
         assert_eq!(book.rating, Some(6));
         assert_eq!(book.status, ReadingStatus::WantToRead);
         assert!(repo.get_book_tags(&dune).unwrap().is_empty());
+        // Neuromancer with its author, ISBN, and Goodreads id; and Dune's Goodreads id only.
+        let ops: Vec<(String, String)> = sync
+            .get_unpushed_ops()
+            .unwrap()
+            .into_iter()
+            .skip(ops_before as usize)
+            .map(|o| (o.entity_type.as_str().to_string(), o.entity_id.to_string()))
+            .collect();
+        let neuromancer = repo.find_book_by_title("Neuromancer").unwrap().unwrap().id;
+        let of = |id: Uuid| -> Vec<&str> {
+            let mut kinds: Vec<&str> = ops
+                .iter()
+                .filter(|(_, e)| *e == id.to_string())
+                .map(|(k, _)| k.as_str())
+                .collect();
+            kinds.sort();
+            kinds
+        };
+        assert_eq!(of(dune), vec!["book_identifier"]);
         assert_eq!(
-            sync.count_unpushed_ops().unwrap(),
-            ops_before + 1,
-            "only Neuromancer's Create; recording the id isn't an op"
+            of(neuromancer),
+            vec!["book", "book_author", "book_identifier", "book_identifier"]
         );
+        assert_eq!(ops.len(), 5);
 
         // Later imports recognize it by id, even without the ISBN columns.
         let again = import(&db, &csv, false);

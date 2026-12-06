@@ -1,0 +1,26 @@
+# Sync mutation matrix
+
+Every write the alpha makes to a syncable relationship, the ops it emits, and what a peer does
+with them (R-11, ADR-017 D-12, #286). Merge rules are in
+[ADR-006's amendment](adr/006-sync-strategy.md#amendment--2026-12-05-order-independent-merge-284).
+Each row has a two-device round-trip test in `crates/toku-db/tests/sync_relationships.rs` or
+`crates/toku-import/tests/sync_import.rs`.
+
+Ops are emitted in the same transaction as the local write, and only when sync is set up (a
+device exists). Local writes and their emission stay separate calls, so a new writer (for
+example metadata edit, #266) emits through the same helpers.
+
+| Mutation | Ops emitted | Provenance | Search index |
+|---|---|---|---|
+| **Add a book** (`add_book_full`: scan, ISBN, search, manual) | Book Create; BookAuthor Create per author (position = order); BookIdentifier Create per ISBN form (ISBN-13 and ISBN-10); Session Create when added as Reading | Origin records the real source (`user`, `open_library`, `open_library_work`); a peer adds a `sync` row only where none exists | Origin and peer rebuild `search_text` from title, subtitle, description, and authors |
+| **Import from Goodreads** | Per new book: Book Create, BookAuthor Create per author, BookIdentifier Create per valid ISBN and for its Goodreads id, Tag Create per shelf tag. A row matched by ISBN: BookIdentifier Create for its Goodreads id only. A row matched by Goodreads id: nothing | Origin: `goodreads_import`; peer: `sync` where none exists | As for add |
+| **Edit** (status, rating, tags, shelves, authors, ISBNs) | Book Update with `_base`; Tag Create/Delete; Shelf Create (new shelf, also when adding to a shelf that doesn't exist); ShelfBook Create/Delete; BookAuthor Create (adding an author again updates its position); BookIdentifier Create (`add_isbn`, `claim_isbn`). Metadata edit (#266) will add Book Update and BookAuthor/BookIdentifier Create/Delete | Sync never changes a provenance row's source or user-override flag; it records the newest `sync_hlc` | Rebuilt when a title, subtitle, description, or author link changes |
+| **Delete** | Book Delete (tombstone; its ISBNs and Goodreads id go to a live book that links them, if any); Shelf Delete (hides the shelf's earlier memberships for good); ShelfBook/Tag Delete; Progress Delete | Unchanged | A deleted book is hidden; its `search_text` stays |
+| **Enroll** (first sync setup: backfill) | Create ops for every live book, session, progress entry, tag, author link, identifier (ISBNs and Goodreads id), shelf (smart shelves with their filter), and membership the device has no record of; running it again emits nothing | Unchanged | Unchanged on the origin; peers rebuild as for add |
+| **Restore** (backup) | None: a restored library has no sync enrollment, op log, or link state. Turning sync on again enrolls it (row above) | From the backup | From the backup |
+
+## Not covered
+
+- **Series** links aren't written by the alpha; they sync with Work in #208.
+- **Merging two books** (`toku` CLI, a developer tool) moves sessions, progress, tags, authors,
+  and ISBNs without ops; libraries synced while using it must reseed (#212).

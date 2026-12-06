@@ -19,7 +19,8 @@ use toku_core::{Author, Book, BookFormat, ContributorRole, Isbn, ReadingSession,
 use uuid::Uuid;
 
 use crate::reading::SavepointGuard;
-use crate::{BookRepository, Database, DbError};
+use crate::repo::emit_isbn;
+use crate::{BookRepository, Database, DbError, SyncRepository};
 
 /// Where a new book's metadata came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -162,6 +163,7 @@ pub fn add_book_full(db: &Database, new: &NewBook) -> Result<AddOutcome, DbError
                 params![alias, book.id.to_string()],
             )?,
         };
+        emit_isbn(&SyncRepository::new(db), alias, &book.id)?;
     }
 
     let now = Utc::now().to_rfc3339();
@@ -272,6 +274,7 @@ pub fn claim_isbn(db: &Database, isbn: &str, book_id: &Uuid) -> Result<bool, DbE
                 "UPDATE isbns SET book_id = ?1 WHERE isbn = ?2",
                 params![book_id.to_string(), isbn],
             )?;
+            emit_isbn(&SyncRepository::new(db), isbn, book_id)?;
             Ok(true)
         }
         None => {
@@ -279,6 +282,7 @@ pub fn claim_isbn(db: &Database, isbn: &str, book_id: &Uuid) -> Result<bool, DbE
                 "INSERT INTO isbns (isbn, book_id) VALUES (?1, ?2)",
                 params![isbn, book_id.to_string()],
             )?;
+            emit_isbn(&SyncRepository::new(db), isbn, book_id)?;
             Ok(true)
         }
     }

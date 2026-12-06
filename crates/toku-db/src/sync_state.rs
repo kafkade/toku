@@ -162,6 +162,114 @@ pub(crate) fn record_tombstone(
     }
 }
 
+/// The last write to a link: whether it is present, its value, and its version.
+#[derive(Debug, Clone)]
+pub(crate) struct Link {
+    pub parent_id: String,
+    pub key: String,
+    pub version: Version,
+    pub present: bool,
+    pub value: Option<String>,
+}
+
+fn row_to_link(r: &rusqlite::Row) -> rusqlite::Result<Option<Link>> {
+    let version: String = r.get(2)?;
+    let Some(version) = Version::decode(&version) else {
+        return Ok(None);
+    };
+    Ok(Some(Link {
+        parent_id: r.get(0)?,
+        key: r.get(1)?,
+        version,
+        present: r.get::<_, i64>(3)? != 0,
+        value: r.get(4)?,
+    }))
+}
+
+const LINK_COLUMNS: &str = "parent_id, link_key, version, present, value";
+
+/// The last write to one link, if any.
+pub(crate) fn link(
+    db: &Database,
+    kind: &str,
+    parent_id: &str,
+    key: &str,
+) -> Result<Option<Link>, DbError> {
+    Ok(db
+        .conn
+        .query_row(
+            &format!(
+                "SELECT {LINK_COLUMNS} FROM sync_links
+                 WHERE kind = ?1 AND parent_id = ?2 AND link_key = ?3"
+            ),
+            params![kind, parent_id, key],
+            row_to_link,
+        )
+        .optional()?
+        .flatten())
+}
+
+/// Record a write to a link if it is newer than the last one. Returns whether it was.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn advance_link(
+    db: &Database,
+    kind: &str,
+    parent_id: &str,
+    key: &str,
+    version: &Version,
+    device_id: &Uuid,
+    present: bool,
+    value: Option<&str>,
+) -> Result<bool, DbError> {
+    if let Some(current) = link(db, kind, parent_id, key)?
+        && current.version >= *version
+    {
+        return Ok(false);
+    }
+    db.conn.execute(
+        "INSERT INTO sync_links (kind, parent_id, link_key, version, device_id, present, value)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT (kind, parent_id, link_key)
+         DO UPDATE SET version = ?4, device_id = ?5, present = ?6, value = ?7",
+        params![
+            kind,
+            parent_id,
+            key,
+            version.encode(),
+            device_id.to_string(),
+            present,
+            value
+        ],
+    )?;
+    Ok(true)
+}
+
+/// Every link of `kind` under `parent_id`.
+pub(crate) fn links_of(db: &Database, kind: &str, parent_id: &str) -> Result<Vec<Link>, DbError> {
+    let mut stmt = db.conn.prepare(&format!(
+        "SELECT {LINK_COLUMNS} FROM sync_links WHERE kind = ?1 AND parent_id = ?2"
+    ))?;
+    let rows = stmt.query_map(params![kind, parent_id], row_to_link)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.extend(row?);
+    }
+    Ok(out)
+}
+
+/// Every link of `kind` with `key`, under any parent.
+pub(crate) fn links_with_key(db: &Database, kind: &str, key: &str) -> Result<Vec<Link>, DbError> {
+    let mut stmt = db.conn.prepare(&format!(
+        "SELECT {LINK_COLUMNS} FROM sync_links WHERE kind = ?1 AND link_key = ?2"
+    ))?;
+    let rows = stmt.query_map(params![kind, key], row_to_link)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.extend(row?);
+    }
+    Ok(out)
+}
+
 /// Whether the entity behind a deferral key (`"<type>:<id>"`) exists (deleted or not).
 pub(crate) fn entity_present(db: &Database, key: &str) -> Result<bool, DbError> {
     let Some((entity_type, id)) = key.split_once(':') else {
@@ -201,6 +309,7 @@ pub(crate) fn watermark(db: &Database) -> Result<Option<HlcTimestamp>, DbError> 
         "SELECT sync_hlc FROM metadata_provenance WHERE sync_hlc IS NOT NULL",
         "SELECT version FROM sync_tombstones",
         "SELECT hlc FROM sync_field_revisions",
+        "SELECT version FROM sync_links",
     ] {
         let mut stmt = db.conn.prepare(sql)?;
         let values = stmt.query_map([], |r| r.get::<_, String>(0))?;

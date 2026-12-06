@@ -268,25 +268,50 @@ impl<'a> BookRepository<'a> {
         role: ContributorRole,
         position: i32,
     ) -> Result<(), DbError> {
-        self.db.conn.execute(
-            "INSERT OR IGNORE INTO authors (id, name, sort_name) VALUES (?1, ?2, ?3)",
-            params![author.id.to_string(), author.name, author.sort_name],
-        )?;
+        self.with_sync_txn(|sync| {
+            // A book lists an author once per role: linking the same name again updates it.
+            let linked: Option<String> = self
+                .db
+                .conn
+                .query_row(
+                    "SELECT ba.author_id FROM book_authors ba JOIN authors a ON a.id = ba.author_id
+                     WHERE ba.book_id = ?1 AND ba.role = ?2 AND a.name = ?3",
+                    params![book_id.to_string(), role.as_str(), author.name],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let author_id = match linked {
+                Some(id) => {
+                    self.db.conn.execute(
+                        "UPDATE authors SET sort_name = ?1 WHERE id = ?2",
+                        params![author.sort_name, id],
+                    )?;
+                    id
+                }
+                None => {
+                    self.db.conn.execute(
+                        "INSERT OR IGNORE INTO authors (id, name, sort_name) VALUES (?1, ?2, ?3)",
+                        params![author.id.to_string(), author.name, author.sort_name],
+                    )?;
+                    author.id.to_string()
+                }
+            };
 
-        self.db.conn.execute(
-            "INSERT OR IGNORE INTO book_authors (book_id, author_id, role, position)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![
-                book_id.to_string(),
-                author.id.to_string(),
-                role.as_str(),
-                position,
-            ],
-        )?;
+            self.db.conn.execute(
+                "INSERT INTO book_authors (book_id, author_id, role, position)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (book_id, author_id, role) DO UPDATE SET position = ?4",
+                params![book_id.to_string(), author_id, role.as_str(), position],
+            )?;
 
-        self.update_search_text(book_id)?;
-
-        Ok(())
+            self.update_search_text(book_id)?;
+            sync.emit_local_op(
+                EntityType::BookAuthor,
+                *book_id,
+                OpType::Create,
+                Some(author_op_fields(author, role, position)),
+            )
+        })
     }
 
     /// Get authors for a book.
@@ -296,7 +321,7 @@ impl<'a> BookRepository<'a> {
              FROM book_authors ba
              JOIN authors a ON a.id = ba.author_id
              WHERE ba.book_id = ?1
-             ORDER BY ba.position",
+             ORDER BY ba.position, a.name, ba.role",
         )?;
 
         let results = stmt
@@ -424,13 +449,18 @@ impl<'a> BookRepository<'a> {
         Ok(books)
     }
 
-    /// Store an ISBN linked to a book.
+    /// Store an ISBN linked to a book (if no book has it yet).
     pub fn add_isbn(&self, isbn: &str, book_id: &Uuid) -> Result<(), DbError> {
-        self.db.conn.execute(
-            "INSERT OR IGNORE INTO isbns (isbn, book_id) VALUES (?1, ?2)",
-            params![isbn, book_id.to_string()],
-        )?;
-        Ok(())
+        self.with_sync_txn(|sync| {
+            let added = self.db.conn.execute(
+                "INSERT OR IGNORE INTO isbns (isbn, book_id) VALUES (?1, ?2)",
+                params![isbn, book_id.to_string()],
+            )?;
+            if added > 0 {
+                emit_isbn(sync, isbn, book_id)?;
+            }
+            Ok(())
+        })
     }
 
     /// Get all ISBNs for a book.
@@ -674,14 +704,22 @@ impl<'a> BookRepository<'a> {
     /// Create a new shelf with the given name.
     pub fn create_shelf(&self, name: &str) -> Result<Shelf, DbError> {
         let shelf = Shelf::new(name);
-        self.db.conn.execute(
-            "INSERT INTO shelves (id, name, is_smart, smart_filter, created_at) VALUES (?1, ?2, 0, NULL, ?3)",
-            params![
-                shelf.id.to_string(),
-                shelf.name,
-                shelf.created_at.to_rfc3339(),
-            ],
-        )?;
+        self.with_sync_txn(|sync| {
+            self.db.conn.execute(
+                "INSERT INTO shelves (id, name, is_smart, smart_filter, created_at) VALUES (?1, ?2, 0, NULL, ?3)",
+                params![
+                    shelf.id.to_string(),
+                    shelf.name,
+                    shelf.created_at.to_rfc3339(),
+                ],
+            )?;
+            sync.emit_local_op(
+                EntityType::Shelf,
+                shelf.id,
+                OpType::Create,
+                Some(shelf_op_fields(&shelf)),
+            )
+        })?;
         Ok(shelf)
     }
 
@@ -733,42 +771,55 @@ impl<'a> BookRepository<'a> {
             )
             .optional()?;
 
-        let shelf_id = match row {
-            Some((_, true)) => {
-                return Err(DbError::InvalidOperation(format!(
-                    "cannot manually add books to smart shelf '{shelf_name}'"
-                )));
-            }
-            Some((id, false)) => id,
-            None => {
-                let shelf = self.create_shelf(shelf_name)?;
-                shelf.id.to_string()
-            }
-        };
+        if matches!(row, Some((_, true))) {
+            return Err(DbError::InvalidOperation(format!(
+                "cannot manually add books to smart shelf '{shelf_name}'"
+            )));
+        }
 
-        self.db.conn.execute(
-            "INSERT OR IGNORE INTO book_shelves (book_id, shelf_id) VALUES (?1, ?2)",
-            params![book_id.to_string(), shelf_id],
-        )?;
-
-        Ok(())
+        self.with_sync_txn(|sync| {
+            let shelf_id = match row {
+                Some((id, _)) => id,
+                None => self.create_shelf(shelf_name)?.id.to_string(),
+            };
+            let added = self.db.conn.execute(
+                "INSERT OR IGNORE INTO book_shelves (book_id, shelf_id) VALUES (?1, ?2)",
+                params![book_id.to_string(), shelf_id],
+            )?;
+            if added > 0 {
+                sync.emit_local_op(
+                    EntityType::ShelfBook,
+                    *book_id,
+                    OpType::Create,
+                    Some(shelf_book_op_fields(shelf_name)),
+                )?;
+            }
+            Ok(())
+        })
     }
 
     /// Remove a book from a shelf.
     pub fn remove_book_from_shelf(&self, book_id: &Uuid, shelf_name: &str) -> Result<(), DbError> {
-        let rows = self.db.conn.execute(
-            "DELETE FROM book_shelves WHERE book_id = ?1
-             AND shelf_id = (SELECT id FROM shelves WHERE name = ?2)",
-            params![book_id.to_string(), shelf_name],
-        )?;
+        self.with_sync_txn(|sync| {
+            let rows = self.db.conn.execute(
+                "DELETE FROM book_shelves WHERE book_id = ?1
+                 AND shelf_id = (SELECT id FROM shelves WHERE name = ?2)",
+                params![book_id.to_string(), shelf_name],
+            )?;
 
-        if rows == 0 {
-            return Err(DbError::NotFound(format!(
-                "book not on shelf '{shelf_name}'"
-            )));
-        }
+            if rows == 0 {
+                return Err(DbError::NotFound(format!(
+                    "book not on shelf '{shelf_name}'"
+                )));
+            }
 
-        Ok(())
+            sync.emit_local_op(
+                EntityType::ShelfBook,
+                *book_id,
+                OpType::Delete,
+                Some(shelf_book_op_fields(shelf_name)),
+            )
+        })
     }
 
     /// Get all shelves a book belongs to.
@@ -855,15 +906,23 @@ impl<'a> BookRepository<'a> {
     pub fn create_smart_shelf(&self, name: &str, filter: &SmartFilter) -> Result<Shelf, DbError> {
         let filter_json = filter.to_json().map_err(|e| DbError::Io(e.to_string()))?;
         let shelf = Shelf::new_smart(name, filter_json.clone());
-        self.db.conn.execute(
-            "INSERT INTO shelves (id, name, is_smart, smart_filter, created_at) VALUES (?1, ?2, 1, ?3, ?4)",
-            params![
-                shelf.id.to_string(),
-                shelf.name,
-                filter_json,
-                shelf.created_at.to_rfc3339(),
-            ],
-        )?;
+        self.with_sync_txn(|sync| {
+            self.db.conn.execute(
+                "INSERT INTO shelves (id, name, is_smart, smart_filter, created_at) VALUES (?1, ?2, 1, ?3, ?4)",
+                params![
+                    shelf.id.to_string(),
+                    shelf.name,
+                    filter_json,
+                    shelf.created_at.to_rfc3339(),
+                ],
+            )?;
+            sync.emit_local_op(
+                EntityType::Shelf,
+                shelf.id,
+                OpType::Create,
+                Some(shelf_op_fields(&shelf)),
+            )
+        })?;
         Ok(shelf)
     }
 
@@ -900,11 +959,30 @@ impl<'a> BookRepository<'a> {
 
     /// Delete a shelf by name.
     pub fn delete_shelf(&self, name: &str) -> Result<bool, DbError> {
-        let rows = self
-            .db
-            .conn
-            .execute("DELETE FROM shelves WHERE name = ?1", params![name])?;
-        Ok(rows > 0)
+        self.with_sync_txn(|sync| {
+            let id: Option<String> = self
+                .db
+                .conn
+                .query_row("SELECT id FROM shelves WHERE name = ?1", [name], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            let Some(id) = id else {
+                return Ok(false);
+            };
+            self.db
+                .conn
+                .execute("DELETE FROM shelves WHERE name = ?1", params![name])?;
+            let shelf_id =
+                Uuid::parse_str(&id).map_err(|e| DbError::InvalidOperation(e.to_string()))?;
+            sync.emit_local_op(
+                EntityType::Shelf,
+                shelf_id,
+                OpType::Delete,
+                Some(serde_json::json!({ "name": name })),
+            )?;
+            Ok(true)
+        })
     }
 
     /// Evaluate a smart filter and return matching books.
@@ -2160,6 +2238,55 @@ pub fn tag_op_fields(tag_name: &str, tag_type: TagType) -> serde_json::Value {
         "tag_name": tag_name,
         "tag_type": tag_type.as_str(),
     })
+}
+
+/// Builds the sync-op field payload for a book's author link (BookAuthor Create/Delete). The
+/// author is matched on the receiving device by role and exact name.
+pub fn author_op_fields(
+    author: &Author,
+    role: ContributorRole,
+    position: i32,
+) -> serde_json::Value {
+    serde_json::json!({
+        "name": author.name,
+        "sort_name": author.sort_name,
+        "role": role.as_str(),
+        "position": position,
+    })
+}
+
+/// Builds the sync-op field payload for a book identifier (BookIdentifier Create/Delete):
+/// `scheme` is `isbn` (a normalized ISBN) or `goodreads`.
+pub fn identifier_op_fields(scheme: &str, value: &str) -> serde_json::Value {
+    serde_json::json!({ "scheme": scheme, "value": value })
+}
+
+/// Builds the sync-op field payload for a shelf (Shelf Create/Update).
+pub fn shelf_op_fields(shelf: &Shelf) -> serde_json::Value {
+    serde_json::json!({
+        "name": shelf.name,
+        "is_smart": shelf.is_smart,
+        "smart_filter": shelf.smart_filter,
+    })
+}
+
+/// Builds the sync-op field payload for a book's shelf membership (ShelfBook Create/Delete).
+pub fn shelf_book_op_fields(shelf_name: &str) -> serde_json::Value {
+    serde_json::json!({ "shelf_name": shelf_name })
+}
+
+/// Emit an ISBN identifier op for `book_id`, if `isbn` is in normalized form (other stored
+/// values, from lenient older imports, aren't synced as identifiers).
+pub(crate) fn emit_isbn(sync: &SyncRepository, isbn: &str, book_id: &Uuid) -> Result<(), DbError> {
+    if toku_core::Isbn::parse(isbn).is_ok_and(|i| i.as_str() == isbn) {
+        sync.emit_local_op(
+            EntityType::BookIdentifier,
+            *book_id,
+            OpType::Create,
+            Some(identifier_op_fields("isbn", isbn)),
+        )?;
+    }
+    Ok(())
 }
 
 /// Build the denormalized search_text from book fields and author names.

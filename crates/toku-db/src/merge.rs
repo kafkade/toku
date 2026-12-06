@@ -1,24 +1,40 @@
-//! Entity-specific merge engine for applying remote sync ops to local state.
+//! Entity-specific merge engine for applying sync ops to local state (#284).
 //!
-//! Each entity type has its own merge strategy:
-//! - **Book** — Last-write-wins per field, using HLC for ordering
-//! - **Session** — Append-only (insert if new, never update/delete)
-//! - **Progress** — Monotonic (only accept higher values)
-//! - **Tag** — Apply add/remove in HLC order
-//! - **Note/Review** — Not yet implemented (no dedicated tables)
-//! - **Setting** — Not yet implemented (no syncable settings table)
+//! Merging is **order-independent**: applying the same ops in any order, with duplicates and
+//! retries, yields the same library. Every decision depends only on the set of ops seen, never
+//! on arrival order or on local state an op didn't write:
+//! - **Book fields** — last writer wins per field by [`Version`] (HLC, then op id). Every write
+//!   is kept as a revision with the revisions it was based on; concurrent writes that lost are
+//!   recorded in `sync_conflicts` for review. No status-transition checks on merge: the state
+//!   machine is enforced on the device that makes the change.
+//! - **Sessions** — created once; `finished_at`, `rating`, and `notes` are per-field registers.
+//!   Sessions are never deleted.
+//! - **Progress** — a log of entries (no "only higher values" filter); `session_id` is a
+//!   register (entries are relinked to the reading they belong to); deletes win.
+//! - **Tags** — membership is a register per (book, tag), so add/remove apply in version order;
+//!   the tag's spelling is a register too. A tag's identity is its type and ASCII-lowercased
+//!   name, exactly SQLite's `NOCASE`.
+//! - **Deletes** leave a tombstone: nothing deleted comes back, whatever arrives later. A book
+//!   delete hides the row (later field writes still apply to it, so both orders agree); a
+//!   progress delete removes it.
+//! - An op whose parent isn't here yet returns [`MergeOutcome::Deferred`]; the caller keeps it
+//!   and applies it when the parent arrives ([`crate::SyncRepository::apply_remote_op`]).
+//!
+//! Notes, reviews, and settings (not synced by the apps) keep their earlier rules, plus
+//! deferral of a missing parent.
 
 use rusqlite::{OptionalExtension, params};
 use toku_core::merge::{MergeConflict, MergeOutcome};
-use toku_core::sync::{EntityType, OpType, SyncOp};
+use toku_core::sync::{EntityType, HlcTimestamp, OpType, SyncOp};
 use uuid::Uuid;
 
+use crate::sync_state::{self, Version};
 use crate::{Database, DbError};
 
 /// Allowed book fields for sync updates. Used as a whitelist to prevent
 /// dynamic SQL injection — only these field names may appear in UPDATE
 /// statements.
-const BOOK_FIELDS: &[&str] = &[
+pub(crate) const BOOK_FIELDS: &[&str] = &[
     "title",
     "subtitle",
     "description",
@@ -33,8 +49,35 @@ const BOOK_FIELDS: &[&str] = &[
     "rating",
 ];
 
-/// Applies remote sync operations to the local database using
-/// entity-specific merge strategies.
+/// Book fields stored as integers (typed when a value is written back from text).
+/// Book fields that feed `search_text`.
+const SEARCHABLE_FIELDS: &[&str] = &["title", "subtitle", "description"];
+
+pub(crate) const BOOK_INTEGER_FIELDS: &[&str] = &["page_count", "duration_minutes", "rating"];
+
+/// Session fields that later ops can change.
+const SESSION_FIELDS: &[&str] = &["finished_at", "rating", "notes"];
+
+/// The key a deferred op waits on: `"<type>:<id>"`.
+pub(crate) fn entity_key(entity_type: &str, id: &str) -> String {
+    format!("{entity_type}:{id}")
+}
+
+/// A tag's identity for merging: its type and its name folded the way SQLite's `NOCASE` folds
+/// (ASCII only), matching `UNIQUE(name COLLATE NOCASE, tag_type)`.
+pub(crate) fn tag_key(tag_type: &str, name: &str) -> String {
+    format!("{tag_type}:{}", name.to_ascii_lowercase())
+}
+
+/// One synced write to a book field.
+#[derive(Debug, Clone)]
+pub(crate) struct Revision {
+    pub version: Version,
+    pub device_id: String,
+    pub value: Option<String>,
+}
+
+/// Applies sync operations to the local database using entity-specific merge strategies.
 pub struct MergeEngine<'a> {
     db: &'a Database,
 }
@@ -44,10 +87,12 @@ impl<'a> MergeEngine<'a> {
         Self { db }
     }
 
-    /// Apply a remote sync op to local state.
+    /// Apply a sync op to local state.
     ///
-    /// Each entity type uses a different merge strategy. The operation is
-    /// idempotent — applying the same op twice produces the same result.
+    /// Merging is order-independent and idempotent per op; an op whose parent is missing is
+    /// [`MergeOutcome::Deferred`]. Run it inside a transaction (see
+    /// [`crate::SyncRepository::apply_remote_op`], which also skips duplicates and replays
+    /// deferred ops).
     pub fn apply_op(&self, op: &SyncOp) -> Result<MergeOutcome, DbError> {
         match op.entity_type {
             EntityType::Book => self.merge_book(op),
@@ -63,8 +108,23 @@ impl<'a> MergeEngine<'a> {
         }
     }
 
+    fn exists(&self, entity_type: &str, id: &str) -> Result<bool, DbError> {
+        sync_state::entity_present(self.db, &entity_key(entity_type, id))
+    }
+
+    fn deferred(entity_type: &str, id: &str) -> MergeOutcome {
+        MergeOutcome::Deferred {
+            waiting_for: entity_key(entity_type, id),
+        }
+    }
+
+    /// The op's fields as an object, or `None`.
+    fn fields(op: &SyncOp) -> Option<&serde_json::Map<String, serde_json::Value>> {
+        op.fields.as_ref().and_then(|v| v.as_object())
+    }
+
     // -----------------------------------------------------------------------
-    // Book — Last-write-wins per field (HLC)
+    // Book — last writer wins per field, with revisions and conflicts
     // -----------------------------------------------------------------------
 
     fn merge_book(&self, op: &SyncOp) -> Result<MergeOutcome, DbError> {
@@ -77,53 +137,21 @@ impl<'a> MergeEngine<'a> {
 
     fn merge_book_create(&self, op: &SyncOp) -> Result<MergeOutcome, DbError> {
         let book_id = op.entity_id.to_string();
-        let hlc_str = op.hlc.to_canonical();
-
-        // Check if book already exists
-        let exists: bool = self.db.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM books WHERE id = ?1)",
-            params![book_id],
-            |row| row.get(0),
-        )?;
-
-        if exists {
-            // Book exists — treat as an update (field-level LWW)
-            return self.merge_book_update(op);
+        if self.exists("book", &book_id)? {
+            // Already here (for example the device's own create): field writes without a base.
+            return self.write_book_fields(op);
         }
-
-        let fields = match &op.fields {
-            Some(v) if v.is_object() => v,
-            _ => {
-                return Ok(MergeOutcome::Rejected {
-                    reason: "book create op missing fields".to_string(),
-                });
-            }
+        let Some(obj) = Self::fields(op) else {
+            return Ok(MergeOutcome::Rejected {
+                reason: "book create op missing fields".to_string(),
+            });
         };
-        let obj = fields.as_object().unwrap();
 
-        let title = obj
-            .get("title")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Untitled");
-        let subtitle = obj.get("subtitle").and_then(|v| v.as_str());
-        let description = obj.get("description").and_then(|v| v.as_str());
-        let page_count = obj.get("page_count").and_then(|v| v.as_i64());
-        let pub_date = obj.get("pub_date").and_then(|v| v.as_str());
-        let language = obj.get("language").and_then(|v| v.as_str());
-        let format = obj
-            .get("format")
-            .and_then(|v| v.as_str())
-            .unwrap_or("physical");
-        let duration_minutes = obj.get("duration_minutes").and_then(|v| v.as_i64());
-        let cover_hash = obj.get("cover_hash").and_then(|v| v.as_str());
-        let work_id = obj.get("work_id").and_then(|v| v.as_str());
-        let status = obj
-            .get("status")
-            .and_then(|v| v.as_str())
-            .unwrap_or("want-to-read");
-        let rating = obj.get("rating").and_then(|v| v.as_i64());
-        let now = op.created_at.to_rfc3339();
-
+        let text = |k: &str| obj.get(k).and_then(|v| v.as_str());
+        let int = |k: &str| obj.get(k).and_then(|v| v.as_i64());
+        let created_at = text("created_at")
+            .map(str::to_string)
+            .unwrap_or_else(|| op.created_at.to_rfc3339());
         self.db.conn.execute(
             "INSERT INTO books (id, title, subtitle, description, page_count, pub_date,
              language, format, duration_minutes, cover_hash, work_id, status, rating,
@@ -131,424 +159,614 @@ impl<'a> MergeEngine<'a> {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 book_id,
-                title,
-                subtitle,
-                description,
-                page_count,
-                pub_date,
-                language,
-                format,
-                duration_minutes,
-                cover_hash,
-                work_id,
-                status,
-                rating,
-                now,
-                now,
+                text("title").unwrap_or("Untitled"),
+                text("subtitle"),
+                text("description"),
+                int("page_count"),
+                text("pub_date"),
+                text("language"),
+                text("format").unwrap_or("physical"),
+                int("duration_minutes"),
+                text("cover_hash"),
+                text("work_id"),
+                text("status").unwrap_or("want-to-read"),
+                int("rating"),
+                created_at,
+                op.created_at.to_rfc3339(),
             ],
         )?;
-
-        // Record provenance for each field
-        for field_name in BOOK_FIELDS {
-            if obj.contains_key(*field_name) {
-                self.upsert_provenance(&book_id, field_name, &hlc_str)?;
+        for field in BOOK_FIELDS {
+            if let Some(value) = obj.get(*field) {
+                self.add_revision(&book_id, field, op, value_to_sql(value), &[])?;
+                self.upsert_provenance(&book_id, field, &op.hlc.to_canonical())?;
             }
         }
-
+        self.refresh_search_text(&op.entity_id)?;
+        // Deleted before it arrived: it arrives deleted.
+        if let Some((version, device)) = sync_state::tombstone(self.db, "book", &book_id)? {
+            self.mark_book_deleted(&book_id, &version, &device)?;
+        }
         Ok(MergeOutcome::Applied)
     }
 
     fn merge_book_update(&self, op: &SyncOp) -> Result<MergeOutcome, DbError> {
+        if !self.exists("book", &op.entity_id.to_string())? {
+            return Ok(Self::deferred("book", &op.entity_id.to_string()));
+        }
+        if Self::fields(op).is_none() {
+            return Ok(MergeOutcome::Skipped {
+                reason: "update op has no fields",
+            });
+        }
+        self.write_book_fields(op)
+    }
+
+    /// Record the op's field writes as revisions; write each field whose winner it is; refresh
+    /// that field's conflicts. Applies to a deleted book too (hidden), so orders agree.
+    fn write_book_fields(&self, op: &SyncOp) -> Result<MergeOutcome, DbError> {
         let book_id = op.entity_id.to_string();
-        let hlc_str = op.hlc.to_canonical();
-
-        // Check book exists
-        let exists: bool = self.db.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM books WHERE id = ?1)",
-            params![book_id],
-            |row| row.get(0),
-        )?;
-        if !exists {
+        let Some(obj) = Self::fields(op) else {
             return Ok(MergeOutcome::Skipped {
-                reason: "book not found",
+                reason: "update op has no fields",
             });
-        }
-
-        // Check if book is soft-deleted
-        let deleted: bool = self.db.conn.query_row(
-            "SELECT deleted_at IS NOT NULL FROM books WHERE id = ?1",
-            params![book_id],
-            |row| row.get(0),
-        )?;
-        if deleted {
-            return Ok(MergeOutcome::Skipped {
-                reason: "book is deleted",
-            });
-        }
-
-        let fields = match &op.fields {
-            Some(v) if v.is_object() => v,
-            _ => {
-                return Ok(MergeOutcome::Skipped {
-                    reason: "update op has no fields",
-                });
-            }
         };
-        let obj = fields.as_object().unwrap();
-        let now = chrono::Utc::now().to_rfc3339();
-        let mut applied_any = false;
-
-        for (field_name, value) in obj {
-            if !BOOK_FIELDS.contains(&field_name.as_str()) {
+        let bases = obj.get("_base").and_then(|b| b.as_object());
+        let mut won_any = false;
+        let mut searchable = false;
+        let mut conflicts = Vec::new();
+        for (field, value) in obj {
+            let field = field.as_str();
+            if !BOOK_FIELDS.contains(&field) {
                 continue;
             }
-
-            // Check sync_hlc in provenance — only apply if incoming is newer
-            let local_hlc: Option<String> = self
-                .db
-                .conn
-                .query_row(
-                    "SELECT sync_hlc FROM metadata_provenance
-                     WHERE book_id = ?1 AND field_name = ?2",
-                    params![book_id, field_name],
-                    |row| row.get(0),
-                )
-                .optional()?
-                .flatten();
-
-            if let Some(ref local) = local_hlc
-                && hlc_str <= *local
-            {
-                continue; // Local is newer or equal — skip this field
+            let field_bases: Vec<String> = bases
+                .and_then(|b| b.get(field))
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.add_revision(&book_id, field, op, value_to_sql(value), &field_bases)?;
+            let winner = self.field_winner(&book_id, field)?;
+            if winner.as_ref().map(|w| w.version.op_id) == Some(op.op_id) {
+                // field is whitelist-validated above.
+                self.db.conn.execute(
+                    &format!("UPDATE books SET {field} = ?1 WHERE id = ?2"),
+                    params![value_to_sql(value), book_id],
+                )?;
+                self.upsert_provenance(&book_id, field, &op.hlc.to_canonical())?;
+                won_any = true;
+                searchable |= SEARCHABLE_FIELDS.contains(&field);
             }
-
-            if field_name == "status"
-                && let Some(new_status_str) = value.as_str()
-            {
-                let outcome = self.validate_status_transition(&book_id, new_status_str)?;
-                if let Some(rejection) = outcome {
-                    return Ok(MergeOutcome::Rejected { reason: rejection });
-                }
-            }
-
-            // Apply the field update (field_name is whitelist-validated above)
-            let sql = format!("UPDATE books SET {field_name} = ?1, updated_at = ?2 WHERE id = ?3");
-            self.db
-                .conn
-                .execute(&sql, params![value_to_sql(value), now, book_id])?;
-
-            self.upsert_provenance(&book_id, field_name, &hlc_str)?;
-            applied_any = true;
+            conflicts.extend(self.refresh_conflicts(&book_id, field)?);
         }
-
-        if applied_any {
-            Ok(MergeOutcome::Applied)
-        } else {
-            Ok(MergeOutcome::Skipped {
-                reason: "all fields are up to date",
-            })
+        if searchable {
+            self.refresh_search_text(&op.entity_id)?;
         }
+        self.touch_book(&book_id, &op.hlc)?;
+        Ok(match (won_any, conflicts.is_empty()) {
+            (true, true) => MergeOutcome::Applied,
+            (true, false) => MergeOutcome::AppliedWithConflicts(conflicts),
+            (false, true) => MergeOutcome::Skipped {
+                reason: "a newer write holds these fields",
+            },
+            (false, false) => MergeOutcome::SkippedWithConflicts(conflicts),
+        })
     }
 
     fn merge_book_delete(&self, op: &SyncOp) -> Result<MergeOutcome, DbError> {
         let book_id = op.entity_id.to_string();
-        let hlc_str = op.hlc.to_canonical();
-        let device_id = op.device_id.to_string();
-
-        let count = self.db.conn.execute(
-            "UPDATE books SET deleted_at = ?1, deleted_by_device = ?2 WHERE id = ?3 AND deleted_at IS NULL",
-            params![hlc_str, device_id, book_id],
+        let (version, device) = sync_state::record_tombstone(
+            self.db,
+            "book",
+            &book_id,
+            &Version::of(op),
+            &op.device_id,
         )?;
-
-        if count > 0 {
-            Ok(MergeOutcome::Applied)
-        } else {
-            Ok(MergeOutcome::Skipped {
-                reason: "book not found or already deleted",
-            })
+        if self.exists("book", &book_id)? {
+            self.mark_book_deleted(&book_id, &version, &device)?;
         }
+        Ok(MergeOutcome::Applied)
     }
 
-    /// Validate that a status transition is legal. Returns `Some(reason)` if
-    /// the transition should be rejected, or `None` if it's valid.
-    fn validate_status_transition(
+    /// Hide a book with its winning delete's time and device.
+    fn mark_book_deleted(
         &self,
         book_id: &str,
-        new_status_str: &str,
-    ) -> Result<Option<String>, DbError> {
-        use toku_core::ReadingStatus;
-
-        let current_str: String = self.db.conn.query_row(
-            "SELECT status FROM books WHERE id = ?1",
-            params![book_id],
-            |row| row.get(0),
+        version: &Version,
+        device: &str,
+    ) -> Result<(), DbError> {
+        self.db.conn.execute(
+            "UPDATE books SET deleted_at = ?1, deleted_by_device = ?2 WHERE id = ?3",
+            params![version.hlc.physical.to_rfc3339(), device, book_id],
         )?;
+        Ok(())
+    }
 
-        let current: ReadingStatus = current_str
-            .parse()
-            .map_err(|e| DbError::InvalidOperation(format!("invalid current status: {e}")))?;
-        let target: ReadingStatus = match new_status_str.parse() {
-            Ok(s) => s,
-            Err(e) => {
-                return Ok(Some(format!(
-                    "invalid target status '{new_status_str}': {e}"
-                )));
+    /// Search matches what the book shows, on every device.
+    fn refresh_search_text(&self, book_id: &Uuid) -> Result<(), DbError> {
+        crate::BookRepository::new(self.db).update_search_text(book_id)
+    }
+
+    /// `updated_at` is local bookkeeping: the latest op time processed for the book.
+    fn touch_book(&self, book_id: &str, hlc: &HlcTimestamp) -> Result<(), DbError> {
+        self.db.conn.execute(
+            "UPDATE books SET updated_at = MAX(updated_at, ?1) WHERE id = ?2",
+            params![hlc.physical.to_rfc3339(), book_id],
+        )?;
+        Ok(())
+    }
+
+    fn add_revision(
+        &self,
+        book_id: &str,
+        field: &str,
+        op: &SyncOp,
+        value: Option<String>,
+        bases: &[String],
+    ) -> Result<(), DbError> {
+        self.db.conn.execute(
+            "INSERT OR IGNORE INTO sync_field_revisions
+             (entity_type, entity_id, field_name, op_id, hlc, device_id, value)
+             VALUES ('book', ?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                book_id,
+                field,
+                op.op_id.to_string(),
+                op.hlc.to_canonical(),
+                op.device_id.to_string(),
+                value
+            ],
+        )?;
+        for base in bases {
+            self.db.conn.execute(
+                "INSERT OR IGNORE INTO sync_field_bases
+                 (entity_type, entity_id, field_name, op_id, base_op_id)
+                 VALUES ('book', ?1, ?2, ?3, ?4)",
+                params![book_id, field, op.op_id.to_string(), base],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Every revision of a book field.
+    pub(crate) fn revisions(&self, book_id: &str, field: &str) -> Result<Vec<Revision>, DbError> {
+        let mut stmt = self.db.conn.prepare(
+            "SELECT op_id, hlc, device_id, value FROM sync_field_revisions
+             WHERE entity_type = 'book' AND entity_id = ?1 AND field_name = ?2",
+        )?;
+        let rows = stmt.query_map(params![book_id, field], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (op_id, hlc, device_id, value) = row?;
+            if let Some(version) = Version::decode(&format!("{hlc} {op_id}")) {
+                out.push(Revision {
+                    version,
+                    device_id,
+                    value,
+                });
             }
+        }
+        Ok(out)
+    }
+
+    /// The winning revision of a book field (greatest version).
+    pub(crate) fn field_winner(
+        &self,
+        book_id: &str,
+        field: &str,
+    ) -> Result<Option<Revision>, DbError> {
+        Ok(self
+            .revisions(book_id, field)?
+            .into_iter()
+            .max_by(|a, b| a.version.cmp(&b.version)))
+    }
+
+    /// The op ids named as a base by any revision of the field.
+    fn bases(&self, book_id: &str, field: &str) -> Result<Vec<String>, DbError> {
+        let mut stmt = self.db.conn.prepare(
+            "SELECT DISTINCT base_op_id FROM sync_field_bases
+             WHERE entity_type = 'book' AND entity_id = ?1 AND field_name = ?2",
+        )?;
+        let rows = stmt.query_map(params![book_id, field], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Revisions no other revision is based on: the winner and the concurrent writes it beat.
+    pub(crate) fn heads(&self, book_id: &str, field: &str) -> Result<Vec<Revision>, DbError> {
+        let bases = self.bases(book_id, field)?;
+        Ok(self
+            .revisions(book_id, field)?
+            .into_iter()
+            .filter(|r| !bases.contains(&r.version.op_id.to_string()))
+            .collect())
+    }
+
+    /// Re-derive the review rows of a book field from its revisions: one per head other than
+    /// the winner whose value differs from it (`local_*` = the winner, `remote_*` = the other
+    /// write). None while a revision names a base that hasn't arrived (the history is
+    /// incomplete, so what looks concurrent may not be). Returns the rows added.
+    fn refresh_conflicts(&self, book_id: &str, field: &str) -> Result<Vec<MergeConflict>, DbError> {
+        let revisions = self.revisions(book_id, field)?;
+        let known: Vec<String> = revisions
+            .iter()
+            .map(|r| r.version.op_id.to_string())
+            .collect();
+        let bases = self.bases(book_id, field)?;
+        let complete = bases.iter().all(|b| known.contains(b));
+        let winner = revisions.iter().max_by(|a, b| a.version.cmp(&b.version));
+        let losers: Vec<&Revision> = match winner {
+            Some(winner) if complete => revisions
+                .iter()
+                .filter(|r| {
+                    r.version != winner.version
+                        && !bases.contains(&r.version.op_id.to_string())
+                        && r.value != winner.value
+                })
+                .collect(),
+            _ => Vec::new(),
         };
 
-        if current == target {
-            return Ok(None); // Same status — no transition needed
+        // Drop rows that are no longer derived. A row whose winner changed is replaced (a new
+        // id), so a choice made on what the row showed before can't apply to the new pair.
+        let keep: Vec<String> = losers.iter().map(|r| r.version.op_id.to_string()).collect();
+        let winner_op = winner.map(|w| w.version.op_id.to_string());
+        let mut stmt = self.db.conn.prepare(
+            "SELECT id, loser_op_id, winner_op_id FROM sync_conflicts
+             WHERE entity_type = 'book' AND entity_id = ?1 AND field_name = ?2 AND resolved = 0",
+        )?;
+        let existing: Vec<(String, Option<String>, Option<String>)> = stmt
+            .query_map(params![book_id, field], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        for (id, loser, winner_id) in &existing {
+            if loser.as_ref().is_none_or(|l| !keep.contains(l)) || *winner_id != winner_op {
+                self.db
+                    .conn
+                    .execute("DELETE FROM sync_conflicts WHERE id = ?1", [id])?;
+            }
         }
-
-        if current.can_transition_to(&target) {
-            Ok(None)
-        } else {
-            Ok(Some(format!(
-                "invalid transition from {current} to {target}"
-            )))
+        let Some(winner) = winner.filter(|_| complete) else {
+            return Ok(Vec::new());
+        };
+        let entity_id = Uuid::parse_str(book_id)
+            .map_err(|e| DbError::InvalidOperation(format!("bad book id {book_id}: {e}")))?;
+        let mut added = Vec::new();
+        for loser in losers {
+            let inserted = self.db.conn.execute(
+                "INSERT OR IGNORE INTO sync_conflicts
+                 (id, entity_type, entity_id, field_name, local_value, remote_value,
+                  local_hlc, remote_hlc, resolved, created_at, loser_op_id, winner_op_id)
+                 VALUES (?1, 'book', ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10)",
+                params![
+                    Uuid::now_v7().to_string(),
+                    book_id,
+                    field,
+                    winner.value,
+                    loser.value,
+                    winner.version.hlc.to_canonical(),
+                    loser.version.hlc.to_canonical(),
+                    loser.version.hlc.physical.to_rfc3339(),
+                    loser.version.op_id.to_string(),
+                    winner.version.op_id.to_string(),
+                ],
+            )?;
+            if inserted > 0 {
+                added.push(MergeConflict {
+                    entity_type: EntityType::Book,
+                    entity_id,
+                    field_name: field.to_string(),
+                    local_value: winner.value.clone(),
+                    remote_value: loser.value.clone(),
+                    local_hlc: winner.version.hlc.to_canonical(),
+                    remote_hlc: loser.version.hlc.to_canonical(),
+                });
+            }
         }
+        Ok(added)
     }
 
     // -----------------------------------------------------------------------
-    // Session — Append-only
+    // Session — created once; finish fields are registers; never deleted
     // -----------------------------------------------------------------------
 
     fn merge_session(&self, op: &SyncOp) -> Result<MergeOutcome, DbError> {
         match op.op_type {
             OpType::Create => self.merge_session_create(op),
-            OpType::Update | OpType::Delete => Ok(MergeOutcome::Skipped {
-                reason: "sessions are append-only",
+            OpType::Update => self.merge_session_update(op),
+            OpType::Delete => Ok(MergeOutcome::Skipped {
+                reason: "sessions are never deleted",
             }),
         }
     }
 
     fn merge_session_create(&self, op: &SyncOp) -> Result<MergeOutcome, DbError> {
         let session_id = op.entity_id.to_string();
-
-        let fields = match &op.fields {
-            Some(v) if v.is_object() => v,
-            _ => {
-                return Ok(MergeOutcome::Rejected {
-                    reason: "session create op missing fields".to_string(),
-                });
-            }
+        let Some(obj) = Self::fields(op) else {
+            return Ok(MergeOutcome::Rejected {
+                reason: "session create op missing fields".to_string(),
+            });
         };
-        let obj = fields.as_object().unwrap();
-
+        if self.exists("session", &session_id)? {
+            return self.write_session_fields(op, obj);
+        }
         let book_id = obj
             .get("book_id")
             .and_then(|v| v.as_str())
             .ok_or_else(|| DbError::InvalidOperation("session missing book_id".to_string()))?;
+        if !self.exists("book", book_id)? {
+            return Ok(Self::deferred("book", book_id));
+        }
         let started_at = obj
             .get("started_at")
             .and_then(|v| v.as_str())
             .ok_or_else(|| DbError::InvalidOperation("session missing started_at".to_string()))?;
-        let finished_at = obj.get("finished_at").and_then(|v| v.as_str());
-        let start_page = obj.get("start_page").and_then(|v| v.as_i64());
-        let end_page = obj.get("end_page").and_then(|v| v.as_i64());
-        let rating = obj.get("rating").and_then(|v| v.as_i64());
-        let notes = obj.get("notes").and_then(|v| v.as_str());
-        let now = op.created_at.to_rfc3339();
-
-        let count = self.db.conn.execute(
-            "INSERT OR IGNORE INTO reading_sessions
+        let created_at = obj
+            .get("created_at")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| op.created_at.to_rfc3339());
+        self.db.conn.execute(
+            "INSERT INTO reading_sessions
              (id, book_id, started_at, finished_at, start_page, end_page, rating, notes, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 session_id,
                 book_id,
                 started_at,
-                finished_at,
-                start_page,
-                end_page,
-                rating,
-                notes,
-                now,
+                obj.get("finished_at").and_then(|v| v.as_str()),
+                obj.get("start_page").and_then(|v| v.as_i64()),
+                obj.get("end_page").and_then(|v| v.as_i64()),
+                obj.get("rating").and_then(|v| v.as_i64()),
+                obj.get("notes").and_then(|v| v.as_str()),
+                created_at,
             ],
         )?;
+        let version = Version::of(op);
+        for field in SESSION_FIELDS {
+            if obj.contains_key(*field) {
+                sync_state::advance_register(
+                    self.db,
+                    "session",
+                    &session_id,
+                    field,
+                    &version,
+                    &op.device_id,
+                )?;
+            }
+        }
+        Ok(MergeOutcome::Applied)
+    }
 
-        if count > 0 {
-            Ok(MergeOutcome::Applied)
-        } else {
-            Ok(MergeOutcome::Skipped {
-                reason: "session already exists",
-            })
+    fn merge_session_update(&self, op: &SyncOp) -> Result<MergeOutcome, DbError> {
+        let session_id = op.entity_id.to_string();
+        if !self.exists("session", &session_id)? {
+            return Ok(Self::deferred("session", &session_id));
+        }
+        match Self::fields(op) {
+            Some(obj) => self.write_session_fields(op, obj),
+            None => Ok(MergeOutcome::Skipped {
+                reason: "update op has no fields",
+            }),
         }
     }
 
+    /// Write each changeable session field the op is the newest writer of.
+    fn write_session_fields(
+        &self,
+        op: &SyncOp,
+        obj: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<MergeOutcome, DbError> {
+        let session_id = op.entity_id.to_string();
+        let version = Version::of(op);
+        let mut applied = false;
+        for field in SESSION_FIELDS {
+            let Some(value) = obj.get(*field) else {
+                continue;
+            };
+            if sync_state::advance_register(
+                self.db,
+                "session",
+                &session_id,
+                field,
+                &version,
+                &op.device_id,
+            )? {
+                // field comes from SESSION_FIELDS.
+                self.db.conn.execute(
+                    &format!("UPDATE reading_sessions SET {field} = ?1 WHERE id = ?2"),
+                    params![value_to_sql(value), session_id],
+                )?;
+                applied = true;
+            }
+        }
+        Ok(if applied {
+            MergeOutcome::Applied
+        } else {
+            MergeOutcome::Skipped {
+                reason: "a newer write holds these fields",
+            }
+        })
+    }
+
     // -----------------------------------------------------------------------
-    // Progress — Monotonic (never decrease)
+    // Progress — a log of entries; the reading link is a register; deletes win
     // -----------------------------------------------------------------------
 
     fn merge_progress(&self, op: &SyncOp) -> Result<MergeOutcome, DbError> {
+        let progress_id = op.entity_id.to_string();
+        if op.op_type == OpType::Delete {
+            return self.merge_progress_delete(op);
+        }
+        if sync_state::tombstone(self.db, "progress", &progress_id)?.is_some() {
+            return Ok(MergeOutcome::Skipped {
+                reason: "progress entry was deleted",
+            });
+        }
         match op.op_type {
             OpType::Create => self.merge_progress_create(op),
-            OpType::Update | OpType::Delete => Ok(MergeOutcome::Skipped {
-                reason: "progress entries are immutable",
-            }),
+            _ => self.merge_progress_update(op),
         }
     }
 
     fn merge_progress_create(&self, op: &SyncOp) -> Result<MergeOutcome, DbError> {
         let progress_id = op.entity_id.to_string();
-
-        let fields = match &op.fields {
-            Some(v) if v.is_object() => v,
-            _ => {
-                return Ok(MergeOutcome::Rejected {
-                    reason: "progress create op missing fields".to_string(),
-                });
-            }
+        let Some(obj) = Self::fields(op) else {
+            return Ok(MergeOutcome::Rejected {
+                reason: "progress create op missing fields".to_string(),
+            });
         };
-        let obj = fields.as_object().unwrap();
-
+        if self.exists("progress", &progress_id)? {
+            return self.write_progress_link(op, obj);
+        }
         let book_id = obj
             .get("book_id")
             .and_then(|v| v.as_str())
             .ok_or_else(|| DbError::InvalidOperation("progress missing book_id".to_string()))?;
-        let progress_type = obj
-            .get("progress_type")
-            .and_then(|v| v.as_str())
-            .unwrap_or("page");
+        if !self.exists("book", book_id)? {
+            return Ok(Self::deferred("book", book_id));
+        }
+        let session_id = obj.get("session_id").and_then(|v| v.as_str());
+        if let Some(session_id) = session_id
+            && !self.exists("session", session_id)?
+        {
+            return Ok(Self::deferred("session", session_id));
+        }
         let value = obj
             .get("value")
             .and_then(|v| v.as_i64())
             .ok_or_else(|| DbError::InvalidOperation("progress missing value".to_string()))?;
-        let session_id = obj.get("session_id").and_then(|v| v.as_str());
-        let note = obj.get("note").and_then(|v| v.as_str());
         let logged_at = obj
             .get("logged_at")
             .and_then(|v| v.as_str())
             .ok_or_else(|| DbError::InvalidOperation("progress missing logged_at".to_string()))?;
-        let now = op.created_at.to_rfc3339();
-
-        // Check monotonic constraint: only insert if value > current max for
-        // this book and progress_type
-        let current_max: Option<i64> = self
-            .db
-            .conn
-            .query_row(
-                "SELECT MAX(value) FROM reading_progress
-                 WHERE book_id = ?1 AND progress_type = ?2",
-                params![book_id, progress_type],
-                |row| row.get(0),
-            )
-            .optional()?
-            .flatten();
-
-        if let Some(max) = current_max
-            && value <= max
-        {
-            return Ok(MergeOutcome::Skipped {
-                reason: "progress value not higher than current",
-            });
-        }
-
-        // Also skip if this exact progress_id already exists
-        let count = self.db.conn.execute(
-            "INSERT OR IGNORE INTO reading_progress
+        let created_at = obj
+            .get("created_at")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| op.created_at.to_rfc3339());
+        self.db.conn.execute(
+            "INSERT INTO reading_progress
              (id, book_id, session_id, progress_type, value, note, logged_at, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 progress_id,
                 book_id,
                 session_id,
-                progress_type,
+                obj.get("progress_type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("page"),
                 value,
-                note,
+                obj.get("note").and_then(|v| v.as_str()),
                 logged_at,
-                now,
+                created_at,
             ],
         )?;
-
-        if count > 0 {
-            Ok(MergeOutcome::Applied)
-        } else {
-            Ok(MergeOutcome::Skipped {
-                reason: "progress entry already exists",
-            })
-        }
+        sync_state::advance_register(
+            self.db,
+            "progress",
+            &progress_id,
+            "session_id",
+            &Version::of(op),
+            &op.device_id,
+        )?;
+        Ok(MergeOutcome::Applied)
     }
 
-    // -----------------------------------------------------------------------
-    // Tag — Apply add/remove ops
-    // -----------------------------------------------------------------------
-
-    fn merge_tag(&self, op: &SyncOp) -> Result<MergeOutcome, DbError> {
-        match op.op_type {
-            OpType::Create => self.merge_tag_create(op),
-            OpType::Delete => self.merge_tag_delete(op),
-            OpType::Update => Ok(MergeOutcome::Skipped {
-                reason: "tag update not supported",
+    /// An entry relinked to the reading it belongs to.
+    fn merge_progress_update(&self, op: &SyncOp) -> Result<MergeOutcome, DbError> {
+        let progress_id = op.entity_id.to_string();
+        if !self.exists("progress", &progress_id)? {
+            return Ok(Self::deferred("progress", &progress_id));
+        }
+        match Self::fields(op) {
+            Some(obj) if obj.contains_key("session_id") => self.write_progress_link(op, obj),
+            _ => Ok(MergeOutcome::Skipped {
+                reason: "progress update has no session_id",
             }),
         }
     }
 
-    fn merge_tag_create(&self, op: &SyncOp) -> Result<MergeOutcome, DbError> {
-        let book_id = op.entity_id.to_string();
-
-        let fields = match &op.fields {
-            Some(v) if v.is_object() => v,
-            _ => {
-                return Ok(MergeOutcome::Rejected {
-                    reason: "tag create op missing fields".to_string(),
-                });
-            }
-        };
-        let obj = fields.as_object().unwrap();
-
-        let tag_name = obj
-            .get("tag_name")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| DbError::InvalidOperation("tag op missing tag_name".to_string()))?;
-        let tag_type = obj
-            .get("tag_type")
-            .and_then(|v| v.as_str())
-            .unwrap_or("general");
-        let now = chrono::Utc::now().to_rfc3339();
-
-        // Ensure tag exists (tags table has tag_type column since V9)
-        let tag_id = Uuid::now_v7().to_string();
-        self.db.conn.execute(
-            "INSERT OR IGNORE INTO tags (id, name, tag_type, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![tag_id, tag_name, tag_type, now],
-        )?;
-
-        // Get the actual tag_id (may differ if tag already existed)
-        let actual_tag_id: String = self.db.conn.query_row(
-            "SELECT id FROM tags WHERE name = ?1 COLLATE NOCASE AND tag_type = ?2",
-            params![tag_name, tag_type],
-            |row| row.get(0),
-        )?;
-
-        // Add tag to book
-        let count = self.db.conn.execute(
-            "INSERT OR IGNORE INTO book_tags (book_id, tag_id) VALUES (?1, ?2)",
-            params![book_id, actual_tag_id],
-        )?;
-
-        if count > 0 {
-            Ok(MergeOutcome::Applied)
-        } else {
-            Ok(MergeOutcome::Skipped {
-                reason: "tag already on book",
-            })
+    fn write_progress_link(
+        &self,
+        op: &SyncOp,
+        obj: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<MergeOutcome, DbError> {
+        let progress_id = op.entity_id.to_string();
+        let session_id = obj.get("session_id").and_then(|v| v.as_str());
+        if let Some(session_id) = session_id
+            && !self.exists("session", session_id)?
+        {
+            return Ok(Self::deferred("session", session_id));
         }
+        if sync_state::advance_register(
+            self.db,
+            "progress",
+            &progress_id,
+            "session_id",
+            &Version::of(op),
+            &op.device_id,
+        )? {
+            self.db.conn.execute(
+                "UPDATE reading_progress SET session_id = ?1 WHERE id = ?2",
+                params![session_id, progress_id],
+            )?;
+            return Ok(MergeOutcome::Applied);
+        }
+        Ok(MergeOutcome::Skipped {
+            reason: "a newer write holds the reading link",
+        })
     }
 
-    fn merge_tag_delete(&self, op: &SyncOp) -> Result<MergeOutcome, DbError> {
+    /// A deleted entry is gone for good: the row, its registers, and any op still waiting to
+    /// change it.
+    fn merge_progress_delete(&self, op: &SyncOp) -> Result<MergeOutcome, DbError> {
+        let progress_id = op.entity_id.to_string();
+        sync_state::record_tombstone(
+            self.db,
+            "progress",
+            &progress_id,
+            &Version::of(op),
+            &op.device_id,
+        )?;
+        self.db
+            .conn
+            .execute("DELETE FROM reading_progress WHERE id = ?1", [&progress_id])?;
+        sync_state::clear_registers(self.db, "progress", &progress_id)?;
+        self.db.conn.execute(
+            "UPDATE sync_ops SET waiting_for = NULL, applied_at = ?1
+             WHERE entity_type = 'progress' AND entity_id = ?2 AND waiting_for IS NOT NULL",
+            params![chrono::Utc::now().to_rfc3339(), progress_id],
+        )?;
+        Ok(MergeOutcome::Applied)
+    }
+
+    // -----------------------------------------------------------------------
+    // Tag — membership and spelling are registers
+    // -----------------------------------------------------------------------
+
+    fn merge_tag(&self, op: &SyncOp) -> Result<MergeOutcome, DbError> {
+        if op.op_type == OpType::Update {
+            return Ok(MergeOutcome::Skipped {
+                reason: "tag update not supported",
+            });
+        }
         let book_id = op.entity_id.to_string();
-
-        let fields = match &op.fields {
-            Some(v) if v.is_object() => v,
-            _ => {
-                return Ok(MergeOutcome::Rejected {
-                    reason: "tag delete op missing fields".to_string(),
-                });
-            }
+        let Some(obj) = Self::fields(op) else {
+            return Ok(MergeOutcome::Rejected {
+                reason: "tag op missing fields".to_string(),
+            });
         };
-        let obj = fields.as_object().unwrap();
-
         let tag_name = obj
             .get("tag_name")
             .and_then(|v| v.as_str())
@@ -557,36 +775,92 @@ impl<'a> MergeEngine<'a> {
             .get("tag_type")
             .and_then(|v| v.as_str())
             .unwrap_or("general");
+        if !self.exists("book", &book_id)? {
+            return Ok(Self::deferred("book", &book_id));
+        }
+        let version = Version::of(op);
+        let key = tag_key(tag_type, tag_name);
+        // Only an add names the tag; a removal neither creates it nor changes its spelling.
+        let tag_id = match op.op_type {
+            OpType::Create => Some(self.ensure_tag(tag_name, tag_type, &key, &version, op)?),
+            _ => None,
+        };
 
-        // Find tag_id by name and type
-        let tag_id: Option<String> = self
+        if !sync_state::advance_register(
+            self.db,
+            "book_tag",
+            &book_id,
+            &key,
+            &version,
+            &op.device_id,
+        )? {
+            return Ok(MergeOutcome::Skipped {
+                reason: "a newer write holds this tag",
+            });
+        }
+        if let Some(tag_id) = tag_id {
+            self.db.conn.execute(
+                "INSERT OR IGNORE INTO book_tags (book_id, tag_id) VALUES (?1, ?2)",
+                params![book_id, tag_id],
+            )?;
+        } else {
+            self.db.conn.execute(
+                "DELETE FROM book_tags WHERE book_id = ?1 AND tag_id IN
+                 (SELECT id FROM tags WHERE name = ?2 COLLATE NOCASE AND tag_type = ?3)",
+                params![book_id, tag_name, tag_type],
+            )?;
+        }
+        Ok(MergeOutcome::Applied)
+    }
+
+    /// The tag's row, created if missing. Every add is a spelling candidate (the newest one's
+    /// spelling is shown); the tag dates from the earliest add, on every device (a tag the user
+    /// just created here takes its add's time).
+    fn ensure_tag(
+        &self,
+        name: &str,
+        tag_type: &str,
+        key: &str,
+        version: &Version,
+        op: &SyncOp,
+    ) -> Result<String, DbError> {
+        let op_time = op.hlc.physical.to_rfc3339();
+        let existing: Option<String> = self
             .db
             .conn
             .query_row(
                 "SELECT id FROM tags WHERE name = ?1 COLLATE NOCASE AND tag_type = ?2",
-                params![tag_name, tag_type],
+                params![name, tag_type],
                 |row| row.get(0),
             )
             .optional()?;
-
-        let Some(tag_id) = tag_id else {
-            return Ok(MergeOutcome::Skipped {
-                reason: "tag not found",
-            });
+        let first_add = sync_state::register(self.db, "tag", key, "name")?.is_none();
+        let tag_id = match existing {
+            Some(id) => {
+                let sql = if first_add {
+                    "UPDATE tags SET created_at = ?1 WHERE id = ?2"
+                } else {
+                    "UPDATE tags SET created_at = MIN(created_at, ?1) WHERE id = ?2"
+                };
+                self.db.conn.execute(sql, params![op_time, id])?;
+                id
+            }
+            None => {
+                let id = Uuid::now_v7().to_string();
+                self.db.conn.execute(
+                    "INSERT INTO tags (id, name, tag_type, created_at) VALUES (?1, ?2, ?3, ?4)",
+                    params![id, name, tag_type, op_time],
+                )?;
+                id
+            }
         };
-
-        let count = self.db.conn.execute(
-            "DELETE FROM book_tags WHERE book_id = ?1 AND tag_id = ?2",
-            params![book_id, tag_id],
-        )?;
-
-        if count > 0 {
-            Ok(MergeOutcome::Applied)
-        } else {
-            Ok(MergeOutcome::Skipped {
-                reason: "tag was not on book",
-            })
+        if sync_state::advance_register(self.db, "tag", key, "name", version, &op.device_id)? {
+            self.db.conn.execute(
+                "UPDATE tags SET name = ?1 WHERE id = ?2",
+                params![name, tag_id],
+            )?;
         }
+        Ok(tag_id)
     }
 
     // -----------------------------------------------------------------------
@@ -627,6 +901,9 @@ impl<'a> MergeEngine<'a> {
             .get("book_id")
             .and_then(|v| v.as_str())
             .ok_or_else(|| DbError::InvalidOperation("note missing book_id".to_string()))?;
+        if !self.exists("book", book_id)? {
+            return Ok(Self::deferred("book", book_id));
+        }
         let content = obj.get("content").and_then(|v| v.as_str()).unwrap_or("");
         let now = op.created_at.to_rfc3339();
 
@@ -656,9 +933,7 @@ impl<'a> MergeEngine<'a> {
             .optional()?;
 
         let Some((local_content, deleted)) = row else {
-            return Ok(MergeOutcome::Skipped {
-                reason: "note not found",
-            });
+            return Ok(Self::deferred("note", &note_id));
         };
         if deleted {
             return Ok(MergeOutcome::Skipped {
@@ -786,6 +1061,9 @@ impl<'a> MergeEngine<'a> {
             .get("book_id")
             .and_then(|v| v.as_str())
             .ok_or_else(|| DbError::InvalidOperation("review missing book_id".to_string()))?;
+        if !self.exists("book", book_id)? {
+            return Ok(Self::deferred("book", book_id));
+        }
         let content = obj.get("content").and_then(|v| v.as_str());
         let rating = obj.get("rating").and_then(|v| v.as_i64());
         let now = op.created_at.to_rfc3339();
@@ -816,9 +1094,7 @@ impl<'a> MergeEngine<'a> {
             .optional()?;
 
         let Some((local_content, local_rating, deleted)) = row else {
-            return Ok(MergeOutcome::Skipped {
-                reason: "review not found",
-            });
+            return Ok(Self::deferred("review", &review_id));
         };
         if deleted {
             return Ok(MergeOutcome::Skipped {
@@ -1455,10 +1731,7 @@ mod tests {
             serde_json::json!({"title": "Very old title"}),
         );
         let result = engine.apply_op(&op_old).unwrap();
-        assert!(
-            matches!(result, MergeOutcome::Skipped { .. }),
-            "old HLC should be skipped"
-        );
+        assert!(!result.was_applied(), "old HLC should not win: {result:?}");
 
         let title: String = db
             .conn
@@ -1505,7 +1778,7 @@ mod tests {
             )
             .unwrap();
         assert!(deleted_at.is_some());
-        assert_eq!(deleted_at.unwrap(), del_hlc.to_canonical());
+        assert_eq!(deleted_at.unwrap(), del_hlc.physical.to_rfc3339());
     }
 
     #[test]
@@ -1535,8 +1808,18 @@ mod tests {
             book_id,
             serde_json::json!({"title": "New"}),
         );
-        let result = engine.apply_op(&update).unwrap();
-        assert!(matches!(result, MergeOutcome::Skipped { reason } if reason == "book is deleted"));
+        engine.apply_op(&update).unwrap();
+        // Recorded (so every order agrees), but the book stays deleted.
+        let (title, deleted): (String, Option<String>) = db
+            .conn
+            .query_row(
+                "SELECT title, deleted_at FROM books WHERE id = ?1",
+                params![book_id.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(title, "New");
+        assert!(deleted.is_some());
     }
 
     // -------------------------------------------------------------------
@@ -1576,7 +1859,7 @@ mod tests {
     }
 
     #[test]
-    fn status_invalid_transition_rejected() {
+    fn status_merges_last_writer_wins_without_a_transition_check() {
         let db = setup_db();
         let engine = MergeEngine::new(&db);
         let dev_a = Uuid::now_v7();
@@ -1586,7 +1869,8 @@ mod tests {
         let create = make_book_create(dev_a, clock_a.now(), book_id, "Dune");
         engine.apply_op(&create).unwrap();
 
-        // want-to-read → read (invalid — must go through reading first)
+        // want-to-read → read: the sender checked the transition against its own state; the
+        // receiver can't judge it (ops arrive in any order), so it merges like any field.
         let op = make_book_update(
             dev_a,
             clock_a.now(),
@@ -1594,9 +1878,8 @@ mod tests {
             serde_json::json!({"status": "read"}),
         );
         let result = engine.apply_op(&op).unwrap();
-        assert!(matches!(result, MergeOutcome::Rejected { .. }));
+        assert!(result.was_applied());
 
-        // Status should still be want-to-read
         let status: String = db
             .conn
             .query_row(
@@ -1605,7 +1888,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(status, "want-to-read");
+        assert_eq!(status, "read");
     }
 
     // -------------------------------------------------------------------
@@ -1652,7 +1935,7 @@ mod tests {
     }
 
     #[test]
-    fn session_duplicate_is_skipped() {
+    fn session_create_for_an_existing_session_merges_its_fields() {
         let db = setup_db();
         let engine = MergeEngine::new(&db);
         let dev_a = Uuid::now_v7();
@@ -1676,7 +1959,7 @@ mod tests {
         );
         engine.apply_op(&session_op).unwrap();
 
-        // Same session again
+        // A later create for the same session (e.g. a backfill) merges like an update.
         let dup = SyncOp::new(
             dev_a,
             clock_a.now(),
@@ -1689,12 +1972,25 @@ mod tests {
                 "notes": "Different notes",
             })),
         );
-        let result = engine.apply_op(&dup).unwrap();
-        assert!(matches!(result, MergeOutcome::Skipped { .. }));
+        engine.apply_op(&dup).unwrap();
+        let notes: Option<String> = db
+            .conn
+            .query_row(
+                "SELECT notes FROM reading_sessions WHERE id = ?1",
+                params![session_id.to_string()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(notes.as_deref(), Some("Different notes"));
+        let count: i64 = db
+            .conn
+            .query_row("SELECT COUNT(*) FROM reading_sessions", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
     }
 
     #[test]
-    fn session_update_and_delete_are_skipped() {
+    fn session_update_waits_for_its_session_and_delete_is_skipped() {
         let db = setup_db();
         let engine = MergeEngine::new(&db);
         let dev_a = Uuid::now_v7();
@@ -1711,7 +2007,7 @@ mod tests {
         );
         assert!(matches!(
             engine.apply_op(&update).unwrap(),
-            MergeOutcome::Skipped { .. }
+            MergeOutcome::Deferred { waiting_for } if waiting_for == format!("session:{session_id}")
         ));
 
         let delete = SyncOp::new(
@@ -1782,7 +2078,7 @@ mod tests {
     }
 
     #[test]
-    fn progress_lower_value_skipped() {
+    fn progress_entries_are_history_whatever_their_value() {
         let db = setup_db();
         let engine = MergeEngine::new(&db);
         let dev_a = Uuid::now_v7();
@@ -1810,7 +2106,8 @@ mod tests {
         );
         engine.apply_op(&prog_high).unwrap();
 
-        // Try to log page 50 (lower — should be skipped)
+        // Page 50 logged earlier on another device: progress is a log, so it is kept (the
+        // current position is the latest `logged_at`, which every order agrees on).
         let prog_low = SyncOp::new(
             dev_b,
             clock_b.now(),
@@ -1824,10 +2121,8 @@ mod tests {
                 "logged_at": "2026-06-01T10:00:00Z",
             })),
         );
-        let result = engine.apply_op(&prog_low).unwrap();
-        assert!(matches!(result, MergeOutcome::Skipped { .. }));
+        assert!(engine.apply_op(&prog_low).unwrap().was_applied());
 
-        // Only one progress entry should exist
         let count: i64 = db
             .conn
             .query_row(
@@ -1836,7 +2131,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(count, 1);
+        assert_eq!(count, 2);
     }
 
     // -------------------------------------------------------------------
@@ -2067,81 +2362,6 @@ mod tests {
             .conn
             .query_row(
                 "SELECT COUNT(*) FROM reading_sessions WHERE book_id = ?1",
-                params![book_id.to_string()],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(count, 2);
-    }
-
-    #[test]
-    fn two_devices_progress_monotonic_across_devices() {
-        let db = setup_db();
-        let engine = MergeEngine::new(&db);
-        let dev_a = Uuid::now_v7();
-        let dev_b = Uuid::now_v7();
-        let mut clock_a = make_clock(&dev_a);
-        let mut clock_b = make_clock(&dev_b);
-        let book_id = Uuid::now_v7();
-
-        let create = make_book_create(dev_a, clock_a.now(), book_id, "Dune");
-        engine.apply_op(&create).unwrap();
-
-        // Device A: page 100
-        let pa = SyncOp::new(
-            dev_a,
-            clock_a.now(),
-            EntityType::Progress,
-            Uuid::now_v7(),
-            OpType::Create,
-            Some(serde_json::json!({
-                "book_id": book_id.to_string(),
-                "progress_type": "page",
-                "value": 100,
-                "logged_at": "2026-06-01T10:00:00Z",
-            })),
-        );
-        engine.apply_op(&pa).unwrap();
-
-        // Device B: page 50 (lower — skipped)
-        let pb_low = SyncOp::new(
-            dev_b,
-            clock_b.now(),
-            EntityType::Progress,
-            Uuid::now_v7(),
-            OpType::Create,
-            Some(serde_json::json!({
-                "book_id": book_id.to_string(),
-                "progress_type": "page",
-                "value": 50,
-                "logged_at": "2026-06-01T08:00:00Z",
-            })),
-        );
-        let result = engine.apply_op(&pb_low).unwrap();
-        assert!(matches!(result, MergeOutcome::Skipped { .. }));
-
-        // Device B: page 200 (higher — applied)
-        let pb_high = SyncOp::new(
-            dev_b,
-            clock_b.now(),
-            EntityType::Progress,
-            Uuid::now_v7(),
-            OpType::Create,
-            Some(serde_json::json!({
-                "book_id": book_id.to_string(),
-                "progress_type": "page",
-                "value": 200,
-                "logged_at": "2026-06-02T10:00:00Z",
-            })),
-        );
-        let result = engine.apply_op(&pb_high).unwrap();
-        assert!(result.was_applied());
-
-        // 2 progress entries (100, 200); the 50 was skipped
-        let count: i64 = db
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM reading_progress WHERE book_id = ?1",
                 params![book_id.to_string()],
                 |r| r.get(0),
             )
@@ -3003,10 +3223,19 @@ mod tests {
         let r1 = engine.apply_op(&create).unwrap();
         assert!(r1.was_applied());
 
-        let r2 = engine.apply_op(&create).unwrap();
-        // Second time: book exists, so it becomes an update — fields haven't
-        // changed so it should be skipped
-        assert!(matches!(r2, MergeOutcome::Skipped { .. }));
+        // Applying it again changes nothing (the op log dedups before this; see
+        // `SyncRepository::apply_remote_op`).
+        engine.apply_op(&create).unwrap();
+        let title: String = db
+            .conn
+            .query_row("SELECT title FROM books", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(title, "Dune");
+        let conflicts: i64 = db
+            .conn
+            .query_row("SELECT COUNT(*) FROM sync_conflicts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(conflicts, 0);
 
         // Only one book
         let count: i64 = db

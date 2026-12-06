@@ -29,6 +29,10 @@ health-critical — it does not require the zero-knowledge architecture used in 
 
 ### Entity-specific merge rules
 
+> **Amended (#284)**: the rules below were order-dependent. See
+> [Amendment — order-independent merge](#amendment--2026-12-05-order-independent-merge-284),
+> which is authoritative for books, sessions, progress, status, tags, and deletes.
+
 | Entity | Strategy |
 |--------|---------|
 | Books (metadata) | Last-write-wins per field (HLC timestamp) |
@@ -81,3 +85,39 @@ health-critical — it does not require the zero-knowledge architecture used in 
 - [ ] Snapshot compaction strategy for large op logs
 - [ ] Device provisioning UX (first-time sync setup flow)
 - [ ] Schema migration during sync (how do ops from different app versions coexist?)
+
+## Amendment — 2026-12-05: Order-independent merge (#284)
+
+> Every device that has received the same set of ops now holds the same library, whatever
+> order the ops arrived in, however often, and across a crash mid-apply (ADR-017 D-11,
+> `docs/release-alpha.md` R-11). This amendment replaces the merge rules above where they
+> differ. Implementation: `crates/toku-db/src/merge.rs`, `sync_repo.rs`, `sync_state.rs`.
+
+- **Ordering**: an op's version is its HLC, compared as (physical time, counter, device
+  prefix), then its op id. HLC strings are never compared (the counter is zero-padded to a
+  minimum width, so string order breaks past 9999). A device stamps each local op after every
+  HLC it has seen (a stored watermark), so an edit made after seeing a change always wins.
+- **Applying an op**: logging and materializing it is one transaction, done once per op id; a
+  failure leaves neither, and the retry starts over. An op whose parent (book, reading,
+  progress entry) hasn't arrived is kept and applied when the parent does. Local changes go
+  through the same merge as remote ones.
+- **Book fields**: last writer wins per field. Each update names, per field, the writes it
+  replaces (`_base`); writes not replaced by anything are concurrent, and every value that
+  lost to the current one is listed for review (identically on every device, and not until
+  every replaced write it names has arrived). Resolving publishes an update that replaces the
+  values the user was shown; a value that arrived since stays listed against the choice, and a
+  choice made on a conflict that changed since it was shown does nothing.
+- **Reading status**: last writer wins, like any field. The receiving device does not check the
+  transition (it can't judge it out of order); the sender checked it against its own state.
+- **Reading sessions**: never deleted. Finish date, rating, and note are last-writer-wins.
+- **Reading progress**: a log of entries, not monotonic; the current position is the latest
+  entry. Its link to a reading is last-writer-wins. Deleting an entry wins over every
+  earlier or later write to it.
+- **Tags**: matched by name ignoring ASCII case (`SciFi` = `scifi`; `É` ≠ `é`). A book's
+  membership in a tag is last-writer-wins between add and remove; the spelling is the latest.
+- **Deletes**: a delete leaves a tombstone, kept indefinitely (not 30 days), so a late
+  create or update can't bring the entity back.
+- **Not covered**: `updated_at` and per-device row ids (tags) are local bookkeeping. Libraries
+  synced through the relay before this change must reseed (#212), since their ops carry no
+  `_base`. Seeding a device (#274, #212) must install values, registers, revisions and bases,
+  tombstones, waiting ops, and the watermark together.

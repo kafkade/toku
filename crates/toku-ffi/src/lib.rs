@@ -2087,18 +2087,21 @@ pub unsafe extern "C" fn toku_sync_resolve_conflict(
     }))
 }
 
-/// Resolve every unresolved sync conflict with the same choice.
+/// Resolve the listed sync conflicts (the ones shown to the user) with the same choice.
 ///
-/// `keep` must be `"local"` or `"remote"`. On success, writes a JSON object
-/// (`{ "resolved": N }`) to `*out_json`, which the caller must free with
-/// `toku_free_string`. `resolved` is the number of conflicts resolved.
+/// `ids_json` is a JSON array of conflict ids. Listed conflicts that changed since they were
+/// shown (resolved, or replaced because the current value changed) are skipped, and conflicts
+/// not listed are left alone. `keep` must be `"local"` or `"remote"`. On success, writes a JSON
+/// object (`{ "resolved": N }`) to `*out_json`, which the caller must free with
+/// `toku_free_string`.
 ///
 /// # Safety
-/// - `data_dir` and `keep` must be valid NUL-terminated UTF-8 strings.
+/// - `data_dir`, `ids_json`, and `keep` must be valid NUL-terminated UTF-8 strings.
 /// - `out_json` must be a valid pointer to a `*mut c_char`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn toku_sync_resolve_all_conflicts(
+pub unsafe extern "C" fn toku_sync_resolve_conflicts(
     data_dir: *const c_char,
+    ids_json: *const c_char,
     keep: *const c_char,
     out_json: *mut *mut c_char,
 ) -> TokuStatus {
@@ -2113,6 +2116,17 @@ pub unsafe extern "C" fn toku_sync_resolve_all_conflicts(
             Ok(s) => s,
             Err(st) => return st,
         };
+        let ids_json = match unsafe { cstr_to_str(ids_json) } {
+            Ok(s) => s,
+            Err(st) => return st,
+        };
+        let ids: Vec<String> = match serde_json::from_str(ids_json) {
+            Ok(ids) => ids,
+            Err(e) => {
+                set_last_error(&format!("invalid conflict ids: {e}"));
+                return TokuStatus::ErrorInvalidArgument;
+            }
+        };
         let keep = match unsafe { cstr_to_str(keep) } {
             Ok(s) => s,
             Err(st) => return st,
@@ -2122,10 +2136,10 @@ pub unsafe extern "C" fn toku_sync_resolve_all_conflicts(
             Err(st) => return st,
         };
 
-        match toku_sync_client::resolve_all_conflicts(Path::new(data_dir), keep) {
+        match toku_sync_client::resolve_conflicts(Path::new(data_dir), &ids, keep) {
             Ok(count) => write_sync_json(&serde_json::json!({ "resolved": count }), out_json),
             Err(e) => {
-                set_last_error(&format!("sync resolve all conflicts failed: {e}"));
+                set_last_error(&format!("sync resolve conflicts failed: {e}"));
                 TokuStatus::ErrorSync
             }
         }
@@ -3208,8 +3222,14 @@ mod tests {
         };
         assert!(matches!(status, TokuStatus::ErrorNullPointer));
 
+        let ids = CString::new("[]").unwrap();
         let status = unsafe {
-            toku_sync_resolve_all_conflicts(dir.as_ptr(), keep.as_ptr(), std::ptr::null_mut())
+            toku_sync_resolve_conflicts(
+                dir.as_ptr(),
+                ids.as_ptr(),
+                keep.as_ptr(),
+                std::ptr::null_mut(),
+            )
         };
         assert!(matches!(status, TokuStatus::ErrorNullPointer));
     }

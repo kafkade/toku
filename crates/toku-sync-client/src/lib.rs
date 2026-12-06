@@ -22,6 +22,6 @@ pub use orchestrator::{
     BootstrapOutcome, EnrollOutcome, InitOutcome, LoginOutcome, MigrateOutcome, PullOutcome,
     PushOutcome, SignupOutcome, StatusOutcome, account_devices, bootstrap, conflict, conflicts,
     default_device_name, devices, enroll, init, login, migrate, pull, push, resolve_all_conflicts,
-    resolve_conflict, signup, status,
+    resolve_conflict, resolve_conflicts, signup, status,
 };
 pub use token_store::TokenStore;

@@ -11,9 +11,7 @@ use anyhow::Context;
 use base64::Engine;
 use serde::Serialize;
 use toku_core::SyncKey;
-use toku_db::{
-    ConflictKeep, Database, MergeEngine, SnapshotRepository, SyncConflict, SyncRepository,
-};
+use toku_db::{ConflictKeep, Database, SnapshotRepository, SyncConflict, SyncRepository};
 
 use crate::client::{DeviceInfo, SyncClient, WireOp};
 use crate::token_store::TokenStore;
@@ -46,8 +44,13 @@ pub struct PushOutcome {
 pub struct PullOutcome {
     /// Number of remote ops fetched from the server.
     pub pulled: usize,
-    /// Number of ops that were successfully applied to local state.
+    /// Number of pulled ops that were applied to local state.
     pub applied: usize,
+    /// Ops applied during this pull, including earlier ops that had been waiting for a parent
+    /// (a book, a reading, a progress entry) that has now arrived.
+    pub applied_now: usize,
+    /// Ops still waiting for their parent after this pull.
+    pub deferred_pending: i64,
     /// Number of merge conflicts recorded for user review during this pull.
     pub conflicts: usize,
     pub cursor: Option<String>,
@@ -502,14 +505,16 @@ pub fn pull(data_dir: &Path) -> anyhow::Result<PullOutcome> {
 
     let db = open_db(data_dir)?;
     let sync_repo = SyncRepository::new(&db);
-    let merge_engine = MergeEngine::new(&db);
     let client = SyncClient::new(server)?;
     let key = load_encryption_key(&token_store, server, sync_config)?;
 
     let mut cursor = sync_repo.get_cursor("pull_cursor")?;
     let mut total_pulled = 0usize;
     let mut total_applied = 0usize;
-    let mut total_conflicts = 0usize;
+    // Ops whose parent arrived some other way since the last pull (a snapshot, a backfill).
+    let ready = sync_repo.replay_ready_deferred()?;
+    let mut applied_now = ready.applied;
+    let mut total_conflicts = ready.conflicts;
 
     loop {
         let result = rt.block_on(client.pull_ops(&token, cursor.as_deref()))?;
@@ -533,16 +538,17 @@ pub fn pull(data_dir: &Path) -> anyhow::Result<PullOutcome> {
                     .with_context(|| format!("failed to decrypt remote op {}", sync_op.op_id))?;
             }
 
-            // Stage the op in the local op-log, then materialize it into the
-            // entity tables via the entity-specific merge engine.
-            sync_repo.insert_remote_op(&sync_op)?;
-            let outcome = merge_engine
-                .apply_op(&sync_op)
+            // Log and materialize the op exactly once, in one transaction: a failure leaves
+            // neither, and the next pull retries it.
+            let report = sync_repo
+                .apply_remote_op(&sync_op)
                 .with_context(|| format!("failed to apply remote op {}", sync_op.op_id))?;
-            if outcome.was_applied() {
+            if report.outcome.was_applied() {
                 total_applied += 1;
+                applied_now += 1;
             }
-            total_conflicts += outcome.conflicts().len();
+            applied_now += report.replayed;
+            total_conflicts += report.conflicts;
         }
         total_pulled += result.ops.len();
         if let Some(new_cursor) = result.cursor {
@@ -557,6 +563,8 @@ pub fn pull(data_dir: &Path) -> anyhow::Result<PullOutcome> {
     Ok(PullOutcome {
         pulled: total_pulled,
         applied: total_applied,
+        applied_now,
+        deferred_pending: sync_repo.count_deferred_ops()?,
         conflicts: total_conflicts,
         cursor,
     })
@@ -726,6 +734,18 @@ pub fn resolve_all_conflicts(data_dir: &Path, keep: ConflictKeep) -> anyhow::Res
     let db = open_db(data_dir)?;
     let sync_repo = SyncRepository::new(&db);
     Ok(sync_repo.resolve_all_conflicts(keep)?)
+}
+
+/// Resolve the listed conflicts (the ones shown to the user) with the same choice. Listed
+/// conflicts that changed since are skipped; others are left alone. Returns the count resolved.
+pub fn resolve_conflicts(
+    data_dir: &Path,
+    ids: &[String],
+    keep: ConflictKeep,
+) -> anyhow::Result<usize> {
+    let db = open_db(data_dir)?;
+    let sync_repo = SyncRepository::new(&db);
+    Ok(sync_repo.resolve_conflicts(ids, keep)?)
 }
 
 /// The default device name, derived from the host name.

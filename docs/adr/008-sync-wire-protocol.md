@@ -62,7 +62,8 @@ Format: `{ISO-8601-timestamp}-{counter:04d}-{device_id_prefix:12}`
 - Logical counter: monotonically increasing per device within the same millisecond.
 - Device prefix: first 12 characters of the device UUID for tie-breaking.
 
-HLC comparison: lexicographic string comparison produces correct causal ordering.
+HLC comparison: parse, then compare (physical time, counter, device prefix). Don't compare the
+strings: the counter is a minimum width, so string order breaks past counter 9999 (#284).
 
 **Why HLC over simple timestamps?** Wall clocks drift. Two devices editing the same
 field at "the same time" need deterministic ordering. HLC provides causality guarantees

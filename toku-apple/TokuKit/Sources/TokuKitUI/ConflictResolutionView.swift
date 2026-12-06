@@ -80,27 +80,33 @@ public struct ConflictResolutionView: View {
 
     @ViewBuilder
     private func conflictSection(_ conflict: SyncConflict) -> some View {
+        // A book field holds the newest write on every device ("Current"); the other value was
+        // written at the same time elsewhere. Notes and reviews compare this device with another.
+        let isBook = conflict.entityType == "book"
         Section {
             valueRow(
-                title: "This device",
+                title: isBook ? "Current" : "This device",
                 value: conflict.localValue,
-                systemImage: "iphone"
+                systemImage: isBook ? "checkmark.seal" : "iphone"
             )
             Button {
                 viewModel.resolve(conflict, keep: .local)
             } label: {
-                Label("Keep This Device", systemImage: "checkmark.circle")
+                Label(isBook ? "Keep Current" : "Keep This Device", systemImage: "checkmark.circle")
             }
 
             valueRow(
-                title: "Other device",
+                title: isBook ? "Other device's value" : "Other device",
                 value: conflict.remoteValue,
                 systemImage: "externaldrive.connected.to.line.below"
             )
             Button {
                 viewModel.resolve(conflict, keep: .remote)
             } label: {
-                Label("Keep Other Device", systemImage: "checkmark.circle")
+                Label(
+                    isBook ? "Use Other Device's Value" : "Keep Other Device",
+                    systemImage: "checkmark.circle"
+                )
             }
         } header: {
             Text(conflictTitle(conflict))

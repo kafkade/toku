@@ -498,12 +498,16 @@ public final class TokuFFI: @unchecked Sendable {
         return try JSONDecoder.toku.decode(ConflictResolveOutcome.self, from: json).resolved > 0
     }
 
-    /// Resolve every unresolved conflict with the same choice. Returns the count resolved.
+    /// Resolve the listed conflicts (the ones shown) with the same choice. Listed conflicts that
+    /// changed since are skipped, others are left alone. Returns the count resolved.
     @discardableResult
-    public func syncResolveAllConflicts(keep: ConflictKeep) throws -> Int {
+    public func syncResolveConflicts(ids: [String], keep: ConflictKeep) throws -> Int {
+        let idsJson = String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)
         let json = try dataDir.withCString { dir in
-            try keep.rawValue.withCString { keepPtr in
-                try callJson { toku_sync_resolve_all_conflicts(dir, keepPtr, &$0) }
+            try idsJson.withCString { idsPtr in
+                try keep.rawValue.withCString { keepPtr in
+                    try callJson { toku_sync_resolve_conflicts(dir, idsPtr, keepPtr, &$0) }
+                }
             }
         }
         return try JSONDecoder.toku.decode(ConflictResolveOutcome.self, from: json).resolved

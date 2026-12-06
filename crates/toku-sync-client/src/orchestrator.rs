@@ -93,6 +93,10 @@ pub struct BackfillReport {
     pub sessions: usize,
     pub progress: usize,
     pub tags: usize,
+    pub authors: usize,
+    pub identifiers: usize,
+    pub shelves: usize,
+    pub memberships: usize,
     /// Total ops synthesized across all entity types.
     pub ops_total: usize,
     /// Ops accepted by the server on the backfill push.
@@ -897,6 +901,10 @@ fn run_backfill(data_dir: &Path) -> anyhow::Result<BackfillReport> {
         sessions: counts.sessions,
         progress: counts.progress,
         tags: counts.tags,
+        authors: counts.authors,
+        identifiers: counts.identifiers,
+        shelves: counts.shelves,
+        memberships: counts.memberships,
         ops_total: counts.total(),
         pushed,
     })

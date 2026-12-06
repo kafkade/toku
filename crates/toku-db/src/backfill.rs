@@ -4,8 +4,9 @@
 //! op in the log — a device identity is created *by* opt-in, and #194's
 //! op-emission is a no-op until then. Backfill closes that boundary: it
 //! synthesizes `Create` ops for the existing rows of the syncable entity types
-//! (Book, Session, Progress, Tag — the exact set #194 covers) and stages them so
-//! the normal push pipeline uploads them.
+//! (Book, Session, Progress, Tag; and, since #286, author links, identifiers — ISBNs and
+//! Goodreads ids — shelves, and shelf memberships) and stages them so the normal push
+//! pipeline uploads them.
 //!
 //! Design notes:
 //!
@@ -17,7 +18,8 @@
 //! * **Dependency order.** Books are emitted before Sessions/Progress/Tags so
 //!   the monotonic HLC guarantees a parent Book Create sorts before the child
 //!   ops that reference it on the receiving device.
-//! * **Idempotent.** An entity that already has a `Create` op is skipped, so
+//! * **Idempotent.** An entity that already has a `Create` op (for relationships: any
+//!   recorded write to the link) is skipped, so
 //!   re-running backfill (or backfilling a library that already emitted some ops
 //!   through ongoing edits) never duplicates.
 //! * **Live rows only.** Soft-deleted books (and their children) are skipped —
@@ -27,7 +29,12 @@ use std::collections::HashSet;
 
 use toku_core::{EntityType, OpType};
 
-use crate::repo::{book_op_fields, progress_op_fields, session_op_fields, tag_op_fields};
+use crate::merge::{author_key, identifier_key};
+use crate::repo::{
+    author_op_fields, book_op_fields, identifier_op_fields, progress_op_fields, session_op_fields,
+    shelf_book_op_fields, shelf_op_fields, tag_op_fields,
+};
+use crate::sync_state;
 use crate::{BookRepository, Database, DbError, SyncRepository};
 
 /// Per-entity tally of ops synthesized by [`backfill_sync_ops`].
@@ -37,12 +44,23 @@ pub struct BackfillCounts {
     pub sessions: usize,
     pub progress: usize,
     pub tags: usize,
+    pub authors: usize,
+    pub identifiers: usize,
+    pub shelves: usize,
+    pub memberships: usize,
 }
 
 impl BackfillCounts {
     /// Total ops synthesized across all entity types.
     pub fn total(&self) -> usize {
-        self.books + self.sessions + self.progress + self.tags
+        self.books
+            + self.sessions
+            + self.progress
+            + self.tags
+            + self.authors
+            + self.identifiers
+            + self.shelves
+            + self.memberships
     }
 }
 
@@ -142,6 +160,76 @@ fn backfill_inner(db: &Database, sync: &SyncRepository) -> Result<BackfillCounts
                 Some(tag_op_fields(&tag.name, tag.tag_type)),
             )?;
             counts.tags += 1;
+        }
+    }
+
+    // Relationships: skipped when this device already recorded a write to the link.
+    let known = |kind: &str, parent: &str, key: &str| -> Result<bool, DbError> {
+        Ok(sync_state::link(db, kind, parent, key)?.is_some())
+    };
+    for shelf in repo.list_shelves()? {
+        if known("shelf", &shelf.name, "")? {
+            continue;
+        }
+        sync.emit_local_op(
+            EntityType::Shelf,
+            shelf.id,
+            OpType::Create,
+            Some(shelf_op_fields(&shelf)),
+        )?;
+        counts.shelves += 1;
+    }
+    for book in &books {
+        let book_id = book.id.to_string();
+        for (author, link) in repo.get_book_authors(&book.id)? {
+            if known(
+                "book_author",
+                &book_id,
+                &author_key(link.role.as_str(), &author.name),
+            )? {
+                continue;
+            }
+            sync.emit_local_op(
+                EntityType::BookAuthor,
+                book.id,
+                OpType::Create,
+                Some(author_op_fields(&author, link.role, link.position)),
+            )?;
+            counts.authors += 1;
+        }
+        let goodreads: Option<String> = db.conn.query_row(
+            "SELECT goodreads_id FROM books WHERE id = ?1",
+            [&book_id],
+            |r| r.get(0),
+        )?;
+        let isbns = repo
+            .get_book_isbns(&book.id)?
+            .into_iter()
+            .filter(|i| toku_core::Isbn::parse(i).is_ok_and(|p| p.as_str() == i))
+            .map(|i| ("isbn", i));
+        for (scheme, value) in isbns.chain(goodreads.map(|g| ("goodreads", g))) {
+            if known("book_identifier", &book_id, &identifier_key(scheme, &value))? {
+                continue;
+            }
+            sync.emit_local_op(
+                EntityType::BookIdentifier,
+                book.id,
+                OpType::Create,
+                Some(identifier_op_fields(scheme, &value)),
+            )?;
+            counts.identifiers += 1;
+        }
+        for shelf in repo.get_book_shelves(&book.id)? {
+            if known("shelf_book", &book_id, &shelf.name)? {
+                continue;
+            }
+            sync.emit_local_op(
+                EntityType::ShelfBook,
+                book.id,
+                OpType::Create,
+                Some(shelf_book_op_fields(&shelf.name)),
+            )?;
+            counts.memberships += 1;
         }
     }
 

@@ -232,6 +232,14 @@ pub enum EntityType {
     Review,
     Setting,
     Device,
+    /// A book's author link (keyed on the book; the author is named in the fields).
+    BookAuthor,
+    /// A book's identifier: a normalized ISBN or a Goodreads id (keyed on the book).
+    BookIdentifier,
+    /// A shelf, named in the fields.
+    Shelf,
+    /// A book's membership in a shelf (keyed on the book).
+    ShelfBook,
 }
 
 impl EntityType {
@@ -245,6 +253,10 @@ impl EntityType {
             Self::Review => "review",
             Self::Setting => "setting",
             Self::Device => "device",
+            Self::BookAuthor => "book_author",
+            Self::BookIdentifier => "book_identifier",
+            Self::Shelf => "shelf",
+            Self::ShelfBook => "shelf_book",
         }
     }
 }
@@ -268,6 +280,10 @@ impl FromStr for EntityType {
             "review" => Ok(Self::Review),
             "setting" => Ok(Self::Setting),
             "device" => Ok(Self::Device),
+            "book_author" => Ok(Self::BookAuthor),
+            "book_identifier" => Ok(Self::BookIdentifier),
+            "shelf" => Ok(Self::Shelf),
+            "shelf_book" => Ok(Self::ShelfBook),
             _ => Err(crate::TokuError::InvalidEntityType(s.to_string())),
         }
     }

@@ -117,6 +117,13 @@ health-critical — it does not require the zero-knowledge architecture used in 
   membership in a tag is last-writer-wins between add and remove; the spelling is the latest.
 - **Deletes**: a delete leaves a tombstone, kept indefinitely (not 30 days), so a late
   create or update can't bring the entity back.
+- **Relationships (#286)**: author links, identifiers, shelves, and shelf memberships keep the
+  last write to each link (present or removed) and derive the visible rows from it. A book
+  lists an author once per role and name. An ISBN or Goodreads id belongs to one book: of the
+  books linking it, a live one before a deleted one, then the newest link. Shelves match by
+  exact name; deleting a shelf hides its earlier memberships for good, so a shelf made again
+  starts empty. Which op each write emits is in the
+  [sync mutation matrix](../sync-mutation-matrix.md).
 - **Not covered**: `updated_at` and per-device row ids (tags) are local bookkeeping. Libraries
   synced through the relay before this change must reseed (#212), since their ops carry no
   `_base`. Seeding a device (#274, #212) must install values, registers, revisions and bases,

@@ -31,6 +31,9 @@ use uuid::Uuid;
 use crate::sync_state::{self, Version};
 use crate::{Database, DbError};
 
+mod links;
+pub(crate) use links::{author_key, identifier_key};
+
 /// Allowed book fields for sync updates. Used as a whitelist to prevent
 /// dynamic SQL injection — only these field names may appear in UPDATE
 /// statements.
@@ -105,6 +108,10 @@ impl<'a> MergeEngine<'a> {
             EntityType::Device => Ok(MergeOutcome::Skipped {
                 reason: "device ops handled separately",
             }),
+            EntityType::BookAuthor => self.merge_book_author(op),
+            EntityType::BookIdentifier => self.merge_book_identifier(op),
+            EntityType::Shelf => self.merge_shelf(op),
+            EntityType::ShelfBook => self.merge_shelf_book(op),
         }
     }
 
@@ -268,6 +275,8 @@ impl<'a> MergeEngine<'a> {
         if self.exists("book", &book_id)? {
             self.mark_book_deleted(&book_id, &version, &device)?;
         }
+        // Its identifiers go to a live book that links them, if any.
+        self.reshow_identifiers_of(&book_id)?;
         Ok(MergeOutcome::Applied)
     }
 

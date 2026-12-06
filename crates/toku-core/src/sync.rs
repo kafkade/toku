@@ -20,7 +20,7 @@ use crate::crypto::EncryptedEnvelope;
 ///   - 4-digit zero-padded logical counter
 ///   - 12-character hex device prefix (from UUID without hyphens)
 ///
-/// Lexicographic string comparison produces correct causal ordering.
+/// Compare parsed timestamps ([`Ord`]); string order breaks once the counter needs 5 digits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HlcTimestamp {
     pub physical: DateTime<Utc>,
@@ -29,10 +29,11 @@ pub struct HlcTimestamp {
 }
 
 impl HlcTimestamp {
-    /// Create a new HLC timestamp.
+    /// Create a new HLC timestamp. `physical` is kept to the millisecond, the precision of the
+    /// canonical form, so a timestamp orders the same before and after a round trip.
     pub fn new(physical: DateTime<Utc>, counter: u16, device_prefix: impl Into<String>) -> Self {
         Self {
-            physical,
+            physical: HybridClock::truncate_to_millis(physical),
             counter,
             device_prefix: device_prefix.into(),
         }
@@ -90,9 +91,16 @@ impl FromStr for HlcTimestamp {
     }
 }
 
+/// Ordered by physical time, then counter, then device prefix. The canonical string's counter
+/// field is a minimum width (`{:04}`), so string order is wrong past counter 9999: compare
+/// parsed timestamps, never their strings.
 impl Ord for HlcTimestamp {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.to_canonical().cmp(&other.to_canonical())
+        (self.physical, self.counter, &self.device_prefix).cmp(&(
+            other.physical,
+            other.counter,
+            &other.device_prefix,
+        ))
     }
 }
 
@@ -156,15 +164,26 @@ impl HybridClock {
         if physical > self.last_physical {
             self.last_physical = physical;
             self.counter = 0;
-        } else if self.counter == u16::MAX {
-            // Counter overflow: advance physical time by 1ms to maintain monotonicity
-            self.last_physical += chrono::Duration::milliseconds(1);
-            self.counter = 0;
         } else {
-            self.counter += 1;
+            self.tick(self.last_physical, self.counter);
         }
 
         HlcTimestamp::new(self.last_physical, self.counter, &self.device_prefix)
+    }
+
+    /// Move to `counter + 1` at `physical`, or to the next millisecond with counter 0 when the
+    /// counter would overflow, so timestamps keep increasing.
+    fn tick(&mut self, physical: DateTime<Utc>, counter: u16) {
+        match counter.checked_add(1) {
+            Some(next) => {
+                self.last_physical = physical;
+                self.counter = next;
+            }
+            None => {
+                self.last_physical = physical + chrono::Duration::milliseconds(1);
+                self.counter = 0;
+            }
+        }
     }
 
     /// Update the clock after receiving a remote HLC timestamp.
@@ -185,24 +204,13 @@ impl HybridClock {
             self.counter = 0;
         } else if max_physical == remote.physical && remote.physical > self.last_physical {
             // Remote is ahead — adopt remote physical, increment remote counter
-            self.last_physical = remote.physical;
-            self.counter = remote.counter.saturating_add(1);
-            if self.counter == 0 {
-                // Overflow from saturating_add on u16::MAX
-                self.last_physical += chrono::Duration::milliseconds(1);
-            }
+            self.tick(remote.physical, remote.counter);
         } else if max_physical == self.last_physical && self.last_physical > remote.physical {
             // Local is ahead — keep local physical, increment local counter
-            self.counter += 1;
-            if self.counter == 0 {
-                self.last_physical += chrono::Duration::milliseconds(1);
-            }
+            self.tick(self.last_physical, self.counter);
         } else {
             // Same physical time — take max counter + 1
-            self.counter = self.counter.max(remote.counter) + 1;
-            if self.counter == 0 {
-                self.last_physical += chrono::Duration::milliseconds(1);
-            }
+            self.tick(self.last_physical, self.counter.max(remote.counter));
         }
 
         HlcTimestamp::new(self.last_physical, self.counter, &self.device_prefix)
@@ -635,6 +643,46 @@ mod tests {
         // Should have advanced physical by 1ms and reset counter
         assert_eq!(ts.physical, base + chrono::Duration::milliseconds(1));
         assert_eq!(ts.counter, 0);
+    }
+
+    #[test]
+    fn a_timestamp_orders_the_same_after_a_round_trip() {
+        let sub_ms = Utc.with_ymd_and_hms(2026, 6, 1, 0, 0, 0).unwrap()
+            + chrono::Duration::nanoseconds(398_123_456);
+        let fine = HlcTimestamp::new(sub_ms, 9_999, "ffffffffffff");
+        let parsed = HlcTimestamp::from_str(&fine.to_canonical()).unwrap();
+        assert_eq!(fine, parsed);
+        let later = HlcTimestamp::new(parsed.physical, 10_000, "000000000000");
+        assert!(later > fine);
+    }
+
+    #[test]
+    fn ordering_holds_past_a_four_digit_counter() {
+        let t = fixed_time(1000);
+        let a = HlcTimestamp::new(t, 9999, "aaaaaaaaaaaa");
+        let b = HlcTimestamp::new(t, 10000, "aaaaaaaaaaaa");
+        assert!(a < b);
+        // The canonical strings sort the other way; comparisons must not use them.
+        assert!(a.to_canonical() > b.to_canonical());
+        assert_eq!(HlcTimestamp::from_str(&b.to_canonical()).unwrap(), b);
+    }
+
+    #[test]
+    fn clock_update_past_a_maxed_counter_advances_physical() {
+        let base = fixed_time(1000);
+        let remote = HlcTimestamp::new(base, u16::MAX, "bbbbbbbbbbbb");
+        // Remote ahead, at the counter's limit.
+        let mut clock = HybridClock::new(&test_device_id());
+        let merged = clock.update_at(&remote, fixed_time(500));
+        assert!(merged > remote);
+        assert_eq!(merged.physical, base + chrono::Duration::milliseconds(1));
+        // Same physical time, local counter at the limit (would panic in debug before).
+        let mut clock = HybridClock::new(&test_device_id());
+        clock.last_physical = base;
+        clock.counter = u16::MAX;
+        let merged = clock.update_at(&HlcTimestamp::new(base, 3, "bbbbbbbbbbbb"), base);
+        assert_eq!(merged.physical, base + chrono::Duration::milliseconds(1));
+        assert_eq!(merged.counter, 0);
     }
 
     #[test]

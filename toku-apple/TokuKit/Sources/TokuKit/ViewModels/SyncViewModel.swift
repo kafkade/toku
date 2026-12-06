@@ -57,19 +57,28 @@ public final class SyncViewModel: ObservableObject {
         refresh()
     }
 
-    /// Resolve a single conflict, keeping the local or remote value.
+    /// Resolve a single conflict, keeping the local or remote value. A conflict that changed
+    /// since it was shown is left for the user to review again.
     public func resolve(_ conflict: SyncConflict, keep: ConflictKeep) {
-        run(label: "Conflict resolved") { ffi in
-            _ = try ffi.syncResolveConflict(id: conflict.id, keep: keep)
-            return "Conflict resolved"
+        run { ffi in
+            let resolved = try ffi.syncResolveConflict(id: conflict.id, keep: keep)
+            return resolved
+                ? "Conflict resolved"
+                : "This conflict changed since it was shown. Review it again."
         }
     }
 
-    /// Resolve every unresolved conflict with the same choice.
+    /// Resolve the conflicts shown with the same choice. Conflicts that arrived or changed since
+    /// are left for the user to review.
     public func resolveAll(keep: ConflictKeep) {
+        let ids = conflicts.map(\.id)
         run { ffi in
-            let count = try ffi.syncResolveAllConflicts(keep: keep)
-            return count == 0 ? "No conflicts to resolve" : "Resolved \(count) conflict(s)"
+            let count = try ffi.syncResolveConflicts(ids: ids, keep: keep)
+            if ids.isEmpty { return "No conflicts to resolve" }
+            if count < ids.count {
+                return "Resolved \(count) conflict(s); \(ids.count - count) changed since they were shown. Review them again."
+            }
+            return "Resolved \(count) conflict(s)"
         }
     }
 

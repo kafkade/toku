@@ -21,8 +21,11 @@ pub enum MergeOutcome {
     /// This happens when the incoming op is older than local state but both
     /// sides independently modified the same entity (e.g. notes/reviews).
     SkippedWithConflicts(Vec<MergeConflict>),
-    /// The op was rejected (e.g. invalid reading status transition).
+    /// The op was rejected (e.g. malformed fields).
     Rejected { reason: String },
+    /// The op needs an entity that isn't here yet (`waiting_for` = `"<type>:<id>"`); it is kept
+    /// and applied when that entity arrives.
+    Deferred { waiting_for: String },
 }
 
 /// A merge conflict between local and remote state on a single field.

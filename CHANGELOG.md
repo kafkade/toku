@@ -214,6 +214,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Sync merges changes the same way whatever order they arrive in: every device that has
+  received the same changes shows the same library, even when a change arrives before the
+  book it belongs to (it waits for the book), arrives twice, or is interrupted midway (it is
+  applied once, from scratch). A deleted book or progress entry stays deleted however late an
+  older change arrives; tags whose names differ only in A–Z capitalization are one tag; a change
+  made after seeing another always wins, even when the device's clock is behind. When two
+  devices change the same book detail at the same time, the latest value is kept and the
+  other is listed in **Sync Conflicts** ("Current" and "Other device's value") on every
+  device, until you choose one. A choice applies only to what you were shown: a conflict that
+  changed in the meantime is left for you to review again (#284)
+
 - Importing a Goodreads export no longer adds a second copy of a book you added yourself (by
   scanning, ISBN, or search): a row whose ISBN matches a book in your library counts as
   already there and leaves that book as you have it. toku remembers its Goodreads entry, so

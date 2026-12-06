@@ -356,10 +356,29 @@ impl<'a> ReadingTracker<'a> {
             session.started_at = session.started_at.min(d);
         }
         self.repo().create_reading_session(&session)?;
+        let linked: Vec<String> = {
+            let mut stmt = self.db.conn.prepare(&format!(
+                "SELECT id FROM reading_progress WHERE {UNLINKED_IN_RANGE} ORDER BY id"
+            ))?;
+            stmt.query_map(params![book_id.to_string(), since, until], |r| r.get(0))?
+                .collect::<Result<_, _>>()?
+        };
         self.db.conn.execute(
             &format!("UPDATE reading_progress SET session_id = ?4 WHERE {UNLINKED_IN_RANGE}"),
             params![book_id.to_string(), since, until, session.id.to_string()],
         )?;
+        // Other devices link the same entries (a device that hasn't synced them yet links
+        // them when they arrive, as the link waits for the entry).
+        for id in linked {
+            let progress_id =
+                Uuid::parse_str(&id).map_err(|e| DbError::InvalidOperation(e.to_string()))?;
+            self.sync().emit_local_op(
+                EntityType::Progress,
+                progress_id,
+                OpType::Update,
+                Some(serde_json::json!({ "session_id": session.id.to_string() })),
+            )?;
+        }
         Ok(session.id)
     }
 

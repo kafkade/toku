@@ -244,7 +244,7 @@ impl<'a> BookRepository<'a> {
 
     /// Recompute and store the `search_text` column for a book, including author names.
     pub fn update_search_text(&self, book_id: &Uuid) -> Result<(), DbError> {
-        let book = self.get_book(book_id)?;
+        let book = self.get_book_including_deleted(book_id)?;
         let authors = self.get_book_authors(book_id)?;
         let author_names: Vec<&str> = authors.iter().map(|(a, _)| a.name.as_str()).collect();
         let search_text = build_search_text(
@@ -2110,6 +2110,7 @@ pub fn book_op_fields(book: &Book) -> serde_json::Value {
         "duration_minutes": book.duration_minutes,
         "status": book.status.as_str(),
         "rating": book.rating,
+        "created_at": book.created_at.to_rfc3339(),
     })
 }
 
@@ -2127,6 +2128,7 @@ pub fn session_op_fields(session: &ReadingSession) -> serde_json::Value {
         "end_page": session.end_page,
         "rating": session.rating,
         "notes": session.notes,
+        "created_at": session.created_at.to_rfc3339(),
     })
 }
 
@@ -2143,6 +2145,7 @@ pub fn progress_op_fields(progress: &ReadingProgress) -> serde_json::Value {
         "session_id": progress.session_id.map(|u| u.to_string()),
         "logged_at": progress.logged_at.to_rfc3339(),
         "note": progress.note,
+        "created_at": progress.created_at.to_rfc3339(),
     })
 }
 

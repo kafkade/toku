@@ -564,19 +564,22 @@ enum TokuStatus toku_sync_resolve_conflict(const char *data_dir,
                                            char **out_json);
 
 /**
- * Resolve every unresolved sync conflict with the same choice.
+ * Resolve the listed sync conflicts (the ones shown to the user) with the same choice.
  *
- * `keep` must be `"local"` or `"remote"`. On success, writes a JSON object
- * (`{ "resolved": N }`) to `*out_json`, which the caller must free with
- * `toku_free_string`. `resolved` is the number of conflicts resolved.
+ * `ids_json` is a JSON array of conflict ids. Listed conflicts that changed since they were
+ * shown (resolved, or replaced because the current value changed) are skipped, and conflicts
+ * not listed are left alone. `keep` must be `"local"` or `"remote"`. On success, writes a JSON
+ * object (`{ "resolved": N }`) to `*out_json`, which the caller must free with
+ * `toku_free_string`.
  *
  * # Safety
- * - `data_dir` and `keep` must be valid NUL-terminated UTF-8 strings.
+ * - `data_dir`, `ids_json`, and `keep` must be valid NUL-terminated UTF-8 strings.
  * - `out_json` must be a valid pointer to a `*mut c_char`.
  */
-enum TokuStatus toku_sync_resolve_all_conflicts(const char *data_dir,
-                                                const char *keep,
-                                                char **out_json);
+enum TokuStatus toku_sync_resolve_conflicts(const char *data_dir,
+                                            const char *ids_json,
+                                            const char *keep,
+                                            char **out_json);
 
 /**
  * Free a string that was allocated by a `toku_*` function. Passing null is a safe no-op.

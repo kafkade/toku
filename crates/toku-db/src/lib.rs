@@ -35,9 +35,10 @@ pub use library_query::{
     fts_expression, list_shelves_with_counts, query_books,
 };
 pub use merge::MergeEngine;
+mod sync_state;
 pub use reading::{FinishInput, ReadingTracker, available_transitions};
 pub use repo::{
     BookRepository, book_op_fields, progress_op_fields, session_op_fields, tag_op_fields,
 };
 pub use snapshot::SnapshotRepository;
-pub use sync_repo::{ConflictKeep, SyncConflict, SyncRepository};
+pub use sync_repo::{ApplyReport, ConflictKeep, ReplayReport, SyncConflict, SyncRepository};

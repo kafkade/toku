@@ -282,13 +282,13 @@ a supported workflow for power users who want multi-device today.
 
 | Entity | Merge Strategy | Rationale |
 |--------|---------------|-----------|
-| Books (metadata) | Last-write-wins per field (HLC) | User edits one field at a time; field-level LWW avoids overwriting unrelated changes |
-| Reading sessions | Append-only | Sessions are immutable facts ("I read pages 50–100 on April 15"). No conflicts possible. |
-| Reading progress | Monotonic — highest page/latest timestamp wins | Progress only moves forward. If two devices report page 145 and page 200, page 200 wins. |
-| Shelves / Tags | Last-write-wins per entity | Renames and deletes are rare; LWW is sufficient. |
+| Books (metadata) | Last-write-wins per field (HLC); concurrent losing values listed for review | User edits one field at a time; field-level LWW avoids overwriting unrelated changes |
+| Reading sessions | Never deleted; finish date, rating, note are LWW | A reading is a fact; finishing it is an edit. |
+| Reading progress | A log; the current position is the latest entry; deletes win | Entries are history (a reread starts low again), so none are dropped. |
+| Shelves / Tags | Tags match by name (ASCII case-insensitive); membership is LWW | Renames and deletes are rare; LWW is sufficient. |
 | Notes / Reviews | Last-write-wins with conflict detection | If two devices edit the same note, keep the later edit but store the earlier as a conflict version the user can review. |
-| Reading status | State machine constraint — valid transitions only | Enforce: WantToRead → Reading → Read/Abandoned. Invalid transitions rejected. |
-| Deletes | Soft delete with tombstone + 30-day retention | Tombstones prevent deleted books from reappearing after sync. Purge after 30 days. |
+| Reading status | LWW; transitions checked by the device that makes them | A receiver can't judge a transition when ops arrive out of order (#284). |
+| Deletes | Soft delete with tombstone, kept indefinitely | Tombstones prevent deleted books from reappearing after sync, however late an op arrives. |
 | Cover images | Content-addressed (hash), lazy-fetch | Not in the critical sync path. Metadata syncs the hash; images download on demand. |
 | Import logs | Never sync | Device-local only. |
 | Settings | Last-write-wins per key | Settings changes are infrequent and intentional. |

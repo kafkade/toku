@@ -292,7 +292,7 @@ fn invalid(message: String) -> DbError {
     DbError::InvalidInput(message)
 }
 
-fn clean(value: &Option<String>) -> Option<String> {
+pub(crate) fn clean(value: &Option<String>) -> Option<String> {
     value
         .as_deref()
         .map(str::trim)
@@ -403,7 +403,7 @@ fn ol_key(key: &str, prefix: &str, suffix: char) -> Result<String, DbError> {
 
 /// Record where a field came from, replacing an earlier row (for example the `sync` row a Book
 /// Create writes in an enrolled library) but leaving its sync clock alone.
-fn upsert_provenance(
+pub(crate) fn upsert_provenance(
     db: &Database,
     book_id: &Uuid,
     field: &str,

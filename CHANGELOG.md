@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Edit a book from the iPhone and Mac core: its title, subtitle, authors (with roles and in
+  order), page count, length, format, publication date, language, and description; its tags;
+  and its shelves, including making a new shelf. What you change is recorded as yours, so
+  importing again never undoes it, and with sync on it reaches your other devices (#266)
+
 - Sync carries every relationship the app writes: a book's authors (in order), its ISBNs, its
   Goodreads id, shelves (including smart shelves), and which books are on them. A book's
   ISBN stays with one book on every device, even when two devices added the same book

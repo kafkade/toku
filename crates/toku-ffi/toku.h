@@ -817,6 +817,63 @@ enum TokuStatus toku_cover_record(struct TokuDb *db,
 enum TokuStatus toku_cover_prune(struct TokuDb *db, const char *covers_dir, uint32_t *out_removed);
 
 /**
+ * Edit a book's metadata. `edit_json` names the fields to change: `title`, `subtitle`,
+ * `authors` (the full list in order, each `{"name", "role"}`; role defaults to `author`),
+ * `page_count`, `duration_minutes`, `format`, `pub_date`, `language`, `description`. A missing
+ * field is left alone; `null` clears an optional field. Writes `{"changed": [<field>, …]}`.
+ *
+ * # Safety
+ * - `db` must be a valid handle from `toku_open`.
+ * - `id` and `edit_json` must be valid NUL-terminated UTF-8 strings.
+ * - `out_json` must be a valid pointer to a `*mut c_char`.
+ */
+enum TokuStatus toku_update_book(struct TokuDb *db,
+                                 const char *id,
+                                 const char *edit_json,
+                                 char **out_json);
+
+/**
+ * Set a book's general tags to `names_json` (a JSON array of names; letter case doesn't make a
+ * tag different). Mood, pace, and content-warning tags are left alone. Writes
+ * `{"changed": bool}`.
+ *
+ * # Safety
+ * - `db` must be a valid handle from `toku_open`.
+ * - `id` and `names_json` must be valid NUL-terminated UTF-8 strings.
+ * - `out_json` must be a valid pointer to a `*mut c_char`.
+ */
+enum TokuStatus toku_set_book_tags(struct TokuDb *db,
+                                   const char *id,
+                                   const char *names_json,
+                                   char **out_json);
+
+/**
+ * Set a book's shelves to `names_json` (a JSON array of shelf names). A name matching an
+ * existing shelf except for letter case is that shelf; a new name makes a shelf; a smart shelf
+ * is refused. Writes `{"changed": bool}`.
+ *
+ * # Safety
+ * - `db` must be a valid handle from `toku_open`.
+ * - `id` and `names_json` must be valid NUL-terminated UTF-8 strings.
+ * - `out_json` must be a valid pointer to a `*mut c_char`.
+ */
+enum TokuStatus toku_set_book_shelves(struct TokuDb *db,
+                                      const char *id,
+                                      const char *names_json,
+                                      char **out_json);
+
+/**
+ * Make an empty shelf named `name` (trimmed; refused if a shelf has that name in any letter
+ * case). Writes the shelf as `toku_list_shelves` lists it.
+ *
+ * # Safety
+ * - `db` must be a valid handle from `toku_open`.
+ * - `name` must be a valid NUL-terminated UTF-8 string.
+ * - `out_json` must be a valid pointer to a `*mut c_char`.
+ */
+enum TokuStatus toku_create_shelf(struct TokuDb *db, const char *name, char **out_json);
+
+/**
  * Look up an ISBN (10 or 13, hyphens allowed) in Open Library and write the edition preview as
  * JSON to `*out_json` (see the module docs; free with `toku_free_string`).
  *

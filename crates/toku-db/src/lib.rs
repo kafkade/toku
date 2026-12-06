@@ -4,6 +4,7 @@ pub mod covers;
 #[cfg(feature = "sqlcipher")]
 pub mod crypt_migrate;
 mod database;
+mod edit_book;
 mod error;
 pub mod fixtures;
 mod library_check;
@@ -23,6 +24,9 @@ pub use backfill::{BackfillCounts, backfill_sync_ops};
 pub use database::Database;
 #[cfg(feature = "sqlcipher")]
 pub use database::{process_db_key, set_process_db_key};
+pub use edit_book::{
+    BookEdit, ContributorEdit, create_shelf, set_book_shelves, set_book_tags, update_book_metadata,
+};
 pub use error::DbError;
 pub use library_check::{
     LIBRARY_COUNT_TABLES, LibraryInspection, MIN_MOVABLE_SCHEMA_VERSION, compact_copy,

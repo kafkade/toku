@@ -879,6 +879,59 @@ mod tests {
     }
 
     #[test]
+    fn metadata_edited_in_the_app_survives_a_reimport() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let csv_path = write_test_csv(tmp.path());
+        let db = Database::open_in_memory().unwrap();
+        let commit = GoodreadsImportOptions { dry_run: false };
+        import_goodreads(&db, &csv_path, &commit, None).unwrap();
+
+        let repo = BookRepository::new(&db);
+        let dune = repo.find_book_by_title("Dune").unwrap().unwrap();
+        let edit = toku_db::BookEdit {
+            title: Some("Dune (Deluxe)".to_string()),
+            page_count: Some(Some(900)),
+            authors: Some(vec![
+                toku_db::ContributorEdit {
+                    name: "Frank Herbert".to_string(),
+                    role: None,
+                },
+                toku_db::ContributorEdit {
+                    name: "Brian Herbert".to_string(),
+                    role: Some("editor".to_string()),
+                },
+            ]),
+            ..Default::default()
+        };
+        toku_db::update_book_metadata(&db, &dune.id, &edit).unwrap();
+        toku_db::set_book_tags(&db, &dune.id, &["desert".to_string()]).unwrap();
+
+        let again = import_goodreads(&db, &csv_path, &commit, None).unwrap();
+        assert_eq!((again.imported, again.skipped), (0, 3));
+        let book = repo.get_book(&dune.id).unwrap();
+        assert_eq!(book.title, "Dune (Deluxe)");
+        assert_eq!(book.page_count, Some(900));
+        assert_eq!(repo.get_book_authors(&dune.id).unwrap().len(), 2);
+        let tags: Vec<String> = repo
+            .get_book_tags(&dune.id)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        assert_eq!(tags, ["desert"]);
+        let source: (String, bool) = db
+            .conn
+            .query_row(
+                "SELECT source, is_user_override FROM metadata_provenance
+                 WHERE book_id = ?1 AND field_name = 'title'",
+                [dune.id.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(source, ("user".to_string(), true));
+    }
+
+    #[test]
     fn import_goodreads_nonstandard_exclusive_shelf_becomes_tag() {
         let tmp = tempfile::TempDir::new().unwrap();
         let csv_path = tmp.path().join("custom_shelf.csv");

@@ -25,7 +25,8 @@ pub use database::Database;
 #[cfg(feature = "sqlcipher")]
 pub use database::{process_db_key, set_process_db_key};
 pub use edit_book::{
-    BookEdit, ContributorEdit, create_shelf, set_book_shelves, set_book_tags, update_book_metadata,
+    BookEdit, BookEditRequest, ContributorEdit, EditOutcome, change_book_shelves, change_book_tags,
+    create_shelf, edit_book, set_book_shelves, set_book_tags, update_book_metadata,
 };
 pub use error::DbError;
 pub use library_check::{

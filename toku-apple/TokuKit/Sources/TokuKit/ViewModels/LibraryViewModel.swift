@@ -232,9 +232,9 @@ public final class LibraryViewModel: ObservableObject {
 
     // MARK: - Edits
 
-    /// Delete a book by ID.
-    public func deleteBook(id: String) {
-        write { try $0.deleteBook(id: id) }
+    /// Delete a book by ID; `completion` runs once it's done (and the reload has started).
+    public func deleteBook(id: String, completion: (@MainActor () -> Void)? = nil) {
+        write({ try $0.deleteBook(id: id) }, completion: completion)
     }
 
     /// Update a book's reading status.

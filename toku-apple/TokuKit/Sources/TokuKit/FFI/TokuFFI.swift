@@ -22,6 +22,9 @@ public enum TokuError: LocalizedError {
     /// A backup couldn't be decrypted: wrong passphrase, or a changed or damaged file. The
     /// message is user-facing.
     case wrongKey(String)
+    /// The data changed since it was read (for example another device's change arrived while a
+    /// book was being edited); nothing was written. The message is user-facing.
+    case conflict(String)
     case unknown(Int32)
 
     public var errorDescription: String? {
@@ -51,6 +54,8 @@ public enum TokuError: LocalizedError {
         case .provider:
             return "Open Library couldn't answer right now. Try again later."
         case .wrongKey(let msg):
+            return msg
+        case .conflict(let msg):
             return msg
         case .unknown(let code):
             return "Unknown error (code \(code))"
@@ -583,6 +588,8 @@ public final class TokuFFI: @unchecked Sendable {
             throw TokuError.provider(lastError())
         case TOKU_STATUS_ERROR_WRONG_KEY:
             throw TokuError.wrongKey(lastError())
+        case TOKU_STATUS_ERROR_CONFLICT:
+            throw TokuError.conflict(lastError())
         default:
             throw TokuError.unknown(Int32(status.rawValue))
         }

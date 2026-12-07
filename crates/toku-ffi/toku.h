@@ -71,6 +71,11 @@ typedef enum TokuStatus {
    * damaged.
    */
   TOKU_STATUS_ERROR_WRONG_KEY = 13,
+  /**
+   * The data changed since the caller last read it (for example a sync pull while a book was
+   * being edited); nothing was written. The message is user-facing.
+   */
+  TOKU_STATUS_ERROR_CONFLICT = 14,
 } TokuStatus;
 
 /**
@@ -831,6 +836,27 @@ enum TokuStatus toku_update_book(struct TokuDb *db,
                                  const char *id,
                                  const char *edit_json,
                                  char **out_json);
+
+/**
+ * Save an edit from the edit screen in one transaction. `request_json` is
+ * `{"edit": {...}, "expected": {...}, "add_tags": [...], "remove_tags": [...],
+ * "join_shelves": [...], "new_shelves": [...], "remove_shelves": [...]}`: `edit` as for
+ * `toku_update_book`; `expected` the stored values the user saw for exactly the fields `edit`
+ * changes; tag and shelf changes applied to the book's current ones (`join_shelves` are
+ * existing shelves by exact name, `new_shelves` typed names). If the book changed since
+ * (another device, through sync), nothing is written and `ERROR_CONFLICT` is returned with a
+ * user-facing message. Writes `{"changed": [...], "tags_changed": bool,
+ * "shelves_changed": bool}`.
+ *
+ * # Safety
+ * - `db` must be a valid handle from `toku_open`.
+ * - `id` and `request_json` must be valid NUL-terminated UTF-8 strings.
+ * - `out_json` must be a valid pointer to a `*mut c_char`.
+ */
+enum TokuStatus toku_edit_book(struct TokuDb *db,
+                               const char *id,
+                               const char *request_json,
+                               char **out_json);
 
 /**
  * Set a book's general tags to `names_json` (a JSON array of names; letter case doesn't make a

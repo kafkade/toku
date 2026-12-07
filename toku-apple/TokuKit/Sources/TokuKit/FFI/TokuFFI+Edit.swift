@@ -78,6 +78,60 @@ public struct BookEdit: Encodable, Equatable, Sendable {
     }
 }
 
+/// A save from the edit screen (see `TokuFFI.editBook`): the changed fields, the stored values
+/// the user saw for exactly those fields, and tag and shelf changes.
+public struct BookEditRequest: Encodable, Equatable, Sendable {
+    public var edit: BookEdit
+    public var expected: BookEdit
+    /// General tags to add (typed names) and remove (stored names).
+    public var addTags: [String]
+    public var removeTags: [String]
+    /// Existing shelves chosen in the list (exact names): one deleted meanwhile fails the save
+    /// with `.conflict` instead of being recreated.
+    public var joinShelves: [String]
+    /// Shelf names the user typed: an existing shelf by that name, or a new one.
+    public var newShelves: [String]
+    /// Shelves to take the book off (exact names).
+    public var removeShelves: [String]
+
+    public init(
+        edit: BookEdit = BookEdit(), expected: BookEdit = BookEdit(),
+        addTags: [String] = [], removeTags: [String] = [],
+        joinShelves: [String] = [], newShelves: [String] = [], removeShelves: [String] = []
+    ) {
+        self.edit = edit
+        self.expected = expected
+        self.addTags = addTags
+        self.removeTags = removeTags
+        self.joinShelves = joinShelves
+        self.newShelves = newShelves
+        self.removeShelves = removeShelves
+    }
+
+    /// Nothing to save.
+    public var isEmpty: Bool {
+        edit == BookEdit() && addTags.isEmpty && removeTags.isEmpty && joinShelves.isEmpty
+            && newShelves.isEmpty && removeShelves.isEmpty
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case edit, expected
+        case addTags = "add_tags"
+        case removeTags = "remove_tags"
+        case joinShelves = "join_shelves"
+        case newShelves = "new_shelves"
+        case removeShelves = "remove_shelves"
+    }
+}
+
+/// What a save changed.
+public struct BookEditOutcome: Decodable, Equatable, Sendable {
+    /// Metadata fields that changed (`authors` for the author list).
+    public let changed: [String]
+    public let tagsChanged: Bool
+    public let shelvesChanged: Bool
+}
+
 private struct EditOutcome: Decodable {
     let changed: [String]
 }
@@ -97,6 +151,14 @@ extension TokuFFI {
         let json = String(decoding: try JSONEncoder().encode(edit), as: UTF8.self)
         let out: EditOutcome = try call(id: id, json: json) { toku_update_book(db, $0, $1, $2) }
         return out.changed
+    }
+
+    /// Save an edit, its tags, and its shelves in one transaction. Throws `.conflict` (nothing
+    /// written) when the book changed since the user saw it, `.invalid` for bad input, and
+    /// `.notFound` for a book that isn't in the library.
+    public func editBook(id: String, _ request: BookEditRequest) throws -> BookEditOutcome {
+        let json = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
+        return try call(id: id, json: json) { toku_edit_book(db, $0, $1, $2) }
     }
 
     /// Set a book's general tags (letter case doesn't make a tag different). Mood, pace, and

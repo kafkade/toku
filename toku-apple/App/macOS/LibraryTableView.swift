@@ -15,6 +15,7 @@ extension Book {
 struct LibraryTableView: View {
     @ObservedObject var viewModel: LibraryViewModel
     @Binding var selectedBookID: String?
+    @State private var bookToDelete: PendingBookDeletion?
     var onImport: () -> Void
     var onAdd: () -> Void
     @State private var sortOrder: [KeyPathComparator<Book>]
@@ -81,11 +82,14 @@ struct LibraryTableView: View {
         .onChange(of: viewModel.descending) { _, _ in syncHeader() }
         .libraryActionAlert(viewModel)
         .contextMenu(forSelectionType: String.self) { ids in
-            if let id = ids.first {
-                Button("Delete Book", role: .destructive) {
-                    viewModel.deleteBook(id: id)
+            if let id = ids.first, let book = viewModel.books.first(where: { $0.id == id }) {
+                Button("Delete Book\u{2026}", role: .destructive) {
+                    bookToDelete = PendingBookDeletion(id: book.id, title: book.title)
                 }
             }
+        }
+        .confirmBookDeletion($bookToDelete, viewModel: viewModel) { deleted in
+            if selectedBookID == deleted { selectedBookID = nil }
         }
         .overlay { LibraryEmptyState(viewModel: viewModel, firstRunActions: AnyView(firstRunActions)) }
         .safeAreaInset(edge: .top) { filtersBar }

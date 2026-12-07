@@ -65,6 +65,10 @@ pub(crate) fn db_status(error: toku_db::DbError, context: &str) -> TokuStatus {
             set_last_error(&msg);
             TokuStatus::ErrorNotFound
         }
+        toku_db::DbError::Conflict(msg) => {
+            set_last_error(&msg);
+            TokuStatus::ErrorConflict
+        }
         e => {
             set_last_error(&format!("{context}: {e}"));
             TokuStatus::ErrorDb

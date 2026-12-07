@@ -15,6 +15,7 @@ struct LibraryView: View {
 
     @AppStorage("library.layout") private var layout = Layout.grid
     @State private var progressBook: Book?
+    @State private var bookToDelete: PendingBookDeletion?
     @State private var addRequest: AddBookRequest?
     /// The book to open once the add sheet has closed.
     @State private var bookToOpen: String?
@@ -60,6 +61,9 @@ struct LibraryView: View {
             }
             .refreshable { viewModel.loadBooks() }
             .libraryActionAlert(viewModel)
+            .confirmBookDeletion($bookToDelete, viewModel: viewModel) { deleted in
+                if selection?.wrappedValue == deleted { selection?.wrappedValue = nil }
+            }
             .sheet(item: $addRequest, onDismiss: openAddedBook) { request in
                 if let addVM = appState.makeAddBookViewModel(mode: request.mode) {
                     AddBookView(viewModel: addVM, presentationID: request.id) { outcome in
@@ -139,8 +143,8 @@ struct LibraryView: View {
             // Status changes (and finishing with a rating and note) happen on the book's
             // screen, which offers only what the reading state machine allows.
             Divider()
-            Button("Delete", systemImage: "trash", role: .destructive) {
-                viewModel.deleteBook(id: book.id)
+            Button("Delete Book\u{2026}", systemImage: "trash", role: .destructive) {
+                bookToDelete = PendingBookDeletion(id: book.id, title: book.title)
             }
         }
     }

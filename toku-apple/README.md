@@ -12,13 +12,13 @@ SwiftUI views → TokuKit view models → TokuFFI (Swift) → TokuFFI.xcframewor
 | Path | What |
 |---|---|
 | `project.yml` | XcodeGen spec (the `.xcodeproj` is generated, not committed) |
-| `App/Shared/` | App entry point, `AppState`, library components, book detail, statistics, progress sheet — both platforms |
+| `App/Shared/` | App entry point, `AppState`, library components, book detail, edit sheet, statistics, progress sheet — both platforms |
 | `App/iOS/` | iPhone/iPad navigation (tabs, split view), library grid/list, barcode scanner |
 | `App/macOS/` | Mac sidebar, library table and grid, menu commands |
 | `App/*.entitlements` | Per-platform entitlements (see [Signing](#signing)) |
 | `TokuKit/` | Swift package: `TokuKit` (FFI wrapper, models, view models), `TokuKitUI` (shared views) |
 | `Tests/TokuTests/` | App unit tests (library location, `AppState`, earlier-library migration) |
-| `Tests/TokuUITests/` | Launch smoke tests; browse, search, filter, detail, statistics, adding, covers, Goodreads import, and backup and restore |
+| `Tests/TokuUITests/` | Launch smoke tests; browse, search, filter, detail, statistics, adding, editing and deleting, covers, Goodreads import, and backup and restore |
 | `build-xcframework.sh` | Builds `build/TokuFFI.xcframework` (git-ignored) |
 | `TokuWatch*/` | **Dormant** watchOS app sources (`DORMANT.md`); not in the project or CI (see below) |
 
@@ -98,6 +98,31 @@ Rejected changes (for example a finish date before the start, or a page beyond t
 count) come back from Rust as `TokuError.invalid` with a message the app shows as is. Across
 devices, finishing a reading and deleting progress sync as session updates and progress
 deletes, which other devices apply once #284 lands.
+
+## Editing and deleting books (R-09)
+
+**Edit** on the book screen opens a sheet with **Cancel** and **Save**: title, subtitle,
+authors (each with a role; authors are listed first, and a row's ⋯ menu moves it within its
+role or removes it), format, pages (or hours and minutes for an audiobook), publication date,
+language, description, tags (removable chips, plus a field that suggests your other tags or
+creates a new one), and shelves (checkmarks, plus a field for a new shelf; smart shelves are
+listed but follow their rules). **Cancel** asks before discarding changes, including a tag or
+shelf name typed but not added yet.
+
+Saving is one call, `toku_edit_book` (`editBook(id:_:)` in TokuKit), applied in a single
+transaction. Every edited field carries the value the sheet started from; if the stored value
+differs (another device's change synced in meanwhile), nothing is written and the call returns
+`TokuError.conflict`. The sheet then keeps your draft: fields you didn't touch take the latest
+values, and each field you changed that also changed underneath offers **Keep Mine** or **Use
+Theirs** before you save again. Tags and shelves are sent as changes (added, removed, joined,
+left), not as whole lists, so other tags and shelves changed meanwhile survive; joining a shelf
+that was deleted meanwhile is a conflict rather than a silent re-creation. Names and values are
+compared byte for byte, as the Rust core does (Swift `==` treats Unicode-equivalent strings as
+equal). Edits are recorded as yours, so a later import or lookup doesn't undo them.
+
+**Delete Book** is in the book screen's ⋯ menu, in the edit sheet (on the Mac, at the leading
+end of its button bar), and in the library's context menu; it always asks first. The deleted
+book's screen closes (iPhone) or the detail clears (Mac, iPad).
 
 ## Adding books (R-04, R-05)
 
@@ -243,6 +268,22 @@ produces: a segment is chosen with one tap and must then be selected with its sc
 navigation decides from what is on screen before each tap, and a library wait that times out
 reports what the library shows instead (launch error, loading, failed query, empty, other
 count).
+
+Pitfalls these tests already work around; keep to them in new tests:
+
+- **Touch Bar on CI (Mac).** Hosted macOS runners have a Touch Bar that mirrors a dialog's
+  buttons, and XCUITest can't click the copies. Query dialog buttons under `app.windows`, not
+  `app.buttons["Title"]`; a local Mac without a Touch Bar won't show the failure.
+- **Confirmation dialogs on iOS 26** appear as a popover holding only the destructive button.
+  To cancel, tap `app.otherElements["PopoverDismissRegion"]`, not a screen coordinate.
+- **The Mac tests share your desktop.** Another app in front can take clicks or keyboard focus
+  (`app.activate()` before clicking into a sheet helps); leave the desktop idle while they run.
+- **A Mac sheet's button bar floats over the end of its form.** Scroll a row well clear of it
+  before clicking, and put destructive sheet actions in a `.destructiveAction` toolbar item
+  rather than at the bottom of the form.
+- **Don't insert views above a field being edited.** A `Section` that appears conditionally
+  above a text field rebuilds the form's rows and drops keyboard focus; show such messages in a
+  `safeAreaInset` banner instead (as the edit sheet does).
 
 ## Signing
 

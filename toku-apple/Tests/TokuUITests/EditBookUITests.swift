@@ -56,12 +56,12 @@ final class EditBookUITests: TokuUITestCase {
         try startEditing()
         try replaceText(in: "edit.title", with: "Not Saved")
         open(inWindow("edit.cancel"))
-        try waitFor(app.buttons["Discard Changes"].firstMatch)
+        try waitFor(dialogButtons["Discard Changes"].firstMatch)
         cancelConfirmation(keeping: "Keep Editing")
-        try waitForGone(app.buttons["Discard Changes"].firstMatch)
+        try waitForGone(dialogButtons["Discard Changes"].firstMatch)
         try waitFor(inWindow("edit.title"))
         open(inWindow("edit.cancel"))
-        let discard = app.buttons["Discard Changes"].firstMatch
+        let discard = dialogButtons["Discard Changes"].firstMatch
         try waitFor(discard)
         open(discard)
         try waitForGone(inWindow("edit.title"))
@@ -149,8 +149,19 @@ final class EditBookUITests: TokuUITestCase {
     }
 
     /// The confirmation's destructive button (not the sheet's own Delete Book row).
-    private var deleteConfirmation: XCUIElement {
+    /// Buttons of the app's windows, with their sheets and alerts. On a Mac with a Touch Bar
+    /// (hosted CI runners have one) a dialog's buttons are mirrored there too, and a title query
+    /// can match the Touch Bar copy, which can't be clicked.
+    private var dialogButtons: XCUIElementQuery {
+        #if os(macOS)
+        app.windows.buttons
+        #else
         app.buttons
+        #endif
+    }
+
+    private var deleteConfirmation: XCUIElement {
+        dialogButtons
             .matching(NSPredicate(format: "label == 'Delete Book' AND identifier != 'edit.delete'"))
             .firstMatch
     }
@@ -172,10 +183,10 @@ final class EditBookUITests: TokuUITestCase {
         if outside.waitForExistence(timeout: 3) {
             outside.tap()
         } else {
-            app.buttons[title].firstMatch.tap()
+            dialogButtons[title].firstMatch.tap()
         }
         #else
-        let button = app.buttons[title].firstMatch
+        let button = dialogButtons[title].firstMatch
         if button.waitForExistence(timeout: 3) {
             open(button)
         } else {

@@ -78,7 +78,9 @@ struct ContentView: View {
             }
         } detail: {
             if let bookID = selectedBookID, let ffi = appState.ffi {
-                BookDetailView(bookID: bookID, ffi: ffi)
+                BookDetailView(bookID: bookID, ffi: ffi) { deleted in
+                    if selectedBookID == deleted { selectedBookID = nil }
+                }
             } else {
                 Text("Select a book to see details")
                     .foregroundStyle(.secondary)

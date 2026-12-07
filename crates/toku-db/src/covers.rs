@@ -535,14 +535,15 @@ mod tests {
 
         // Snapshots (fresh-device bootstrap) carry no cover cache data either.
         let mut book = toku_core::Book::new("With a cover");
-        book.cover_hash = Some("abc".into());
+        // Not hex, so it can't turn up by chance in the snapshot's UUIDs and HLCs.
+        book.cover_hash = Some("cover-zzz".into());
         BookRepository::new(&db).create_book(&book).unwrap();
         let snapshot = crate::SnapshotRepository::new(&db)
             .export_snapshot(Uuid::now_v7(), "0")
             .unwrap();
         let json = serde_json::to_string(&snapshot).unwrap();
         assert!(!json.contains("cover_hash"), "{json}");
-        assert!(!json.contains("abc"));
+        assert!(!json.contains("cover-zzz"));
 
         // A hard delete (as a replace restore does) takes the index row with it.
         db.conn

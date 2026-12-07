@@ -22,4 +22,9 @@ pub enum DbError {
 
     #[error("encryption error: {0}")]
     Encryption(String),
+
+    /// The data changed since the user last saw it (for example a sync pull while an edit was
+    /// open); nothing was written. The message is user-facing.
+    #[error("{0}")]
+    Conflict(String),
 }

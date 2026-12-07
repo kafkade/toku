@@ -105,6 +105,9 @@ pub enum TokuStatus {
     /// A backup couldn't be decrypted: the passphrase is wrong, or the file was changed or
     /// damaged.
     ErrorWrongKey = 13,
+    /// The data changed since the caller last read it (for example a sync pull while a book was
+    /// being edited); nothing was written. The message is user-facing.
+    ErrorConflict = 14,
 }
 
 // ── Opaque handle ───────────────────────────────────────────────────────

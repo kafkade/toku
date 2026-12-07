@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Edit a book on iPhone and Mac (**Edit** on the book's screen): title, subtitle, authors with
+  their roles and order, format, pages or length, publication date, language, description,
+  tags (with suggestions from your other tags, or new ones), and shelves (including a new
+  shelf). Everything saves together, and what you change is kept as yours, so importing again
+  never undoes it. If another device changed the same book while you were editing, nothing is
+  overwritten: you see what changed and choose which version to keep (#271)
+- Delete a book from its screen (in the ⋯ menu or the edit screen), always after confirming
+  (#271)
+
 - Edit a book from the iPhone and Mac core: its title, subtitle, authors (with roles and in
   order), page count, length, format, publication date, language, and description; its tags;
   and its shelves, including making a new shelf. What you change is recorded as yours, so
@@ -165,6 +174,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   On the Mac you can also drop the CSV onto the import screen (#272)
 
 ### Changed
+
+- Deleting a book from the library's menu now asks first (#271)
+- In dark mode, buttons and other controls in the app's accent colour are easier to read
+  (#271)
 
 - Encrypted backups (`toku export backup --encrypt`) no longer store covers or ebook file
   contents unencrypted beside the encrypted library; they leave them out (covers are fetched

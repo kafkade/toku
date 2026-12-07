@@ -358,3 +358,65 @@ extension View {
         #endif
     }
 }
+
+/// A book waiting for the user to confirm its deletion from a library menu.
+struct PendingBookDeletion: Identifiable, Equatable {
+    let id: String
+    let title: String
+}
+
+extension View {
+    /// Ask before deleting a book chosen in a library menu. On confirmation the book is deleted,
+    /// the library and statistics refresh, and `onDeleted` gets its ID (to clear a selection).
+    func confirmBookDeletion(
+        _ pending: Binding<PendingBookDeletion?>, viewModel: LibraryViewModel,
+        onDeleted: @escaping (String) -> Void = { _ in }
+    ) -> some View {
+        modifier(ConfirmBookDeletion(pending: pending, viewModel: viewModel, onDeleted: onDeleted))
+    }
+}
+
+private struct ConfirmBookDeletion: ViewModifier {
+    @Binding var pending: PendingBookDeletion?
+    @ObservedObject var viewModel: LibraryViewModel
+    let onDeleted: (String) -> Void
+    @EnvironmentObject private var appState: AppState
+
+    func body(content: Content) -> some View {
+        content.confirmingBookDeletion(
+            Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+            title: pending?.title ?? "this book"
+        ) { [book = pending] in
+            guard let book else { return }
+            viewModel.deleteBook(id: book.id) {
+                appState.statsVM?.loadStats()
+                onDeleted(book.id)
+            }
+        }
+    }
+}
+
+extension View {
+    /// Ask before deleting a book: an alert on the Mac (as macOS confirms destructive actions),
+    /// a confirmation dialog on iPhone.
+    func confirmingBookDeletion(
+        _ isPresented: Binding<Bool>, title: String, delete: @escaping () -> Void
+    ) -> some View {
+        #if os(macOS)
+        alert("Delete \u{201C}\(title)\u{201D}?", isPresented: isPresented) {
+            Button("Delete Book", role: .destructive, action: delete)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This removes it from your library.")
+        }
+        #else
+        confirmationDialog(
+            "Delete \u{201C}\(title)\u{201D}?", isPresented: isPresented, titleVisibility: .visible
+        ) {
+            Button("Delete Book", role: .destructive, action: delete)
+        } message: {
+            Text("This removes it from your library.")
+        }
+        #endif
+    }
+}

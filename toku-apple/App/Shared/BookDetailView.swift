@@ -3,11 +3,21 @@ import TokuKit
 import TokuKitUI
 
 /// Full book details: pushed on iPhone, the detail pane on iPad and Mac. Shows the cover
-/// placeholder, metadata, identifiers, tags, shelves, and reading history.
+/// placeholder, metadata, identifiers, tags, shelves, and reading history; edits and deletes
+/// the book (R-09).
 struct BookDetailView: View {
     let bookID: String
     let ffi: TokuFFI
+    /// The book was deleted: the split presenters clear their selection (if it's still this
+    /// book). Nil on iPhone, where the screen pops itself.
+    var onDeleted: ((String) -> Void)?
     @EnvironmentObject private var appState: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State private var editing: EditSession?
+    /// A book deleted from its edit sheet, handled once the sheet has closed.
+    @State private var deletedInSheet: String?
+    /// The book the user chose to delete from the ⋯ menu, fixed when the dialog opens.
+    @State private var deleting: PendingBookDeletion?
     @StateObject private var viewModel: BookDetailViewModel
     @State private var showProgressSheet = false
     @State private var showFinishSheet = false
@@ -15,10 +25,17 @@ struct BookDetailView: View {
     /// The progress entry to delete, with the book it belongs to.
     @State private var progressToDelete: (bookID: String, entry: ProgressEntry)?
 
-    init(bookID: String, ffi: TokuFFI) {
+    init(bookID: String, ffi: TokuFFI, onDeleted: ((String) -> Void)? = nil) {
         self.bookID = bookID
         self.ffi = ffi
+        self.onDeleted = onDeleted
         _viewModel = StateObject(wrappedValue: BookDetailViewModel(ffi: ffi))
+    }
+
+    /// One presentation of the edit sheet.
+    private struct EditSession: Identifiable {
+        let id = UUID()
+        let editor: BookEditor
     }
 
     var body: some View {
@@ -70,6 +87,20 @@ struct BookDetailView: View {
                     .padding()
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .confirmingBookDeletion(
+                    Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                    title: deleting?.title ?? detail.book.title
+                ) { [target = deleting] in
+                    guard let target else { return }
+                    Task {
+                        do {
+                            try await viewModel.deleteBook(id: target.id)
+                            leave(deleted: target.id)
+                        } catch {
+                            actionError = error.localizedDescription
+                        }
+                    }
+                }
             } else if viewModel.isLoading {
                 ProgressView()
             } else if let error = viewModel.errorMessage {
@@ -87,6 +118,37 @@ struct BookDetailView: View {
             }
         }
         .navigationTitle(viewModel.book?.title ?? "Book")
+        .toolbar {
+            if let detail = viewModel.current {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        editing = EditSession(editor: BookEditor(detail: detail, ffi: ffi))
+                    } label: {
+                        Label("Edit", systemImage: "pencil")
+                    }
+                    .help("Edit this book's details, tags, and shelves")
+                    .accessibilityIdentifier("detail.edit")
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button("Delete Book\u{2026}", systemImage: "trash", role: .destructive) {
+                            deleting = PendingBookDeletion(id: detail.book.id, title: detail.book.title)
+                        }
+                        .accessibilityIdentifier("detail.delete")
+                    } label: {
+                        Label("More", systemImage: "ellipsis.circle")
+                    }
+                    .accessibilityIdentifier("detail.more")
+                }
+            }
+        }
+        .sheet(item: $editing, onDismiss: finishDeletionFromSheet) { session in
+            BookEditView(
+                editor: session.editor,
+                onSaved: { [id = session.editor.bookID] in viewModel.bookWasEdited(id: id) },
+                onDeleted: { [id = session.editor.bookID] in deletedInSheet = id })
+        }
+
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #else
@@ -153,6 +215,25 @@ struct BookDetailView: View {
                     }
                 }
             }
+        }
+    }
+
+    // MARK: - Deleting
+
+    private func finishDeletionFromSheet() {
+        guard let id = deletedInSheet else { return }
+        deletedInSheet = nil
+        viewModel.bookWasDeleted(id: id)
+        leave(deleted: id)
+    }
+
+    /// Close the deleted book's screen: the split presenter clears its selection; on iPhone the
+    /// screen pops.
+    private func leave(deleted id: String) {
+        if let onDeleted {
+            onDeleted(id)
+        } else if id == bookID {
+            dismiss()
         }
     }
 

@@ -90,6 +90,39 @@ public final class BookDetailViewModel: ObservableObject {
         }
     }
 
+    // MARK: - Editing and deleting
+
+    /// A book was saved from the editor: reload it if it's still shown and refresh the rest.
+    public func bookWasEdited(id: String) {
+        if requestedID == id { loadBook(id: id) }
+        onChanged?()
+    }
+
+    /// Delete the book (from the book screen's menu). A book already gone counts as deleted.
+    public func deleteBook(id: String) async throws {
+        isSaving = true
+        defer { isSaving = false }
+        let ffi = self.ffi
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                queue.async { continuation.resume(with: Result { try ffi.deleteBook(id: id) }) }
+            }
+        } catch TokuError.notFound {}
+        bookWasDeleted(id: id)
+    }
+
+    /// A book was deleted (here or from its editor): stop loading it if it's the one shown, and
+    /// refresh the library and statistics.
+    public func bookWasDeleted(id: String) {
+        if requestedID == id {
+            generation += 1
+            isLoading = false
+            detail = nil
+            requestedID = nil
+        }
+        onChanged?()
+    }
+
     /// Run a change for `bookID` (the book the user acted on, even if another book is on screen
     /// by now) off the main actor; reload (if it's still shown) and notify on success, rethrow on
     /// failure (the caller shows it and keeps its draft).

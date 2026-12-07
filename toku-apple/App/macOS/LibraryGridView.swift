@@ -6,6 +6,7 @@ import TokuKitUI
 struct LibraryGridView: View {
     @ObservedObject var viewModel: LibraryViewModel
     @Binding var selectedBookID: String?
+    @State private var bookToDelete: PendingBookDeletion?
     var onImport: () -> Void
     var onAdd: () -> Void
 
@@ -23,8 +24,8 @@ struct LibraryGridView: View {
                             .onTapGesture { selectedBookID = book.id }
                             .onAppear { viewModel.loadMoreIfNeeded(current: book) }
                             .contextMenu {
-                                Button("Delete", role: .destructive) {
-                                    viewModel.deleteBook(id: book.id)
+                                Button("Delete Book\u{2026}", role: .destructive) {
+                                    bookToDelete = PendingBookDeletion(id: book.id, title: book.title)
                                 }
                             }
                     }
@@ -34,6 +35,9 @@ struct LibraryGridView: View {
             .padding()
         }
         .accessibilityIdentifier("library.grid")
+        .confirmBookDeletion($bookToDelete, viewModel: viewModel) { deleted in
+            if selectedBookID == deleted { selectedBookID = nil }
+        }
         .overlay {
             LibraryEmptyState(
                 viewModel: viewModel,

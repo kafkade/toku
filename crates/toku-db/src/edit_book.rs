@@ -6,7 +6,7 @@
 //! the changed fields, author link Create/Delete ops, and tag and shelf membership ops.
 
 use chrono::Utc;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use toku_core::{Author, BookFormat, ContributorRole, EntityType, OpType, Shelf, TagType};
 use uuid::Uuid;
 
@@ -70,6 +70,137 @@ fn positive(value: Option<i32>, message: &str) -> Result<Option<i32>, DbError> {
     match value {
         Some(n) if n <= 0 => Err(invalid(message)),
         other => Ok(other),
+    }
+}
+
+/// A save from the edit screen: the metadata fields the user changed, the values they saw for
+/// those fields, and the tags and shelves they added or removed.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct BookEditRequest {
+    pub edit: BookEdit,
+    /// The stored values the user saw for exactly the fields `edit` changes (the author list as
+    /// a whole). If any is no longer the book's value, the save fails with
+    /// [`DbError::Conflict`] and nothing is written.
+    pub expected: BookEdit,
+    /// General tags to add and remove (by name; ASCII letter case ignored).
+    pub add_tags: Vec<String>,
+    pub remove_tags: Vec<String>,
+    /// Existing shelves the user chose (exact names). One that no longer exists (deleted on
+    /// another device) fails the save with [`DbError::Conflict`] rather than being recreated.
+    pub join_shelves: Vec<String>,
+    /// Shelf names the user typed: an existing shelf by that name, or a new shelf.
+    pub new_shelves: Vec<String>,
+    /// Shelves to take the book off (exact names).
+    pub remove_shelves: Vec<String>,
+}
+
+/// What a save changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct EditOutcome {
+    /// Metadata fields that changed (`authors` for the author list).
+    pub changed: Vec<String>,
+    pub tags_changed: bool,
+    pub shelves_changed: bool,
+}
+
+/// Save an edit, its tags, and its shelves in one transaction: all of it, or (on any error,
+/// including a [`DbError::Conflict`] when the book changed since the user saw it) none of it.
+/// Tags and shelves are applied as additions and removals to the book's current ones, so a tag
+/// or shelf another device added meanwhile is kept.
+pub fn edit_book(
+    db: &Database,
+    book_id: &Uuid,
+    request: &BookEditRequest,
+) -> Result<EditOutcome, DbError> {
+    let guard = SavepointGuard::begin(&db.conn)?;
+    let repo = BookRepository::new(db);
+    let book = live_book(&repo, book_id)?;
+    check_expected(db, &book, &request.edit, &request.expected)?;
+    let changed = update_book_metadata(db, book_id, &request.edit)?;
+    let tags_changed = change_book_tags(db, book_id, &request.add_tags, &request.remove_tags)?;
+    let shelves_changed = change_book_shelves(
+        db,
+        book_id,
+        &request.join_shelves,
+        &request.new_shelves,
+        &request.remove_shelves,
+    )?;
+    guard.release()?;
+    Ok(EditOutcome {
+        changed,
+        tags_changed,
+        shelves_changed,
+    })
+}
+
+/// Fail unless `expected` names every field `edit` changes and each still matches the stored
+/// value exactly (as the user saw it, not normalized).
+fn check_expected(
+    db: &Database,
+    book: &toku_core::Book,
+    edit: &BookEdit,
+    expected: &BookEdit,
+) -> Result<(), DbError> {
+    let missing = (edit.title.is_some() && expected.title.is_none())
+        || (edit.subtitle.is_some() && expected.subtitle.is_none())
+        || (edit.authors.is_some() && expected.authors.is_none())
+        || (edit.page_count.is_some() && expected.page_count.is_none())
+        || (edit.duration_minutes.is_some() && expected.duration_minutes.is_none())
+        || (edit.format.is_some() && expected.format.is_none())
+        || (edit.pub_date.is_some() && expected.pub_date.is_none())
+        || (edit.language.is_some() && expected.language.is_none())
+        || (edit.description.is_some() && expected.description.is_none());
+    if missing {
+        return Err(invalid(
+            "Each changed field needs the value it had when editing began.",
+        ));
+    }
+    let mut same = expected.title.as_ref().is_none_or(|t| *t == book.title);
+    same &= expected
+        .subtitle
+        .as_ref()
+        .is_none_or(|v| *v == book.subtitle);
+    same &= expected
+        .pub_date
+        .as_ref()
+        .is_none_or(|v| *v == book.pub_date);
+    same &= expected
+        .language
+        .as_ref()
+        .is_none_or(|v| *v == book.language);
+    same &= expected
+        .description
+        .as_ref()
+        .is_none_or(|v| *v == book.description);
+    same &= expected.page_count.is_none_or(|v| v == book.page_count);
+    same &= expected
+        .duration_minutes
+        .is_none_or(|v| v == book.duration_minutes);
+    same &= expected
+        .format
+        .as_ref()
+        .is_none_or(|f| f.as_str() == book.format.as_str());
+    if let Some(authors) = &expected.authors {
+        let seen: Vec<(String, String)> = authors
+            .iter()
+            .map(|a| {
+                (
+                    a.name.clone(),
+                    a.role.clone().unwrap_or_else(|| "author".into()),
+                )
+            })
+            .collect();
+        let current = stored_contributors(db, &book.id)?;
+        same &= seen == current;
+    }
+    if same {
+        Ok(())
+    } else {
+        Err(DbError::Conflict(format!(
+            "\"{}\" changed on another device while you were editing.",
+            book.title
+        )))
     }
 }
 
@@ -155,7 +286,7 @@ pub fn update_book_metadata(
         )?;
     }
     if let Some(authors) = authors
-        && replace_authors(&repo, book_id, &authors)?
+        && replace_authors(db, &repo, book_id, &authors)?
     {
         upsert_provenance(db, book_id, "authors", "user", &now, true)?;
         db.conn.execute(
@@ -192,7 +323,39 @@ fn live_book(repo: &BookRepository, book_id: &Uuid) -> Result<toku_core::Book, D
     })
 }
 
-/// The cleaned author list: trimmed, blank names dropped, each name and role once.
+/// The book's contributors as stored (name and role, unparsed) in their one order: authors
+/// first, then by position and name (as the book's details list them).
+fn stored_contributors(db: &Database, book_id: &Uuid) -> Result<Vec<(String, String)>, DbError> {
+    let mut stmt = db.conn.prepare(
+        "SELECT a.name, ba.role FROM book_authors ba JOIN authors a ON a.id = ba.author_id
+         WHERE ba.book_id = ?1
+         ORDER BY ba.role <> 'author', ba.position, a.name, a.id",
+    )?;
+    let rows = stmt.query_map([book_id.to_string()], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// [`stored_contributors`] with parsed roles.
+#[cfg(test)]
+fn current_contributors(
+    db: &Database,
+    book_id: &Uuid,
+) -> Result<Vec<(String, ContributorRole)>, DbError> {
+    stored_contributors(db, book_id)?
+        .into_iter()
+        .map(|(name, role)| {
+            let role = role
+                .parse::<ContributorRole>()
+                .map_err(|e| DbError::InvalidOperation(e.to_string()))?;
+            Ok((name, role))
+        })
+        .collect()
+}
+
+/// The cleaned author list: trimmed, blank names dropped, each name and role once, authors
+/// before other roles (otherwise in the given order).
 fn contributors(list: &[ContributorEdit]) -> Result<Vec<(String, ContributorRole)>, DbError> {
     let mut out: Vec<(String, ContributorRole)> = Vec::new();
     for entry in list {
@@ -210,26 +373,31 @@ fn contributors(list: &[ContributorEdit]) -> Result<Vec<(String, ContributorRole
             out.push((name.to_string(), role));
         }
     }
+    out.sort_by_key(|(_, role)| *role != ContributorRole::Author);
     Ok(out)
 }
 
 /// Make the book's author list `authors`, in order. Returns whether it changed.
 fn replace_authors(
+    db: &Database,
     repo: &BookRepository,
     book_id: &Uuid,
     authors: &[(String, ContributorRole)],
 ) -> Result<bool, DbError> {
-    let current: Vec<(String, ContributorRole)> = repo
-        .get_book_authors(book_id)?
-        .into_iter()
-        .map(|(author, link)| (author.name, link.role))
+    let stored = stored_contributors(db, book_id)?;
+    let canonical: Vec<(String, String)> = authors
+        .iter()
+        .map(|(name, role)| (name.clone(), role.as_str().to_string()))
         .collect();
-    if current == authors {
+    if stored == canonical {
         return Ok(false);
     }
-    for (name, role) in &current {
-        if !authors.contains(&(name.clone(), *role)) {
-            repo.remove_book_author(book_id, name, *role)?;
+    // Links are identified by their stored role; one not in the list, or stored in another
+    // form than its role's (for example "Author" from another device), is removed and, if
+    // still wanted, added back below.
+    for (name, role) in &stored {
+        if !canonical.contains(&(name.clone(), role.clone())) {
+            repo.remove_book_author(book_id, name, role)?;
         }
     }
     for (position, (name, role)) in authors.iter().enumerate() {
@@ -238,29 +406,65 @@ fn replace_authors(
     Ok(true)
 }
 
+/// Trimmed, non-blank names, each once (ASCII letter case ignored, as tags match).
+fn distinct_names(list: &[String]) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    for name in list.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(name)) {
+            out.push(name);
+        }
+    }
+    out
+}
+
 /// Make the book's general tags exactly `names` (case-insensitive, like tags themselves: a name
 /// differing only in case keeps the existing tag). Mood, pace, and content-warning tags are
 /// left alone. Returns whether anything changed.
 pub fn set_book_tags(db: &Database, book_id: &Uuid, names: &[String]) -> Result<bool, DbError> {
     let repo = BookRepository::new(db);
-    live_book(&repo, book_id)?;
-    let mut wanted: Vec<&str> = Vec::new();
-    for name in names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
-        if !wanted.iter().any(|w| w.eq_ignore_ascii_case(name)) {
-            wanted.push(name);
-        }
-    }
     let guard = SavepointGuard::begin(&db.conn)?;
-    let current = repo.get_book_tags_by_type(book_id, TagType::General)?;
+    live_book(&repo, book_id)?;
+    let wanted = distinct_names(names);
+    let remove: Vec<String> = repo
+        .get_book_tags_by_type(book_id, TagType::General)?
+        .into_iter()
+        .filter(|t| !wanted.iter().any(|w| w.eq_ignore_ascii_case(&t.name)))
+        .map(|t| t.name)
+        .collect();
+    let add: Vec<String> = wanted.iter().map(|w| w.to_string()).collect();
+    let changed = change_book_tags(db, book_id, &add, &remove)?;
+    guard.release()?;
+    Ok(changed)
+}
+
+/// Add general tags (typed names: trimmed, ASCII letter case ignored) and remove others (their
+/// stored names, untrimmed, ASCII letter case ignored, as tag names are unique). Adding a tag
+/// the book has, or removing one it doesn't, does nothing. Returns whether anything changed.
+pub fn change_book_tags(
+    db: &Database,
+    book_id: &Uuid,
+    add: &[String],
+    remove: &[String],
+) -> Result<bool, DbError> {
+    let repo = BookRepository::new(db);
+    let guard = SavepointGuard::begin(&db.conn)?;
+    live_book(&repo, book_id)?;
+    let general = |repo: &BookRepository| repo.get_book_tags_by_type(book_id, TagType::General);
     let mut changed = false;
-    for tag in &current {
-        if !wanted.iter().any(|w| w.eq_ignore_ascii_case(&tag.name)) {
+    for name in remove {
+        if let Some(tag) = general(&repo)?
+            .into_iter()
+            .find(|t| t.name.eq_ignore_ascii_case(name))
+        {
             repo.remove_tag_from_book(book_id, &tag.name)?;
             changed = true;
         }
     }
-    for name in wanted {
-        if !current.iter().any(|t| t.name.eq_ignore_ascii_case(name)) {
+    for name in distinct_names(add) {
+        if !general(&repo)?
+            .iter()
+            .any(|t| t.name.eq_ignore_ascii_case(name))
+        {
             repo.add_tag_to_book(book_id, name)?;
             changed = true;
         }
@@ -269,42 +473,123 @@ pub fn set_book_tags(db: &Database, book_id: &Uuid, names: &[String]) -> Result<
     Ok(changed)
 }
 
-/// Make the book's (regular) shelves exactly `names`. A name matching an existing shelf except
-/// for letter case is that shelf; a new name makes a shelf. Smart shelves can't be chosen:
-/// books join them by their rules. Returns whether anything changed.
+/// Make the book's (regular) shelves exactly `names` (each resolved as in
+/// [`change_book_shelves`]). Returns whether anything changed.
 pub fn set_book_shelves(db: &Database, book_id: &Uuid, names: &[String]) -> Result<bool, DbError> {
     let repo = BookRepository::new(db);
+    let guard = SavepointGuard::begin(&db.conn)?;
     live_book(&repo, book_id)?;
-    let shelves = repo.list_shelves()?;
+    let mut shelves = shelf_catalog(&repo)?;
     let mut wanted: Vec<String> = Vec::new();
     for name in names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
-        let existing = shelves.iter().find(|s| s.name.eq_ignore_ascii_case(name));
-        if let Some(shelf) = existing.filter(|s| s.is_smart) {
-            return Err(invalid(format!(
-                "\"{}\" is a smart shelf: books join it by its rules.",
-                shelf.name
-            )));
-        }
-        let name = existing.map_or(name.to_string(), |s| s.name.clone());
+        let name = resolve_shelf(&mut shelves, name)?;
         if !wanted.contains(&name) {
             wanted.push(name);
         }
     }
-    let guard = SavepointGuard::begin(&db.conn)?;
-    let current: Vec<Shelf> = repo
+    let remove: Vec<String> = repo
         .get_book_shelves(book_id)?
         .into_iter()
-        .filter(|s| !s.is_smart)
+        .filter(|s| !s.is_smart && !wanted.contains(&s.name))
+        .map(|s| s.name)
         .collect();
+    let changed = change_book_shelves(db, book_id, &[], &wanted, &remove)?;
+    guard.release()?;
+    Ok(changed)
+}
+
+/// The shelf a typed name means: the shelf with exactly that name, else the one shelf whose
+/// name differs only in ASCII letter case, else a new shelf with that name. Refused for a smart
+/// shelf (books join it by its rules) and when several shelves differ only in letter case.
+fn resolve_shelf(shelves: &mut Vec<(String, bool)>, name: &str) -> Result<String, DbError> {
+    let shelf = match shelves.iter().find(|s| s.0 == name) {
+        Some(exact) => Some(exact),
+        None => {
+            let folded: Vec<&(String, bool)> = shelves
+                .iter()
+                .filter(|s| s.0.eq_ignore_ascii_case(name))
+                .collect();
+            if folded.len() > 1 {
+                return Err(invalid(format!(
+                    "Several shelves are named \"{name}\" in different letter case; choose one \
+                     from the list."
+                )));
+            }
+            folded.first().copied()
+        }
+    };
+    match shelf {
+        Some((name, true)) => Err(invalid(format!(
+            "\"{name}\" is a smart shelf: books join it by its rules."
+        ))),
+        Some((name, false)) => Ok(name.clone()),
+        None => {
+            // A later name in the same save resolves to this one.
+            shelves.push((name.to_string(), false));
+            Ok(name.to_string())
+        }
+    }
+}
+
+/// Every shelf's name and whether it's smart.
+fn shelf_catalog(repo: &BookRepository) -> Result<Vec<(String, bool)>, DbError> {
+    Ok(repo
+        .list_shelves()?
+        .into_iter()
+        .map(|s| (s.name, s.is_smart))
+        .collect())
+}
+
+/// Put the book on shelves and take it off others. `join` names existing shelves exactly: one
+/// that no longer exists (deleted on another device) or became smart fails with
+/// [`DbError::Conflict`]. `create` names are typed by the user and resolved as in
+/// [`resolve_shelf`] (a new name makes a shelf). `remove` names are exact. Already on, or
+/// already off, does nothing. Returns whether anything changed.
+pub fn change_book_shelves(
+    db: &Database,
+    book_id: &Uuid,
+    join: &[String],
+    create: &[String],
+    remove: &[String],
+) -> Result<bool, DbError> {
+    let repo = BookRepository::new(db);
+    let guard = SavepointGuard::begin(&db.conn)?;
+    live_book(&repo, book_id)?;
+    let mut shelves = shelf_catalog(&repo)?;
+    let mut targets: Vec<String> = Vec::new();
+    for name in join {
+        match shelves.iter().find(|s| &s.0 == name) {
+            Some((name, false)) => targets.push(name.clone()),
+            _ => {
+                return Err(DbError::Conflict(format!(
+                    "The shelf \"{name}\" was changed or deleted on another device."
+                )));
+            }
+        }
+    }
+    for name in create.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
+        let name = resolve_shelf(&mut shelves, name)?;
+        if !targets.contains(&name) {
+            targets.push(name);
+        }
+    }
+    let on = |repo: &BookRepository| -> Result<Vec<String>, DbError> {
+        Ok(repo
+            .get_book_shelves(book_id)?
+            .into_iter()
+            .filter(|s| !s.is_smart)
+            .map(|s| s.name)
+            .collect())
+    };
     let mut changed = false;
-    for shelf in &current {
-        if !wanted.contains(&shelf.name) {
-            repo.remove_book_from_shelf(book_id, &shelf.name)?;
+    for name in remove {
+        if on(&repo)?.contains(name) {
+            repo.remove_book_from_shelf(book_id, name)?;
             changed = true;
         }
     }
-    for name in &wanted {
-        if !current.iter().any(|s| &s.name == name) {
+    for name in &targets {
+        if !on(&repo)?.contains(name) {
             repo.add_book_to_shelf(book_id, name)?;
             changed = true;
         }
@@ -608,5 +893,349 @@ mod tests {
         let fields = update.fields.unwrap();
         assert_eq!(fields["title"], "Dune (Deluxe)");
         assert!(fields.get("_base").is_some());
+    }
+
+    fn request(json: serde_json::Value) -> BookEditRequest {
+        serde_json::from_value(json).unwrap()
+    }
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn general_tags(db: &Database, id: &Uuid) -> Vec<String> {
+        let mut tags: Vec<String> = BookRepository::new(db)
+            .get_book_tags_by_type(id, TagType::General)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        tags.sort();
+        tags
+    }
+
+    fn shelf_names(db: &Database, id: &Uuid) -> Vec<String> {
+        BookRepository::new(db)
+            .get_book_shelves(id)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.name)
+            .collect()
+    }
+
+    #[test]
+    fn a_save_applies_metadata_tags_and_shelves_against_what_the_user_saw() {
+        let db = db();
+        let id = dune(&db);
+        let repo = BookRepository::new(&db);
+        repo.add_tag_to_book(&id, "desert").unwrap();
+        create_shelf(&db, "Favorites").unwrap();
+        // Meanwhile (a sync pull) another tag and shelf arrived; the user didn't see them.
+        repo.add_tag_to_book(&id, "classic").unwrap();
+        repo.add_book_to_shelf(&id, "Later").unwrap();
+
+        let out = edit_book(
+            &db,
+            &id,
+            &request(serde_json::json!({
+                "edit": {"title": "Dune (Deluxe)", "language": null},
+                "expected": {"title": "Dune", "language": "en"},
+                "add_tags": ["SciFi"],
+                "remove_tags": ["desert"],
+                "join_shelves": ["Favorites"],
+                "new_shelves": [" To Re-read "],
+            })),
+        )
+        .unwrap();
+        assert_eq!(out.changed, ["title", "language"]);
+        assert!(out.tags_changed && out.shelves_changed);
+        assert_eq!(general_tags(&db, &id), ["SciFi", "classic"]);
+        assert_eq!(shelf_names(&db, &id), ["Favorites", "Later", "To Re-read"]);
+    }
+
+    #[test]
+    fn a_value_changed_since_the_user_saw_it_fails_the_whole_save() {
+        let db = db();
+        let id = dune(&db);
+        create_shelf(&db, "Favorites").unwrap();
+        let save = |expected_title: &str, shelves: serde_json::Value| {
+            edit_book(
+                &db,
+                &id,
+                &request(serde_json::json!({
+                    "edit": {"title": "Mine", "page_count": 500},
+                    "expected": {"title": expected_title, "page_count": 412},
+                    "add_tags": ["new"],
+                    "join_shelves": shelves,
+                })),
+            )
+        };
+        assert!(matches!(
+            save("Dune (theirs)", serde_json::json!([])),
+            Err(DbError::Conflict(_))
+        ));
+        // A chosen shelf deleted meanwhile isn't recreated.
+        assert!(matches!(
+            save("Dune", serde_json::json!(["Gone"])),
+            Err(DbError::Conflict(_))
+        ));
+        let book = BookRepository::new(&db).get_book(&id).unwrap();
+        assert_eq!((book.title.as_str(), book.page_count), ("Dune", Some(412)));
+        assert!(general_tags(&db, &id).is_empty());
+        assert!(
+            BookRepository::new(&db)
+                .get_shelf_by_name("Gone")
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(provenance(&db, &id, "title").map(|p| p.1), Some(false));
+
+        // Every edited field needs the value it had; omitted and null differ.
+        let missing = edit_book(
+            &db,
+            &id,
+            &request(serde_json::json!({"edit": {"subtitle": "X"}, "expected": {}})),
+        );
+        assert!(matches!(missing, Err(DbError::InvalidInput(_))));
+        edit_book(
+            &db,
+            &id,
+            &request(
+                serde_json::json!({"edit": {"subtitle": "X"}, "expected": {"subtitle": null}}),
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn expected_values_are_compared_as_stored() {
+        let db = db();
+        let id = dune(&db);
+        db.conn
+            .execute(
+                "UPDATE books SET subtitle = '  spaced  ' WHERE id = ?1",
+                [id.to_string()],
+            )
+            .unwrap();
+        let save = |seen: &str| {
+            edit_book(
+                &db,
+                &id,
+                &request(serde_json::json!({
+                    "edit": {"subtitle": "Tidy"},
+                    "expected": {"subtitle": seen},
+                })),
+            )
+        };
+        assert!(matches!(save("spaced"), Err(DbError::Conflict(_))));
+        save("  spaced  ").unwrap();
+    }
+
+    #[test]
+    fn contributors_keep_one_order_with_authors_first() {
+        let db = db();
+        let id = dune(&db);
+        let save = |authors: serde_json::Value, seen: serde_json::Value| {
+            edit_book(
+                &db,
+                &id,
+                &request(serde_json::json!({
+                    "edit": {"authors": authors},
+                    "expected": {"authors": seen},
+                })),
+            )
+        };
+        save(
+            serde_json::json!([
+                {"name": "John Schoenherr", "role": "illustrator"},
+                {"name": "Frank Herbert"},
+                {"name": "Brian Herbert"},
+            ]),
+            serde_json::json!([{"name": "Frank Herbert", "role": "author"}]),
+        )
+        .unwrap();
+        let shown = current_contributors(&db, &id).unwrap();
+        assert_eq!(
+            shown,
+            [
+                ("Frank Herbert".to_string(), ContributorRole::Author),
+                ("Brian Herbert".to_string(), ContributorRole::Author),
+                ("John Schoenherr".to_string(), ContributorRole::Illustrator),
+            ]
+        );
+        // What the details show is what a later edit expects: no false conflict.
+        save(
+            serde_json::json!([
+                {"name": "Brian Herbert"},
+                {"name": "Frank Herbert"},
+                {"name": "John Schoenherr", "role": "illustrator"},
+            ]),
+            serde_json::json!([
+                {"name": "Frank Herbert", "role": "author"},
+                {"name": "Brian Herbert", "role": "author"},
+                {"name": "John Schoenherr", "role": "illustrator"},
+            ]),
+        )
+        .unwrap();
+        assert_eq!(
+            current_contributors(&db, &id).unwrap()[0].0,
+            "Brian Herbert"
+        );
+    }
+
+    #[test]
+    fn shelf_names_resolve_exactly_then_by_case_and_refuse_ambiguity() {
+        let db = db();
+        let id = dune(&db);
+        let repo = BookRepository::new(&db);
+        repo.create_shelf("Later").unwrap();
+        repo.create_shelf("LATER").unwrap();
+        let add = |typed: &str| change_book_shelves(&db, &id, &[], &names(&[typed]), &[]);
+        assert!(matches!(add("later"), Err(DbError::InvalidInput(_))));
+        assert!(add("LATER").unwrap());
+        assert_eq!(shelf_names(&db, &id), ["LATER"]);
+        // Removing what isn't there does nothing.
+        assert!(!change_book_shelves(&db, &id, &[], &[], &names(&["Later"])).unwrap());
+        assert!(!change_book_tags(&db, &id, &[], &names(&["nope"])).unwrap());
+        // Typed twice in one save, in different case: one new shelf.
+        assert!(change_book_shelves(&db, &id, &[], &names(&["Next", "next"]), &[]).unwrap());
+        assert_eq!(shelf_names(&db, &id), ["LATER", "Next"]);
+    }
+
+    #[test]
+    fn removals_use_the_stored_name_and_roles_compare_as_stored() {
+        let db = db();
+        let id = dune(&db);
+        BookRepository::new(&db)
+            .add_tag_to_book(&id, "classic")
+            .unwrap();
+        // A tag stored with spaces (older CLI input) and a role stored as synced.
+        db.conn
+            .execute_batch(
+                "INSERT INTO tags (id, name, tag_type, created_at)
+                 VALUES ('01890000-0000-7000-8000-000000000001', ' classic ', 'general',
+                         '2026-01-01T00:00:00Z');",
+            )
+            .unwrap();
+        db.conn
+            .execute(
+                "INSERT INTO book_tags (book_id, tag_id)
+                 VALUES (?1, '01890000-0000-7000-8000-000000000001')",
+                [id.to_string()],
+            )
+            .unwrap();
+        assert!(change_book_tags(&db, &id, &[], &names(&[" classic "])).unwrap());
+        assert_eq!(general_tags(&db, &id), ["classic"]);
+
+        db.conn
+            .execute(
+                "UPDATE book_authors SET role = 'Author' WHERE book_id = ?1",
+                [id.to_string()],
+            )
+            .unwrap();
+        let seen = serde_json::json!([{"name": "Frank Herbert", "role": "Author"}]);
+        edit_book(
+            &db,
+            &id,
+            &request(serde_json::json!({
+                "edit": {"authors": [{"name": "Frank Herbert"}, {"name": "B"}]},
+                "expected": {"authors": seen},
+            })),
+        )
+        .unwrap();
+        assert_eq!(
+            stored_contributors(&db, &id).unwrap(),
+            [
+                ("Frank Herbert".to_string(), "author".to_string()),
+                ("B".to_string(), "author".to_string())
+            ]
+        );
+
+        // Sync changed a tag's spelling while the editor showed the old one.
+        BookRepository::new(&db)
+            .add_tag_to_book(&id, "Desert")
+            .unwrap();
+        db.conn
+            .execute("UPDATE tags SET name = 'desert' WHERE name = 'Desert'", [])
+            .unwrap();
+        assert!(change_book_tags(&db, &id, &[], &names(&["Desert"])).unwrap());
+        assert_eq!(general_tags(&db, &id), ["classic"]);
+    }
+
+    #[test]
+    fn a_late_failure_with_sync_on_leaves_no_trace() {
+        let db = db();
+        let sync = SyncRepository::new(&db);
+        sync.get_or_create_device("test").unwrap();
+        let id = dune(&db);
+        let ops = sync.count_unpushed_ops().unwrap();
+        // The shelf step fails after the metadata, authors, and tags were written.
+        db.conn
+            .execute_batch(
+                "CREATE TRIGGER fail BEFORE INSERT ON book_shelves
+                 BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
+            )
+            .unwrap();
+        let err = edit_book(
+            &db,
+            &id,
+            &request(serde_json::json!({
+                "edit": {"title": "Changed", "authors": [{"name": "Someone"}]},
+                "expected": {"title": "Dune", "authors": [{"name": "Frank Herbert"}]},
+                "add_tags": ["new"],
+                "new_shelves": ["Fresh"],
+            })),
+        );
+        assert!(err.is_err());
+        let book = BookRepository::new(&db).get_book(&id).unwrap();
+        assert_eq!(book.title, "Dune");
+        assert_eq!(
+            current_contributors(&db, &id).unwrap()[0].0,
+            "Frank Herbert"
+        );
+        assert!(general_tags(&db, &id).is_empty());
+        assert!(
+            BookRepository::new(&db)
+                .get_shelf_by_name("Fresh")
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(provenance(&db, &id, "title").map(|p| p.1), Some(false));
+        assert_eq!(sync.count_unpushed_ops().unwrap(), ops);
+    }
+
+    #[test]
+    fn adding_an_owned_isbn_from_a_lookup_keeps_the_users_edits() {
+        let db = db();
+        let id = add_book_full(
+            &db,
+            &NewBook {
+                title: "Dune".to_string(),
+                isbns: vec!["9780441172719".to_string()],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .book_id;
+        update_book_metadata(&db, &id, &edit(serde_json::json!({"title": "My Dune"}))).unwrap();
+        let lookup = add_book_full(
+            &db,
+            &NewBook {
+                title: "Dune (Open Library)".to_string(),
+                page_count: Some(999),
+                isbns: vec!["0441172717".to_string()],
+                source: crate::NewBookSource::OpenLibrary,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(!lookup.created);
+        assert_eq!(lookup.book_id, id);
+        let book = BookRepository::new(&db).get_book(&id).unwrap();
+        assert_eq!((book.title.as_str(), book.page_count), ("My Dune", None));
+        assert_eq!(
+            provenance(&db, &id, "title"),
+            Some(("user".to_string(), true))
+        );
     }
 }

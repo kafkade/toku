@@ -97,6 +97,43 @@ pub unsafe extern "C" fn toku_update_book(
     }))
 }
 
+/// Save an edit from the edit screen in one transaction. `request_json` is
+/// `{"edit": {...}, "expected": {...}, "add_tags": [...], "remove_tags": [...],
+/// "join_shelves": [...], "new_shelves": [...], "remove_shelves": [...]}`: `edit` as for
+/// `toku_update_book`; `expected` the stored values the user saw for exactly the fields `edit`
+/// changes; tag and shelf changes applied to the book's current ones (`join_shelves` are
+/// existing shelves by exact name, `new_shelves` typed names). If the book changed since
+/// (another device, through sync), nothing is written and `ERROR_CONFLICT` is returned with a
+/// user-facing message. Writes `{"changed": [...], "tags_changed": bool,
+/// "shelves_changed": bool}`.
+///
+/// # Safety
+/// - `db` must be a valid handle from `toku_open`.
+/// - `id` and `request_json` must be valid NUL-terminated UTF-8 strings.
+/// - `out_json` must be a valid pointer to a `*mut c_char`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn toku_edit_book(
+    db: *mut TokuDb,
+    id: *const c_char,
+    request_json: *const c_char,
+    out_json: *mut *mut c_char,
+) -> TokuStatus {
+    ffi_guard(AssertUnwindSafe(|| {
+        clear_last_error();
+        let id = match book_id(id) {
+            Ok(id) => id,
+            Err(st) => return st,
+        };
+        let request: toku_db::BookEditRequest = match json_arg(request_json, "edit request") {
+            Ok(request) => request,
+            Err(st) => return st,
+        };
+        with_db(db, out_json, "failed to save book", |handle| {
+            toku_db::edit_book(handle, &id, &request)
+        })
+    }))
+}
+
 /// Set a book's general tags to `names_json` (a JSON array of names; letter case doesn't make a
 /// tag different). Mood, pace, and content-warning tags are left alone. Writes
 /// `{"changed": bool}`.
@@ -273,6 +310,26 @@ mod tests {
         assert_eq!(detail["contributors"].as_array().unwrap().len(), 2);
         assert_eq!(detail["tags"].as_array().unwrap().len(), 2);
         assert_eq!(detail["shelves"], serde_json::json!(["Favorites"]));
+        unsafe { toku_close(db) };
+    }
+
+    #[test]
+    fn a_save_is_checked_against_what_the_user_saw() {
+        let (db, id) = library();
+        let id_c = c(&id);
+        let stale = c(r#"{"edit":{"title":"Mine"},"expected":{"title":"Not Dune"}}"#);
+        let (status, msg) =
+            call(|o| unsafe { toku_edit_book(db, id_c.as_ptr(), stale.as_ptr(), o) }).unwrap_err();
+        assert_eq!(status, TokuStatus::ErrorConflict as i32);
+        assert!(msg.contains("changed on another device"), "{msg}");
+
+        let ok = c(r#"{"edit":{"title":"Mine"},"expected":{"title":"Dune"},
+                       "add_tags":["classic"],"new_shelves":["Favorites"]}"#);
+        let out = call(|o| unsafe { toku_edit_book(db, id_c.as_ptr(), ok.as_ptr(), o) }).unwrap();
+        assert_eq!(
+            out,
+            serde_json::json!({"changed": ["title"], "tags_changed": true, "shelves_changed": true})
+        );
         unsafe { toku_close(db) };
     }
 

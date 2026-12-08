@@ -165,6 +165,18 @@ Exceptions the audit allows (each scoped to an element, a screen, or a geometry,
   the library table's combined title cells (near-black on white in the recording), text covered
   by the detail column or outside the window, and, while a sheet is up, elements that aren't the
   sheet's (the screen behind is audited on its own).
+- Mac, hosted CI runners only: the simulated Touch Bar, and the window's title-bar button group
+  (a parent/child mismatch AppKit reports).
+- Mac, on a 1× (non-Retina) screen only: a contrast report on a text is checked against that
+  text's own pixels, and fails only if they measure below 4.5:1. On the CI runner (1024×768 at
+  1×) the audit flagged the book's title, progress line, and catalogue number, which measured
+  12.3:1, 12.3:1, and 5.4:1 in the runner's own screenshot (the same 5.4:1 as labels it passed).
+  On Retina screens the audit's verdict stands.
+
+The CI runner's 1× screen also found real faults, now fixed: text centred on a half point (drawn
+blurred across two pixels), the book pane wider than its column in a narrow window with
+always-visible scroll bars (a fixed-width progress bar, and buttons that couldn't stack), and
+stacked text landing between pixels (the book pane now places each row on a whole point).
 
 The Mac sidebar's selected row is not an exception: it once was, and it hid a real failure (the
 dark scheme's light teal selection under paper text, 2.7:1). The sidebar now renders in the
@@ -172,13 +184,13 @@ light scheme, so AppKit draws the selection in deep teal (paper text about 6:1),
 checks it. macOS 26 lays its sidebar glass over the teal, which lightens the rendered colour a
 little.
 
-Not audited automatically: the Add Book and Edit Book sheets (unchanged here), Sync settings,
-and backup on iPhone. VoiceOver focus order and keyboard operation aren't covered by the audit.
+Not audited automatically: the Add Book and Edit Book sheets (unchanged here; #318), Sync
+settings, and backup on iPhone. VoiceOver focus order and keyboard operation aren't covered by the audit.
 
 ### Manual checks still owed
 
 - A VoiceOver pass over Reading → Log → Abandon on a device (#297).
-- Keyboard-only use of the Mac sidebar, table, and Now Reading strip.
+- Keyboard-only use of the Mac sidebar, table, and Now Reading strip (#319).
 
 ## Not covered here
 

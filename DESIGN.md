@@ -176,6 +176,9 @@ components:
     padding: "16px"
 ---
 
+<!-- The front matter's typography `title:` token is not the document title. -->
+<!-- markdownlint-configure-file { "MD025": { "front_matter_title": "" } } -->
+
 # Design System: toku
 
 ## Overview
@@ -319,7 +322,7 @@ Corners are gently rounded and grow with the object. Covers are 2 in table cells
 ### Lists and Tables
 
 - **Book row:** a 40×60 cover, title (Body medium, up to 2 lines), author (Subheadline, Secondary Ink), then one Caption status line: StatusLabel, stars, a flexible gap, and the catalogue № at the trailing edge. Where the list already names the status (Reading's Want to Read list), the row leaves out the StatusLabel (`showsStatus: false`).
-- **Mac library table:** sits on paper with no alternating row colours. The columns are № (Secondary Ink, tabular), Title (16×24 cover, title in medium weight, subtitle in Caption), Author, Status (StatusLabel), Rating (stars, empty when unrated), Pages (tabular, "—" when unknown), and Added (ISO date, tabular, Secondary Ink). The columns are fixed: hiding columns through customization crashed AppKit at launch (it animates the table while the first rows load). Every column except № sorts, and the sort runs in the Rust core across all pages. More rows load as you scroll. The Load More bar appears only while a page is loading or after a page fails to load.
+- **Mac library table:** sits on paper with no alternating row colours. The columns are № (Secondary Ink, tabular), Title (16×24 cover, title in medium weight, subtitle in Caption), Author, Status (StatusLabel), Rating (stars, empty when unrated), Pages (tabular, empty when unknown), and Added (ISO date, tabular, Secondary Ink). The columns are fixed: hiding columns through customization crashed AppKit at launch (it animates the table while the first rows load). Every column except № sorts, and the sort runs in the Rust core across all pages. More rows load as you scroll. The Load More bar appears only while a page is loading or after a page fails to load.
 
 ### Navigation
 
@@ -340,7 +343,7 @@ A history row on the detail screen draws each past reading as a 6-high teal caps
 
 ## Do's and Don'ts
 
-### Do:
+### Do
 
 - **Do** use deep teal for the shell (the iPhone header band, and the Mac sidebar's selection on Sidebar Teal) and for the one primary action per card. Keep everything else on paper, card, and rule.
 - **Do** render every status with `StatusLabel`: symbol plus word, in its ink.
@@ -353,7 +356,7 @@ A history row on the detail screen draws each past reading as a 6-high teal caps
 - **Do** mark an active filter chip with deep teal and paper text (the shell pair), and resting chips with Card.
 - **Do** drop the wash (keep its teal edge) at accessibility sizes and under Increase Contrast.
 
-### Don't:
+### Don't
 
 - **Don't** build a cover wall with stars as the library's primary view. Covers are fixed 2:3 objects in uniform rows.
 - **Don't** introduce a second interface hue, per-book colours, or random placeholder colours. Covers are the only multicolour element.

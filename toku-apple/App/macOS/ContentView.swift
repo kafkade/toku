@@ -111,8 +111,11 @@ struct ContentView: View {
                             if selectedBookID == deleted { selectedBookID = nil }
                         }
                     } else {
-                        Text("Select a book to see details")
-                            .foregroundStyle(Color.readableSecondary)
+                        WholePointCenter {
+                            Text("Select a book to see details")
+                                .foregroundStyle(Color.readableSecondary)
+                        }
+                        .background(Theme.paper)
                     }
                 }
                 .accessibilityElement(children: .contain)
@@ -181,5 +184,26 @@ struct ContentView: View {
         bookToOpen = nil
         if !(selection?.isLibrary ?? false) && selection != .libraryGrid { selection = .library }
         selectedBookID = id
+    }
+}
+
+/// Centres its content on whole points. Plain centring can land on a half point, which a 1×
+/// (non-Retina) display draws as a half pixel: the text's strokes blur across two pixels.
+private struct WholePointCenter: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            let origin = CGPoint(
+                x: (bounds.minX + (bounds.width - size.width) / 2).rounded(.down),
+                y: (bounds.minY + (bounds.height - size.height) / 2).rounded(.down)
+            )
+            subview.place(at: origin, proposal: ProposedViewSize(size))
+        }
     }
 }

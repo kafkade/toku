@@ -73,7 +73,8 @@ struct LibraryTableView: View {
                 if let pages = book.pageCount {
                     Text("\(pages)").monospacedDigit()
                 } else {
-                    Text("—").foregroundStyle(Theme.inkSecondary)
+                    // Empty, like an unrated book's rating: a lone dash is too faint to read.
+                    EmptyView()
                 }
             }
             .width(min: 40, ideal: 44)

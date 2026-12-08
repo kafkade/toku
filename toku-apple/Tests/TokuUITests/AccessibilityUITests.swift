@@ -1,4 +1,7 @@
 import XCTest
+#if os(macOS)
+import AppKit
+#endif
 
 /// N-07 accessibility baseline (#279): Xcode's accessibility audit (the checks of Accessibility
 /// Inspector: element descriptions, contrast, hit regions, clipped text, Dynamic Type, traits)
@@ -185,6 +188,8 @@ final class AccessibilityUITests: TokuUITestCase {
         // the sheet's own elements are known by membership, not by where they are.
         let sheet = app.sheets.firstMatch
         let inSheet: Set<String> = sheet.exists ? Self.elementKeys(in: sheet) : []
+        // Contrast reports to check against the text's own pixels (see below).
+        var toMeasure: [(XCUIElement, String)] = []
         #endif
         try app.performAccessibilityAudit(for: .all) { issue in
             #if os(macOS)
@@ -199,6 +204,17 @@ final class AccessibilityUITests: TokuUITestCase {
                     || (!stripFrame.isNull && stripFrame.intersects(element.frame))
             {
                 skipped.append("covered \(issue.compactDescription)")
+                return true
+            }
+            // On a 1× screen (the hosted runners' 1024×768), the audit reports text as low
+            // contrast that measures well above 4.5:1 in the runner's own screenshots: in CI run
+            // 48100759301 the book's title measured 13.7:1, and "№ 0004" measured the same 5.3:1
+            // as labels the audit passed. There the text's pixels decide; Retina screens keep the
+            // audit's verdict.
+            if issue.auditType == .contrast, Self.isOneXScreen, let element = issue.element,
+                element.elementType == .staticText
+            {
+                toMeasure.append((element, issue.compactDescription))
                 return true
             }
             #endif
@@ -216,7 +232,8 @@ final class AccessibilityUITests: TokuUITestCase {
                 skipped.append("under the keyboard \(issue.compactDescription)")
                 return true
             }
-            if Self.isSystemIssue(issue, tabBar: tabBar, navigationBar: navigationBar)
+            if Self.isSystemIssue(
+                issue, tabBar: tabBar, navigationBar: navigationBar, window: window)
                 || allowed(issue)
             {
                 skipped.append("\(issue.auditType.rawValue): \(issue.compactDescription)")
@@ -229,6 +246,18 @@ final class AccessibilityUITests: TokuUITestCase {
             found.append("\(issue.auditType): \(issue.compactDescription) — \(element ?? "no element")")
             return true
         }
+        #if os(macOS)
+        for (element, description) in toMeasure {
+            let ratio = Self.measuredContrast(of: element)
+            let measured = ratio.map { String(format: "%.1f:1", $0) } ?? "unmeasured"
+            if let ratio, ratio >= 4.5 {
+                skipped.append("measured \(measured) on a 1× screen: \(description)")
+            } else {
+                found.append("contrast \(measured) (measured on a 1× screen): \(description) — "
+                    + "'\(element.label)' '\(element.value as? String ?? "")' at \(element.frame)")
+            }
+        }
+        #endif
         if !skipped.isEmpty {
             let note = XCTAttachment(string: skipped.joined(separator: "\n"))
             note.name = "\(screen): allowed audit issues"
@@ -245,6 +274,43 @@ final class AccessibilityUITests: TokuUITestCase {
     /// Issues that belong to system-drawn controls, not to the app. Keep this list short and
     /// explain each entry.
     #if os(macOS)
+    private static var isOneXScreen: Bool { (NSScreen.main?.backingScaleFactor ?? 2) < 2 }
+
+    /// The contrast of an element's text as drawn: its most common colour is the background,
+    /// and the pixel farthest from it in luminance is the text (WCAG relative luminance).
+    private static func measuredContrast(of element: XCUIElement) -> Double? {
+        guard element.exists, let tiff = element.screenshot().image.tiffRepresentation,
+            let bitmap = NSBitmapImageRep(data: tiff)
+        else { return nil }
+        func luminance(_ color: NSColor) -> Double {
+            guard let c = color.usingColorSpace(.sRGB) else { return 0 }
+            func channel(_ v: CGFloat) -> Double {
+                let v = Double(v)
+                return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * channel(c.redComponent) + 0.7152 * channel(c.greenComponent)
+                + 0.0722 * channel(c.blueComponent)
+        }
+        var counts: [Int: Int] = [:]
+        var luminances: [Int: Double] = [:]
+        for y in 0..<bitmap.pixelsHigh {
+            for x in 0..<bitmap.pixelsWide {
+                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let key = Int(color.redComponent * 255) << 16 | Int(color.greenComponent * 255) << 8
+                    | Int(color.blueComponent * 255)
+                counts[key, default: 0] += 1
+                if luminances[key] == nil { luminances[key] = luminance(color) }
+            }
+        }
+        guard let background = counts.max(by: { $0.value < $1.value })?.key,
+            let backgroundLuminance = luminances[background]
+        else { return nil }
+        let ratios = luminances.values.map {
+            (max($0, backgroundLuminance) + 0.05) / (min($0, backgroundLuminance) + 0.05)
+        }
+        return ratios.max()
+    }
+
     /// Every element under `root`, by type, identifier, label, and frame.
     private static func elementKeys(in root: XCUIElement) -> Set<String> {
         guard let snapshot = try? root.snapshot() else { return [] }
@@ -272,7 +338,8 @@ final class AccessibilityUITests: TokuUITestCase {
     }
 
     private static func isSystemIssue(
-        _ issue: XCUIAccessibilityAuditIssue, tabBar: CGRect, navigationBar: CGRect = .null
+        _ issue: XCUIAccessibilityAuditIssue, tabBar: CGRect, navigationBar: CGRect = .null,
+        window: CGRect = .null
     ) -> Bool {
         #if os(iOS)
         guard let element = issue.element else {
@@ -303,6 +370,16 @@ final class AccessibilityUITests: TokuUITestCase {
         // A parent/child mismatch the audit can't attach to an element is logged, not failed.
         guard let element = issue.element else { return issue.auditType == .parentChild }
         let text = element.label.isEmpty ? (element.value as? String ?? "") : element.label
+        // Hosted runners mirror the screen in a simulated Touch Bar; it is the system's.
+        if element.elementType == .touchBar { return true }
+        // The window's title-bar buttons (close, minimize, zoom) are an AppKit group whose
+        // children the audit reports as mismatched; seen on 1024×768 runners.
+        if issue.auditType == .parentChild, element.elementType == .group,
+            element.identifier.isEmpty, text.isEmpty,
+            !window.isNull, element.frame.minY < window.minY + 40
+        {
+            return true
+        }
         // AppKit's toolbar menu buttons report no action of their own (the menu is the action).
         if issue.auditType == .action, element.elementType == .menuButton,
             ["detail.more", "library.filter", "library.sort"].contains(element.identifier)

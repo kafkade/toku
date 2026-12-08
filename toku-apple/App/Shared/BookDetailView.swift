@@ -45,7 +45,7 @@ struct BookDetailView: View {
         Group {
             if let detail = viewModel.current {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
+                    WholePointVStack(spacing: 24) {
                         headerSection(detail)
                         #if os(macOS)
                         // Mac: logging leads for a book being read, inline in the detail pane.
@@ -280,7 +280,7 @@ struct BookDetailView: View {
             .frame(width: 100, height: 150)
                 .shadow(radius: 3)
 
-            VStack(alignment: .leading, spacing: 8) {
+            WholePointVStack(spacing: 8) {
                 Text(book.title)
                     .font(.title2)
                     .fontWeight(.bold)
@@ -304,7 +304,7 @@ struct BookDetailView: View {
                     let summary = ReadingProgressSummary(
                         entry: entry, pageCount: book.pageCount,
                         durationMinutes: detail.durationMinutes)
-                    VStack(alignment: .leading, spacing: 4) {
+                    WholePointVStack(spacing: 4) {
                         Text(Self.progressLine(summary))
                             .font(.subheadline)
                             .monospacedDigit()
@@ -342,7 +342,7 @@ struct BookDetailView: View {
         let book = detail.book
         let transitions = detail.availableTransitions
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
+            actionRow {
                 if transitions.contains(.reading) {
                     action(startTitle(book.status), "book.fill", id: "action.start", prominent: true) {
                         run { try await viewModel.changeStatus(bookID: book.id, to: .reading) }
@@ -366,7 +366,7 @@ struct BookDetailView: View {
                 }
             }
             if transitions.contains(.onHold) || transitions.contains(.abandoned) {
-                HStack(spacing: 12) {
+                actionRow {
                     if transitions.contains(.onHold) {
                         action("Put on Hold", "pause.circle", id: "action.hold") {
                             run { try await viewModel.changeStatus(bookID: book.id, to: .onHold) }
@@ -381,6 +381,15 @@ struct BookDetailView: View {
             }
         }
         .disabled(viewModel.isSaving)
+    }
+
+    /// Buttons side by side, or stacked in a pane too narrow for them.
+    private func actionRow<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        let buttons = content()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { buttons }
+            VStack(alignment: .leading, spacing: 10) { buttons }
+        }
     }
 
     private func startTitle(_ status: ReadingStatus) -> String {
@@ -424,7 +433,7 @@ struct BookDetailView: View {
     private func section<Content: View>(
         _ title: String, @ViewBuilder content: () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        WholePointVStack(spacing: 8) {
             Text(title)
                 .font(.headline)
             content()
@@ -480,7 +489,7 @@ struct BookDetailView: View {
         }
         let longest = detail.sessions.compactMap(Self.days).max() ?? 1
         ForEach(detail.sessions) { session in
-            VStack(alignment: .leading, spacing: 2) {
+            WholePointVStack(spacing: 2) {
                 HStack {
                     Text(sessionTitle(session, open: session.id == detail.openSessionId))
                         .font(.subheadline.weight(.medium))
@@ -604,17 +613,53 @@ private struct ReadingLengthBar: View {
     }
 }
 
-/// How far a reading has come, as a thin teal bar (the figure is written beside it).
+/// How far a reading has come, as a thin teal bar (the figure is written beside it). Up to
+/// 160 points, narrower in a narrow pane.
 private struct ProgressBar: View {
     let fraction: Double
     @ScaledMetric(relativeTo: .caption) private var width: CGFloat = 160
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            Capsule().fill(Theme.rule)
-            Capsule().fill(Theme.accent).frame(width: max(4, width * fraction))
+        Capsule().fill(Theme.rule)
+            .overlay(alignment: .leading) {
+                GeometryReader { bar in
+                    Capsule().fill(Theme.accent)
+                        .frame(width: max(4, bar.size.width * fraction))
+                }
+            }
+            .frame(maxWidth: width)
+            .frame(height: 5)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A leading-aligned vertical stack that starts every child on a whole point. Text heights are
+/// often fractional (a two-line title is 42.5 points), and in a plain stack everything after
+/// lands between pixels, which a 1× display draws blurred.
+private struct WholePointVStack: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        var height: CGFloat = 0
+        var width: CGFloat = 0
+        for (index, subview) in subviews.enumerated() {
+            let size = subview.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+            height += size.height.rounded(.up) + (index > 0 ? spacing : 0)
+            width = max(width, size.width)
         }
-        .frame(width: width, height: 5)
-        .accessibilityHidden(true)
+        return CGSize(width: proposal.width ?? width, height: height)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        var y = bounds.minY.rounded()
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            subview.place(
+                at: CGPoint(x: bounds.minX.rounded(), y: y),
+                proposal: ProposedViewSize(width: bounds.width, height: size.height))
+            y += size.height.rounded(.up) + spacing
+        }
     }
 }

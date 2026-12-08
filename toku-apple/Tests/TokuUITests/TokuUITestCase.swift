@@ -319,6 +319,11 @@ class TokuUITestCase: XCTestCase {
         tree.name = "Accessibility tree"
         tree.lifetime = .keepAlways
         add(tree)
+        // What was on screen: the tree has no pixels (a contrast failure needs them).
+        let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screen.name = "Screen"
+        screen.lifetime = .keepAlways
+        add(screen)
         print(app.debugDescription)
     }
 }

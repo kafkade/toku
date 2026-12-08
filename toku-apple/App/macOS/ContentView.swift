@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import TokuKit
 import TokuKitUI
@@ -11,6 +12,12 @@ struct ContentView: View {
     @State private var addRequest: AddBookRequest?
     /// The book to open once the add sheet has closed.
     @State private var bookToOpen: String?
+
+    /// Status filter changes after subscribing (the current value is not replayed).
+    private var statusFilterChanges: AnyPublisher<ReadingStatus?, Never> {
+        guard let vm = appState.libraryVM else { return Empty().eraseToAnyPublisher() }
+        return vm.$statusFilter.dropFirst().removeDuplicates().eraseToAnyPublisher()
+    }
 
     var body: some View {
         root
@@ -39,10 +46,10 @@ struct ContentView: View {
                 Image(systemName: "exclamationmark.triangle")
                     .font(.largeTitle)
                     .foregroundStyle(.red)
-                Text("Unable to start Toku")
+                Text("Unable to start toku")
                     .font(.headline)
                 Text(errorMessage)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.readableSecondary)
                     .multilineTextAlignment(.center)
                 Button("Try Again") { appState.launch() }
                     .accessibilityIdentifier("launch.retry")
@@ -55,7 +62,18 @@ struct ContentView: View {
             } content: {
                 Group {
                     switch selection {
-                    case .library:
+                    case .reading:
+                        if let vm = appState.readingVM {
+                            ReadingNowView(
+                                viewModel: vm, ffi: appState.ffi,
+                                openBook: { selectedBookID = $0 },
+                                showInLibrary: { status in
+                                    appState.libraryVM?.clearFilters()
+                                    appState.libraryVM?.statusFilter = status
+                                    selection = SidebarItem.entry(for: status) ?? .library
+                                })
+                        }
+                    case .library, .wantToRead, .read, .onHold, .abandoned:
                         if let vm = appState.libraryVM {
                             LibraryTableView(
                                 viewModel: vm, selectedBookID: $selectedBookID,
@@ -79,9 +97,11 @@ struct ContentView: View {
                         BackupView(viewModel: appState.backupVM)
                     case .none:
                         Text("Select an item from the sidebar")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.readableSecondary)
                     }
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(selection?.rawValue ?? "Content")
                 // A fresh window would otherwise give the table only ~200 points.
                 .navigationSplitViewColumnWidth(min: 380, ideal: 600)
             } detail: {
@@ -91,10 +111,15 @@ struct ContentView: View {
                             if selectedBookID == deleted { selectedBookID = nil }
                         }
                     } else {
-                        Text("Select a book to see details")
-                            .foregroundStyle(.secondary)
+                        WholePointCenter {
+                            Text("Select a book to see details")
+                                .foregroundStyle(Color.readableSecondary)
+                        }
+                        .background(Theme.paper)
                     }
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Book")
                 .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 520)
             }
             .searchable(
@@ -109,9 +134,27 @@ struct ContentView: View {
             .task {
                 appState.performLaunchSync()
             }
-            // A restore reopened the library: the selected book may no longer exist.
+            // The sidebar's status entries and the table's status filter are one state: an entry
+            // sets the filter, and a filter set elsewhere (the filter menu) moves the selection.
+            // All Books clears a status that has its own entry; Reading (no entry) stays.
+            .onChange(of: selection) { _, item in
+                guard let item, item.isLibrary, let vm = appState.libraryVM else { return }
+                if let status = item.status {
+                    if vm.statusFilter != status { vm.statusFilter = status }
+                } else if let current = vm.statusFilter, SidebarItem.entry(for: current) != nil {
+                    vm.statusFilter = nil
+                }
+            }
+            .onReceive(statusFilterChanges) { status in
+                guard selection?.isLibrary == true else { return }
+                let entry = status.flatMap(SidebarItem.entry(for:)) ?? .library
+                if selection != entry { selection = entry }
+            }
+            // A restore reopened the library: the selected book may no longer exist, and the
+            // new library starts unfiltered, so the selected status entry is applied again.
             .onChange(of: appState.libraryVM.map(ObjectIdentifier.init)) { _, _ in
                 selectedBookID = nil
+                if let status = selection?.status { appState.libraryVM?.statusFilter = status }
             }
             .focusedSceneValue(\.addBook, canAdd ? presentAdd : nil)
             .sheet(item: $addRequest, onDismiss: openAddedBook) { request in
@@ -139,7 +182,28 @@ struct ContentView: View {
     private func openAddedBook() {
         guard let id = bookToOpen else { return }
         bookToOpen = nil
-        if selection != .library && selection != .libraryGrid { selection = .library }
+        if !(selection?.isLibrary ?? false) && selection != .libraryGrid { selection = .library }
         selectedBookID = id
+    }
+}
+
+/// Centres its content on whole points. Plain centring can land on a half point, which a 1×
+/// (non-Retina) display draws as a half pixel: the text's strokes blur across two pixels.
+private struct WholePointCenter: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            let origin = CGPoint(
+                x: (bounds.minX + (bounds.width - size.width) / 2).rounded(.down),
+                y: (bounds.minY + (bounds.height - size.height) / 2).rounded(.down)
+            )
+            subview.place(at: origin, proposal: ProposedViewSize(size))
+        }
     }
 }

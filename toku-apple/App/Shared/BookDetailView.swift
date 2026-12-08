@@ -21,6 +21,9 @@ struct BookDetailView: View {
     @StateObject private var viewModel: BookDetailViewModel
     @State private var showProgressSheet = false
     @State private var showFinishSheet = false
+    @State private var showAbandonSheet = false
+    /// The progress sheet's toolbar Log button.
+    @State private var progressSubmit = 0
     @State private var actionError: String?
     /// The progress entry to delete, with the book it belongs to.
     @State private var progressToDelete: (bookID: String, entry: ProgressEntry)?
@@ -42,11 +45,10 @@ struct BookDetailView: View {
         Group {
             if let detail = viewModel.current {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
+                    WholePointVStack(spacing: 24) {
                         headerSection(detail)
-                        actionButtons(detail)
                         #if os(macOS)
-                        // Mac: log progress inline in the detail pane.
+                        // Mac: logging leads for a book being read, inline in the detail pane.
                         if detail.book.status == .reading {
                             section("Log Progress") {
                                 ProgressLogForm(detail: detail, onLog: { [id = detail.book.id] type, value in
@@ -56,6 +58,7 @@ struct BookDetailView: View {
                             }
                         }
                         #endif
+                        actionButtons(detail)
                         if let description = detail.description, !description.isEmpty {
                             section("Description") {
                                 Text(description)
@@ -87,6 +90,7 @@ struct BookDetailView: View {
                     .padding()
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .background(Theme.paper)
                 .confirmingBookDeletion(
                     Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                     title: deleting?.title ?? detail.book.title
@@ -157,8 +161,19 @@ struct BookDetailView: View {
         .onChange(of: bookID) { _, newID in
             viewModel.loadBook(id: newID)
         }
+        // A change made elsewhere (a quick log, an abandon from Reading): show it here too.
+        .onChange(of: appState.lastChange) { _, change in
+            guard change.origin != ObjectIdentifier(viewModel),
+                change.bookID == nil || change.bookID == bookID,
+                viewModel.requestedID == bookID
+            else { return }
+            viewModel.loadBook(id: bookID)
+        }
         .onAppear {
-            viewModel.onChanged = { appState.refreshAfterReadingChange() }
+            viewModel.onChanged = { [weak viewModel] in
+                appState.refreshAfterReadingChange(
+                    bookID: viewModel?.requestedID, origin: viewModel)
+            }
             viewModel.loadBook(id: bookID)
         }
         .alert(
@@ -173,10 +188,13 @@ struct BookDetailView: View {
             if let detail = viewModel.current {
                 NavigationStack {
                     ScrollView {
-                        ProgressLogForm(detail: detail) { [id = detail.book.id] type, value in
-                            try await viewModel.logProgress(bookID: id, type: type, value: value)
-                            showProgressSheet = false
-                        }
+                        ProgressLogForm(
+                            detail: detail,
+                            onLog: { [id = detail.book.id] type, value in
+                                try await viewModel.logProgress(bookID: id, type: type, value: value)
+                                showProgressSheet = false
+                            },
+                            submitTrigger: progressSubmit)
                         .padding()
                     }
                     .navigationTitle("Update Progress")
@@ -187,6 +205,11 @@ struct BookDetailView: View {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("Cancel") { showProgressSheet = false }
                         }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Log") { progressSubmit += 1 }
+                                .disabled(viewModel.isSaving)
+                                .accessibilityIdentifier("progress.sheetLog")
+                        }
                     }
                 }
                 .presentationDetents([.medium, .large])
@@ -196,6 +219,13 @@ struct BookDetailView: View {
             if let detail = viewModel.current {
                 FinishReadingSheet(detail: detail) { [id = detail.book.id] day, rating, note in
                     try await viewModel.finish(bookID: id, day: day, rating: rating, notes: note)
+                }
+            }
+        }
+        .sheet(isPresented: $showAbandonSheet) {
+            if let detail = viewModel.current {
+                AbandonSheet(title: detail.book.title) { [id = detail.book.id] note in
+                    try await viewModel.abandon(bookID: id, note: note)
                 }
             }
         }
@@ -250,7 +280,7 @@ struct BookDetailView: View {
             .frame(width: 100, height: 150)
                 .shadow(radius: 3)
 
-            VStack(alignment: .leading, spacing: 8) {
+            WholePointVStack(spacing: 8) {
                 Text(book.title)
                     .font(.title2)
                     .fontWeight(.bold)
@@ -258,18 +288,39 @@ struct BookDetailView: View {
                 if let subtitle = book.subtitle {
                     Text(subtitle)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.inkSecondary)
                 }
                 Text(contributorLine(detail))
                     .font(.headline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.inkSecondary)
                 HStack(spacing: 12) {
-                    Label(book.status.displayName, systemImage: book.status.systemImage)
+                    StatusLabel(status: book.status)
                         .font(.callout)
-                        .foregroundStyle(book.status.tint)
                     if let stars = book.starRating {
                         StarRatingView(rating: stars)
                     }
+                }
+                if book.status == .reading, let entry = detail.currentProgress.first {
+                    let summary = ReadingProgressSummary(
+                        entry: entry, pageCount: book.pageCount,
+                        durationMinutes: detail.durationMinutes)
+                    WholePointVStack(spacing: 4) {
+                        Text(Self.progressLine(summary))
+                            .font(.subheadline)
+                            .monospacedDigit()
+                        if let fraction = summary.fraction {
+                            ProgressBar(fraction: fraction)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("detail.progress")
+                }
+                if let number = book.catalogLabel {
+                    Text(number)
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.inkSecondary)
+                        .accessibilityIdentifier("detail.catalog")
                 }
             }
         }
@@ -291,41 +342,54 @@ struct BookDetailView: View {
         let book = detail.book
         let transitions = detail.availableTransitions
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
+            actionRow {
                 if transitions.contains(.reading) {
                     action(startTitle(book.status), "book.fill", id: "action.start", prominent: true) {
                         run { try await viewModel.changeStatus(bookID: book.id, to: .reading) }
                     }
                 }
-                if transitions.contains(.read) {
-                    action("Finish…", "checkmark.circle.fill", id: "action.finish", prominent: true) {
-                        showFinishSheet = true
-                    }
-                }
                 #if os(iOS)
+                // Logging leads while reading; finishing is the occasional step.
                 if book.status == .reading {
-                    action("Update Progress", "bookmark.fill", id: "action.progress") {
+                    action("Log Progress", "plus", id: "action.progress", prominent: true) {
                         showProgressSheet = true
                     }
                 }
                 #endif
+                if transitions.contains(.read) {
+                    action(
+                        "Finish…", "checkmark.circle.fill", id: "action.finish",
+                        prominent: book.status != .reading
+                    ) {
+                        showFinishSheet = true
+                    }
+                }
             }
             if transitions.contains(.onHold) || transitions.contains(.abandoned) {
-                HStack(spacing: 12) {
+                actionRow {
                     if transitions.contains(.onHold) {
                         action("Put on Hold", "pause.circle", id: "action.hold") {
                             run { try await viewModel.changeStatus(bookID: book.id, to: .onHold) }
                         }
                     }
                     if transitions.contains(.abandoned) {
-                        action("Abandon", "xmark.circle", id: "action.abandon") {
-                            run { try await viewModel.changeStatus(bookID: book.id, to: .abandoned) }
+                        action("Abandon…", "xmark.circle", id: "action.abandon") {
+                            showAbandonSheet = true
                         }
                     }
                 }
             }
         }
         .disabled(viewModel.isSaving)
+    }
+
+    /// Buttons side by side, or stacked in a pane too narrow for them.
+    private func actionRow<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        let buttons = content()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { buttons }
+            VStack(alignment: .leading, spacing: 10) { buttons }
+        }
     }
 
     private func startTitle(_ status: ReadingStatus) -> String {
@@ -369,7 +433,7 @@ struct BookDetailView: View {
     private func section<Content: View>(
         _ title: String, @ViewBuilder content: () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        WholePointVStack(spacing: 8) {
             Text(title)
                 .font(.headline)
             content()
@@ -421,10 +485,11 @@ struct BookDetailView: View {
     private func history(_ detail: BookDetail) -> some View {
         if detail.sessions.isEmpty && detail.recentProgress.isEmpty {
             Text("No readings yet.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.inkSecondary)
         }
+        let longest = detail.sessions.compactMap(Self.days).max() ?? 1
         ForEach(detail.sessions) { session in
-            VStack(alignment: .leading, spacing: 2) {
+            WholePointVStack(spacing: 2) {
                 HStack {
                     Text(sessionTitle(session, open: session.id == detail.openSessionId))
                         .font(.subheadline.weight(.medium))
@@ -432,10 +497,13 @@ struct BookDetailView: View {
                         StarRatingView(rating: Double(rating) / 2)
                     }
                 }
+                if let days = Self.days(session) {
+                    ReadingLengthBar(days: days, longest: longest)
+                }
                 if let notes = session.notes, !notes.isEmpty {
                     Text(notes)
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.inkSecondary)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -450,11 +518,15 @@ struct BookDetailView: View {
                     Text(progressText(entry))
                     Spacer()
                     Text(ReadingDates.dayText(entry.loggedAt) ?? "")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.inkSecondary)
                     Button {
                         progressToDelete = (detail.book.id, entry)
                     } label: {
                         Image(systemName: "trash")
+                            #if os(iOS)
+                            .frame(minWidth: 44, minHeight: 44)
+                            #endif
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Delete \(progressText(entry))")
@@ -472,7 +544,23 @@ struct BookDetailView: View {
         }
         Text("Reading dates are in UTC.")
             .font(.footnote)
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(Theme.inkSecondary)
+    }
+
+    /// "p. 250 of 496 · 50%", "37%".
+    static func progressLine(_ summary: ReadingProgressSummary) -> String {
+        guard let fraction = summary.fraction, summary.type != .percent else { return summary.text }
+        return "\(summary.text) · \(Int((fraction * 100).rounded()))%"
+    }
+
+    /// Whole UTC days a reading took (or has taken so far), at least 1.
+    static func days(_ session: ReadingSessionEntry) -> Int? {
+        guard let start = ReadingDates.parse(session.startedAt) else { return nil }
+        let end = session.finishedAt.flatMap(ReadingDates.parse) ?? Date()
+        let days = ReadingDates.calendar.dateComponents(
+            [.day], from: ReadingDates.startOfDay(start), to: ReadingDates.startOfDay(end)
+        ).day ?? 0
+        return max(1, days + 1)
     }
 
     private func sessionTitle(_ session: ReadingSessionEntry, open: Bool) -> String {
@@ -502,4 +590,76 @@ struct BookDetailView: View {
     }
 
     // MARK: - Helpers
+}
+
+/// A reading drawn to its length: the bar is as long as the reading's days, relative to the
+/// book's longest reading. The day count is also written beside it.
+private struct ReadingLengthBar: View {
+    let days: Int
+    let longest: Int
+    @ScaledMetric(relativeTo: .caption) private var maxWidth: CGFloat = 160
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Capsule()
+                .fill(Theme.accent)
+                .frame(width: max(6, maxWidth * CGFloat(days) / CGFloat(max(longest, 1))), height: 6)
+                .accessibilityHidden(true)
+            Text(days == 1 ? "1 day" : "\(days) days")
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(Theme.inkSecondary)
+        }
+    }
+}
+
+/// How far a reading has come, as a thin teal bar (the figure is written beside it). Up to
+/// 160 points, narrower in a narrow pane.
+private struct ProgressBar: View {
+    let fraction: Double
+    @ScaledMetric(relativeTo: .caption) private var width: CGFloat = 160
+
+    var body: some View {
+        Capsule().fill(Theme.rule)
+            .overlay(alignment: .leading) {
+                GeometryReader { bar in
+                    Capsule().fill(Theme.accent)
+                        .frame(width: max(4, bar.size.width * fraction))
+                }
+            }
+            .frame(maxWidth: width)
+            .frame(height: 5)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A leading-aligned vertical stack that starts every child on a whole point. Text heights are
+/// often fractional (a two-line title is 42.5 points), and in a plain stack everything after
+/// lands between pixels, which a 1× display draws blurred.
+private struct WholePointVStack: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        var height: CGFloat = 0
+        var width: CGFloat = 0
+        for (index, subview) in subviews.enumerated() {
+            let size = subview.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+            height += size.height.rounded(.up) + (index > 0 ? spacing : 0)
+            width = max(width, size.width)
+        }
+        return CGSize(width: proposal.width ?? width, height: height)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        var y = bounds.minY.rounded()
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            subview.place(
+                at: CGPoint(x: bounds.minX.rounded(), y: y),
+                proposal: ProposedViewSize(width: bounds.width, height: size.height))
+            y += size.height.rounded(.up) + spacing
+        }
+    }
 }

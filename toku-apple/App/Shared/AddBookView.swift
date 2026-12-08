@@ -158,7 +158,7 @@ struct AddBookView: View {
         case .working(let text):
             HStack(spacing: 12) {
                 ProgressView()
-                Text(text).foregroundStyle(.secondary)
+                Text(text).foregroundStyle(Color.readableSecondary)
                 Spacer()
                 Button("Cancel") { viewModel.cancel() }
                     .accessibilityIdentifier("add.stop")
@@ -175,12 +175,12 @@ struct AddBookView: View {
         case .saving:
             HStack(spacing: 12) {
                 ProgressView()
-                Text("Adding…").foregroundStyle(.secondary)
+                Text("Adding…").foregroundStyle(Color.readableSecondary)
             }
         case .failed(let failure):
             VStack(alignment: .leading, spacing: 12) {
                 Label(failure.message, systemImage: Self.icon(for: failure.kind))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.readableSecondary)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(
                         failure.kind == .offline ? "add.offline" : "add.failure")
@@ -224,9 +224,9 @@ private struct SearchHitRow: View {
                     if !hit.authors.isEmpty {
                         Text(hit.authors.joined(separator: ", "))
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.readableSecondary)
                     }
-                    Text(details).font(.caption).foregroundStyle(.secondary)
+                    Text(details).font(.caption).foregroundStyle(Color.readableSecondary)
                 }
                 Spacer()
                 if hit.existingBookID != nil {
@@ -236,7 +236,7 @@ private struct SearchHitRow: View {
                 } else if hit.editionKey == nil {
                     Text("Add Manually")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.readableSecondary)
                 }
             }
             .padding(.vertical, 8)
@@ -274,7 +274,7 @@ private struct PreviewPane: View {
                         .font(.title2.weight(.semibold))
                         .accessibilityIdentifier("add.preview.title")
                     if let subtitle = preview.subtitle {
-                        Text(subtitle).foregroundStyle(.secondary)
+                        Text(subtitle).foregroundStyle(Color.readableSecondary)
                     }
                     Text(preview.authors.isEmpty ? "Unknown author" : preview.authors.joined(separator: ", "))
                         .font(.headline)
@@ -334,7 +334,7 @@ private struct PreviewPane: View {
                         .accessibilityIdentifier("add.edit")
                 }
                 if let error = viewModel.saveError {
-                    Text(error).font(.callout).foregroundStyle(.red)
+                    Text(error).font(.callout).foregroundStyle(Theme.error)
                         .accessibilityIdentifier("add.error")
                 }
             }
@@ -353,7 +353,7 @@ private struct ManualEntryForm: View {
                 Section {
                     Text("Editing the Open Library details. What you change is kept as your own.")
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.readableSecondary)
                     Button("Start Over Empty") { viewModel.clearDraft() }
                 }
             }
@@ -406,7 +406,7 @@ private struct ManualEntryForm: View {
                 .disabled(!viewModel.draft.canSave || viewModel.isBusy)
                 .accessibilityIdentifier("manual.save")
                 if let error = viewModel.saveError {
-                    Text(error).foregroundStyle(.red)
+                    Text(error).foregroundStyle(Theme.error)
                         .accessibilityIdentifier("add.error")
                 }
             }
@@ -441,7 +441,7 @@ private struct ManualEntryForm: View {
                             viewModel.draft[keyPath: keyPath].remove(at: index)
                         }
                     } label: {
-                        Image(systemName: "minus.circle.fill").foregroundStyle(.red)
+                        Image(systemName: "minus.circle.fill").foregroundStyle(Theme.error)
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Remove \(placeholder) \(index + 1)")

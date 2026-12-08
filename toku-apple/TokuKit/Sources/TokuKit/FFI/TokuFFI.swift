@@ -292,6 +292,17 @@ public final class TokuFFI: @unchecked Sendable {
         }
     }
 
+    /// Abandon the book being read (or on hold), optionally saying why. The reading stays open,
+    /// so it can resume.
+    public func abandonReading(id: String, note: String? = nil) throws {
+        try perform {
+            let status = id.withCString { idPtr in
+                withOptionalCString(note) { notePtr in toku_abandon_reading(db, idPtr, notePtr) }
+            }
+            try TokuFFI.check(status)
+        }
+    }
+
     /// Delete a mistaken progress entry.
     public func deleteProgress(id: String) throws {
         try perform {
@@ -331,6 +342,17 @@ public final class TokuFFI: @unchecked Sendable {
                 try callJson { toku_query_books(db, q, &$0) }
             }
             return try JSONDecoder.toku.decode(BookPage.self, from: json)
+        }
+    }
+
+    /// The Reading screen: books being read with their latest progress, the `want` newest Want
+    /// to Read books, and readings finished in the UTC `year`.
+    public func nowReading(year: Int, want: Int = 5) throws -> NowReading {
+        try perform {
+            let json = try callJson {
+                toku_now_reading(db, Int32(clamping: year), UInt32(clamping: want), &$0)
+            }
+            return try JSONDecoder.toku.decode(NowReading.self, from: json)
         }
     }
 

@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import TokuKit
+import TokuKitUI
 
 /// First launch on the Mac: bring the earlier toku app's library into this app, or start with
 /// an empty library (R-14). Cancelling the folder picker keeps this screen, so it can be retried.
@@ -9,11 +10,12 @@ struct LegacyMigrationView: View {
     let reason: String?
 
     @State private var failure: String?
+    @ScaledMetric(relativeTo: .largeTitle) private var iconSize: CGFloat = 40
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Image(systemName: "books.vertical")
-                .font(.system(size: 40))
+                .font(.system(size: iconSize))
                 .foregroundStyle(.tint)
                 .accessibilityHidden(true)
             Text("Bring your toku library to this app")
@@ -34,11 +36,11 @@ struct LegacyMigrationView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Label("The library wasn't moved", systemImage: "xmark.octagon")
                         .font(.headline)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.readableError)
                     Text(failure)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("The earlier library is unchanged. You can try again.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.readableSecondary)
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("migration.failure")
@@ -59,7 +61,7 @@ struct LegacyMigrationView: View {
 
             Text("The earlier app kept its library in ~/Library/Application Support/dev.toku.app.")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.readableSecondary)
         }
         .padding(32)
         .frame(maxWidth: 560)

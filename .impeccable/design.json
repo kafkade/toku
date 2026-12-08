@@ -1,0 +1,623 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-07T22:32:48+00:00",
+  "title": "Design System: toku",
+  "extensions": {
+    "colorMeta": {
+      "deep-teal": {
+        "role": "primary",
+        "displayName": "Deep Teal",
+        "canonical": "#1C6C66",
+        "tonalRamp": [
+          "#00100E",
+          "#002C29",
+          "#114C48",
+          "#286E68",
+          "#4D908A",
+          "#7AB1AB",
+          "#A7D4CF",
+          "#D4F7F3"
+        ]
+      },
+      "deep-teal-dark": {
+        "role": "primary",
+        "displayName": "Deep Teal, Dark Shell",
+        "canonical": "#164F4A",
+        "tonalRamp": [
+          "#000F0D",
+          "#0B2B28",
+          "#224A46",
+          "#3A6B66",
+          "#5C8D88",
+          "#85AFAA",
+          "#AFD1CD",
+          "#DAF5F1"
+        ]
+      },
+      "sidebar-teal": {
+        "role": "primary",
+        "displayName": "Sidebar Teal",
+        "canonical": "#145458",
+        "tonalRamp": [
+          "#000F10",
+          "#072B2D",
+          "#1E4A4D",
+          "#356B6F",
+          "#578D91",
+          "#81AFB2",
+          "#ACD1D4",
+          "#D8F5F7"
+        ],
+        "note": "Fixed (no dark variant); macOS 26 sidebar material tints the rendered colour (~#356A66 sampled). The token is the base."
+      },
+      "accent-teal-dark": {
+        "role": "primary",
+        "displayName": "Accent Teal, Dark",
+        "canonical": "#3AA99F",
+        "tonalRamp": [
+          "#00110E",
+          "#002E2A",
+          "#004F49",
+          "#00726A",
+          "#2E948B",
+          "#68B5AD",
+          "#9AD7D0",
+          "#CAFAF4"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#FFFCF0",
+        "tonalRamp": [
+          "#0C0B08",
+          "#262520",
+          "#44423B",
+          "#646158",
+          "#858279",
+          "#A7A59C",
+          "#CBC9C2",
+          "#F0EEE9"
+        ]
+      },
+      "paper-dark": {
+        "role": "neutral",
+        "displayName": "Paper, Dark",
+        "canonical": "#100F0F",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#252525",
+          "#434242",
+          "#626161",
+          "#838282",
+          "#A6A5A5",
+          "#CAC9C9",
+          "#EFEEEE"
+        ]
+      },
+      "card": {
+        "role": "neutral",
+        "displayName": "Card",
+        "canonical": "#F2F0E5",
+        "tonalRamp": [
+          "#0C0B08",
+          "#262520",
+          "#43423B",
+          "#636159",
+          "#848379",
+          "#A7A59D",
+          "#CAC9C2",
+          "#F0EFE9"
+        ]
+      },
+      "card-dark": {
+        "role": "neutral",
+        "displayName": "Card, Dark",
+        "canonical": "#1C1B1A",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#262524",
+          "#434241",
+          "#626160",
+          "#838281",
+          "#A6A5A4",
+          "#CAC9C8",
+          "#EFEEED"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Rule",
+        "canonical": "#E6E4D9",
+        "tonalRamp": [
+          "#0C0B08",
+          "#262520",
+          "#43423B",
+          "#636159",
+          "#848379",
+          "#A7A59D",
+          "#CAC9C2",
+          "#F0EFE9"
+        ]
+      },
+      "rule-dark": {
+        "role": "neutral",
+        "displayName": "Rule, Dark",
+        "canonical": "#282726",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#252524",
+          "#434241",
+          "#626160",
+          "#838281",
+          "#A6A5A4",
+          "#CAC9C8",
+          "#EFEEEE"
+        ]
+      },
+      "wash": {
+        "role": "neutral",
+        "displayName": "Progress Wash",
+        "canonical": "#D9E7E0",
+        "tonalRamp": [
+          "#080C0A",
+          "#202724",
+          "#3C4440",
+          "#59645F",
+          "#7A8680",
+          "#9EA8A3",
+          "#C3CCC7",
+          "#E9F0ED"
+        ]
+      },
+      "wash-dark": {
+        "role": "neutral",
+        "displayName": "Progress Wash, Dark",
+        "canonical": "#1E3533",
+        "tonalRamp": [
+          "#050D0C",
+          "#1B2827",
+          "#344644",
+          "#506664",
+          "#708885",
+          "#96AAA8",
+          "#BCCDCB",
+          "#E4F2F0"
+        ]
+      },
+      "ink-secondary": {
+        "role": "neutral",
+        "displayName": "Secondary Ink",
+        "canonical": "#575653",
+        "tonalRamp": [
+          "#0B0B0A",
+          "#262523",
+          "#434240",
+          "#62615E",
+          "#83827F",
+          "#A6A5A2",
+          "#CAC9C7",
+          "#EFEEED"
+        ]
+      },
+      "ink-secondary-dark": {
+        "role": "neutral",
+        "displayName": "Secondary Ink, Dark",
+        "canonical": "#9F9D96",
+        "tonalRamp": [
+          "#0C0B09",
+          "#262521",
+          "#43423D",
+          "#63615B",
+          "#84827C",
+          "#A7A59F",
+          "#CAC9C4",
+          "#EFEEEB"
+        ]
+      },
+      "placeholder-ink": {
+        "role": "neutral",
+        "displayName": "Placeholder Ink",
+        "canonical": "#403E3C",
+        "tonalRamp": [
+          "#0C0B0A",
+          "#262524",
+          "#434240",
+          "#63615F",
+          "#848280",
+          "#A6A5A3",
+          "#CAC9C7",
+          "#EFEEED"
+        ]
+      },
+      "placeholder-ink-dark": {
+        "role": "neutral",
+        "displayName": "Placeholder Ink, Dark",
+        "canonical": "#CECDC3",
+        "tonalRamp": [
+          "#0C0B08",
+          "#262520",
+          "#43423C",
+          "#626259",
+          "#84837A",
+          "#A6A59E",
+          "#CAC9C3",
+          "#EFEFEA"
+        ]
+      },
+      "status-on-hold": {
+        "role": "status",
+        "displayName": "On Hold Ink",
+        "canonical": "#9D4310",
+        "tonalRamp": [
+          "#1F0000",
+          "#441200",
+          "#6D2B05",
+          "#98461B",
+          "#BE673F",
+          "#DC906D",
+          "#F9B89C",
+          "#FFE2CB"
+        ]
+      },
+      "status-on-hold-dark": {
+        "role": "status",
+        "displayName": "On Hold Ink, Dark",
+        "canonical": "#DA702C",
+        "tonalRamp": [
+          "#210000",
+          "#480E00",
+          "#712700",
+          "#9E4100",
+          "#C46426",
+          "#E18D5E",
+          "#FEB690",
+          "#FFE0C2"
+        ]
+      },
+      "status-abandoned": {
+        "role": "status",
+        "displayName": "Abandoned Ink",
+        "canonical": "#AF3029",
+        "tonalRamp": [
+          "#240000",
+          "#4C0203",
+          "#781A16",
+          "#A7332B",
+          "#CE574C",
+          "#EB8477",
+          "#FFAFA3",
+          "#FFDBD1"
+        ]
+      },
+      "status-abandoned-dark": {
+        "role": "status",
+        "displayName": "Abandoned Ink, Dark",
+        "canonical": "#E8705F",
+        "tonalRamp": [
+          "#220000",
+          "#4A0804",
+          "#742017",
+          "#A2392D",
+          "#C95C4D",
+          "#E68778",
+          "#FFB2A4",
+          "#FFDDD1"
+        ]
+      },
+      "error-ink": {
+        "role": "error",
+        "displayName": "Error Ink",
+        "canonical": "#AF3029",
+        "tonalRamp": [
+          "#240000",
+          "#4C0203",
+          "#781A16",
+          "#A7332B",
+          "#CE574C",
+          "#EB8477",
+          "#FFAFA3",
+          "#FFDBD1"
+        ]
+      },
+      "error-ink-dark": {
+        "role": "error",
+        "displayName": "Error Ink, Dark",
+        "canonical": "#E8705F",
+        "tonalRamp": [
+          "#220000",
+          "#4A0804",
+          "#742017",
+          "#A2392D",
+          "#C95C4D",
+          "#E68778",
+          "#FFB2A4",
+          "#FFDDD1"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Large Title bold; the iPhone Reading header band title only."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Title 2 bold; the book title on the detail screen."
+      },
+      "section": {
+        "displayName": "Section",
+        "purpose": "Title 3 semibold; section heads on the page."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Reading-card titles, strip head, contributor line."
+      },
+      "count-line": {
+        "displayName": "Count Line",
+        "purpose": "Headline at regular weight, tabular; the screen tally."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Body; forms and running text."
+      },
+      "row-title": {
+        "displayName": "Row Title",
+        "purpose": "Body medium; book titles in rows and table cells."
+      },
+      "callout": {
+        "displayName": "Callout",
+        "purpose": "Notices; strip-card titles at semibold."
+      },
+      "subheadline": {
+        "displayName": "Subheadline",
+        "purpose": "Authors and progress text on cards."
+      },
+      "footnote": {
+        "displayName": "Footnote",
+        "purpose": "Match counts, chips, error lines."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Caption; the status line in rows and cards."
+      },
+      "numeral": {
+        "displayName": "Numeral",
+        "purpose": "Caption, tabular; catalogue №, dates, day counts."
+      },
+      "star": {
+        "displayName": "Star",
+        "purpose": "Caption 2; rating stars."
+      }
+    },
+    "shadows": [
+      {
+        "name": "cover-detail",
+        "value": "SwiftUI .shadow(radius: 3)",
+        "purpose": "The detail-screen cover only."
+      },
+      {
+        "name": "cover-grid-rest",
+        "value": "SwiftUI .shadow(radius: 1)",
+        "purpose": "Grid card cover at rest."
+      },
+      {
+        "name": "cover-grid-selected",
+        "value": "SwiftUI .shadow(radius: 4)",
+        "purpose": "Grid card cover when selected (with a 3pt accent stroke)."
+      }
+    ],
+    "motion": [],
+    "breakpoints": [
+      {
+        "name": "compact",
+        "value": "horizontalSizeClass == .compact (iPhone: tab bar)"
+      },
+      {
+        "name": "regular",
+        "value": "horizontalSizeClass == .regular / macOS (split view + sidebar)"
+      },
+      {
+        "name": "accessibility-type",
+        "value": "dynamicTypeSize.isAccessibilitySize (rows restack; wash drops)"
+      }
+    ],
+    "appearance": {
+      "mechanism": "Color(light:dark:) in TokuKitUI/Palette.swift; tokens in App/Shared/Theme.swift",
+      "darkPairs": {
+        "deep-teal": "deep-teal-dark (shell) / accent-teal-dark (controls on paper)",
+        "paper": "paper-dark",
+        "card": "card-dark",
+        "rule": "rule-dark",
+        "wash": "wash-dark",
+        "ink-secondary": "ink-secondary-dark",
+        "placeholder-ink": "placeholder-ink-dark",
+        "status-on-hold": "status-on-hold-dark",
+        "status-abandoned": "status-abandoned-dark",
+        "error-ink": "error-ink-dark"
+      },
+      "fixed": [
+        "sidebar-teal (sidebar forced to the light colour scheme so AppKit selection draws in deep teal #1C6C66)"
+      ]
+    }
+  },
+  "components": [
+    {
+      "name": "Log Button",
+      "kind": "button",
+      "refersTo": "log-button",
+      "description": "The one-tap primary action at the trailing edge of a reading card.",
+      "html": "<button class=\"ds-btn-log\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"M12 5v14M5 12h14\"/></svg><span>Log</span></button>",
+      "css": ".ds-btn-log{font-family:-apple-system,system-ui,'SF Pro',sans-serif;display:inline-flex;align-items:center;gap:4px;background:#1C6C66;color:#FFFCF0;font-size:17px;font-weight:600;padding:7px 14px;border:none;border-radius:9999px;cursor:pointer;transition:background .15s,transform .1s}.ds-btn-log:hover{background:#164F4A}.ds-btn-log:active{transform:scale(.97)}.ds-btn-log:focus-visible{outline:3px solid #3AA99F;outline-offset:2px}"
+    },
+    {
+      "name": "Reading Card",
+      "kind": "card",
+      "refersTo": "reading-card",
+      "description": "A book in progress: card ground washed teal to its progress, ending in a 3pt teal edge; progress also in text.",
+      "html": "<div class=\"ds-reading-card\"><div class=\"ds-wash\" style=\"width:60%\"></div><div class=\"ds-cover\"></div><div class=\"ds-rc-text\"><div class=\"ds-rc-title\">The Left Hand of Darkness</div><div class=\"ds-rc-author\">Ursula K. Le Guin</div><div class=\"ds-rc-progress\">p. 148 of 245 · 60%</div></div><button class=\"ds-btn-log\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"M12 5v14M5 12h14\"/></svg><span>Log</span></button></div>",
+      "css": ".ds-reading-card{font-family:-apple-system,system-ui,'SF Pro',sans-serif;position:relative;display:flex;align-items:center;gap:12px;padding:12px;background:#F2F0E5;border-radius:12px;overflow:hidden;max-width:420px}.ds-wash{position:absolute;left:0;top:0;bottom:0;background:#D9E7E0;border-bottom:3px solid #1C6C66;box-sizing:border-box}.ds-cover{position:relative;width:48px;height:72px;border-radius:4px;background:#E6E4D9;flex:none}.ds-rc-text{position:relative;flex:1;display:flex;flex-direction:column;gap:3px}.ds-rc-title{font-size:17px;font-weight:600;color:#100F0F}.ds-rc-author{font-size:15px;color:#575653}.ds-rc-progress{font-size:15px;color:#100F0F;font-variant-numeric:tabular-nums}.ds-reading-card .ds-btn-log{position:relative;display:inline-flex;align-items:center;gap:4px;background:#1C6C66;color:#FFFCF0;font:600 17px -apple-system,system-ui,sans-serif;padding:7px 14px;border:none;border-radius:9999px;cursor:pointer}.ds-reading-card .ds-btn-log:hover{background:#164F4A}.ds-reading-card .ds-btn-log:focus-visible{outline:3px solid #3AA99F;outline-offset:2px}"
+    },
+    {
+      "name": "Status Label",
+      "kind": "custom",
+      "refersTo": "status-reading",
+      "description": "Status as symbol plus word in its ink; never colour alone.",
+      "html": "<div class=\"ds-status-row\"><span class=\"ds-status ds-s-want\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 3h12v18l-6-4-6 4z\"/></svg> Want to Read</span><span class=\"ds-status ds-s-reading\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M2 4h7a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H2z\"/><path d=\"M22 4h-7a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h8z\"/></svg> Reading</span><span class=\"ds-status ds-s-read\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 12l5 5 9-10\"/></svg> Read</span><span class=\"ds-status ds-s-hold\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9 5v14M15 5v14\"/></svg> On Hold</span><span class=\"ds-status ds-s-aband\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M9 9l6 6M15 9l-6 6\"/></svg> Abandoned</span></div>",
+      "css": ".ds-status-row{font-family:-apple-system,system-ui,'SF Pro',sans-serif;display:flex;flex-wrap:wrap;gap:12px;background:#FFFCF0;padding:8px}.ds-status{display:inline-flex;align-items:baseline;gap:4px;font-size:12px}.ds-status svg{align-self:center}.ds-s-want{color:#575653}.ds-s-reading{color:#1C6C66}.ds-s-read{color:#575653}.ds-s-hold{color:#9D4310}.ds-s-aband{color:#AF3029}"
+    },
+    {
+      "name": "Book Row",
+      "kind": "custom",
+      "refersTo": "book-row",
+      "description": "Uniform list row: 2:3 cover, title, author, one status line ending in the catalogue №.",
+      "html": "<div class=\"ds-book-row\"><div class=\"ds-row-cover\"></div><div class=\"ds-row-text\"><div class=\"ds-row-title\">A Wizard of Earthsea</div><div class=\"ds-row-author\">Ursula K. Le Guin</div><div class=\"ds-row-meta\"><span class=\"ds-row-status\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M2 4h7a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H2z\"/><path d=\"M22 4h-7a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h8z\"/></svg> Reading</span><span class=\"ds-row-stars\" aria-label=\"4 stars\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z\" fill=\"currentColor\"/></svg><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z\" fill=\"currentColor\"/></svg><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z\" fill=\"currentColor\"/></svg><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z\" fill=\"currentColor\"/></svg></span><span class=\"ds-row-num\">№ 0412</span></div></div></div>",
+      "css": ".ds-book-row{font-family:-apple-system,system-ui,'SF Pro',sans-serif;display:flex;gap:12px;padding:8px 0;border-bottom:1px solid #E6E4D9;background:#FFFCF0;max-width:420px}.ds-book-row:hover{background:#F2F0E5}.ds-row-cover{width:40px;height:60px;border-radius:4px;background:#E6E4D9;flex:none}.ds-row-text{flex:1;display:flex;flex-direction:column;gap:3px}.ds-row-title{font-size:17px;font-weight:500;color:#100F0F}.ds-row-author{font-size:15px;color:#575653}.ds-row-meta{display:flex;align-items:center;gap:8px;font-size:12px}.ds-row-status{display:inline-flex;align-items:center;gap:4px;color:#1C6C66}.ds-row-stars{color:#1C6C66;font-size:11px}.ds-row-num{margin-left:auto;color:#575653;font-variant-numeric:tabular-nums}"
+    },
+    {
+      "name": "iPhone Header Band",
+      "kind": "nav",
+      "refersTo": "header-band",
+      "description": "Deep-teal band that is the Reading screen title: Large Title and the tabular tally, in paper.",
+      "html": "<header class=\"ds-band\"><h1>Reading</h1><p>3 books · 23 finished in 2026</p></header>",
+      "css": ".ds-band{font-family:-apple-system,system-ui,'SF Pro',sans-serif;background:#1C6C66;color:#FFFCF0;padding:12px 16px 20px}.ds-band h1{margin:0;font-size:34px;font-weight:700}.ds-band p{margin:4px 0 0;font-size:17px;font-variant-numeric:tabular-nums}"
+    },
+    {
+      "name": "Mac Sidebar",
+      "kind": "nav",
+      "refersTo": "mac-sidebar",
+      "description": "Native sidebar on fixed Sidebar Teal in the light scheme; selected row in accent deep teal; paper text; count badges on library rows.",
+      "html": "<nav class=\"ds-sidebar\"><div class=\"ds-sb-h\">Reading</div><a class=\"ds-sb-i ds-sb-sel\" href=\"#\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M2 4h7a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H2z\"/><path d=\"M22 4h-7a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h8z\"/></svg> Now Reading<span class=\"ds-sb-badge\">3</span></a><div class=\"ds-sb-h\">Library</div><a class=\"ds-sb-i\" href=\"#\">All Books<span class=\"ds-sb-badge\">1,204</span></a><a class=\"ds-sb-i\" href=\"#\">Want to Read<span class=\"ds-sb-badge\">688</span></a><a class=\"ds-sb-i\" href=\"#\">Read<span class=\"ds-sb-badge\">471</span></a><a class=\"ds-sb-i\" href=\"#\">On Hold<span class=\"ds-sb-badge\">27</span></a><a class=\"ds-sb-i\" href=\"#\">Abandoned<span class=\"ds-sb-badge\">15</span></a></nav>",
+      "css": ".ds-sidebar{font-family:-apple-system,system-ui,'SF Pro',sans-serif;background:#145458;color:#FFFCF0;padding:8px;width:220px;font-size:13px}.ds-sb-h{color:rgba(255,252,240,.85);font-size:11px;font-weight:600;padding:10px 8px 4px}.ds-sb-i{display:flex;align-items:center;gap:6px;color:#FFFCF0;text-decoration:none;padding:4px 8px;border-radius:6px}.ds-sb-i:hover{background:rgba(255,252,240,.08)}.ds-sb-i:focus-visible{outline:2px solid #FFFCF0}.ds-sb-sel{background:#1C6C66}.ds-sb-badge{margin-left:auto;font-variant-numeric:tabular-nums;opacity:.85}"
+    },
+    {
+      "name": "Status Filter Chip",
+      "kind": "chip",
+      "refersTo": "filter-chip-active",
+      "description": "iPhone library status filter: Card at rest; deep teal with paper text, semibold, when active.",
+      "html": "<div class=\"ds-fchips\"><button class=\"ds-fchip ds-fchip-on\" aria-pressed=\"true\">All</button><button class=\"ds-fchip\" aria-pressed=\"false\">Reading</button><button class=\"ds-fchip\" aria-pressed=\"false\">Want to Read</button></div>",
+      "css": ".ds-fchips{font-family:-apple-system,system-ui,'SF Pro',sans-serif;display:flex;gap:8px;background:#FFFCF0;padding:8px}.ds-fchip{font-family:-apple-system,system-ui,'SF Pro',sans-serif;font-size:15px;font-weight:400;color:#100F0F;background:#F2F0E5;border:none;border-radius:9999px;padding:7px 14px;cursor:pointer;transition:background .15s}.ds-fchip:hover{background:#E6E4D9}.ds-fchip:focus-visible{outline:2px solid #1C6C66;outline-offset:2px}.ds-fchip-on{background:#1C6C66;color:#FFFCF0;font-weight:600}.ds-fchip-on:hover{background:#164F4A}"
+    },
+    {
+      "name": "Error Message",
+      "kind": "custom",
+      "refersTo": "error-message",
+      "description": "A worded failure in Error Ink, never the system red.",
+      "html": "<p class=\"ds-error\"><svg width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3l10 18H2z\"/><path d=\"M12 10v4M12 17.5v.01\"/></svg><span>Couldn’t save progress: the library is read-only.</span></p>",
+      "css": ".ds-error{font-family:-apple-system,system-ui,'SF Pro',sans-serif;display:flex;align-items:center;gap:6px;margin:0;padding:8px;font-size:13px;color:#AF3029;background:#FFFCF0}"
+    },
+    {
+      "name": "Removable Filter Chip",
+      "kind": "chip",
+      "refersTo": "",
+      "description": "Active filter as a capsule of the tint at 15%; tap to remove.",
+      "html": "<button class=\"ds-chip\">Reading <svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M9 9l6 6M15 9l-6 6\"/></svg></button>",
+      "css": ".ds-chip{font-family:-apple-system,system-ui,'SF Pro',sans-serif;font-size:13px;color:#100F0F;background:rgba(28,108,102,.15);border:none;border-radius:9999px;padding:4px 10px;display:inline-flex;align-items:center;gap:4px;cursor:pointer}.ds-chip:hover{background:rgba(28,108,102,.22)}.ds-chip:focus-visible{outline:2px solid #1C6C66;outline-offset:2px}"
+    },
+    {
+      "name": "Progress Bar",
+      "kind": "custom",
+      "refersTo": "progress-bar",
+      "description": "Book screen while reading: tabular progress line over a thin teal capsule on a rule track.",
+      "html": "<div class=\"ds-pb\"><div class=\"ds-pb-line\">p. 250 of 496 · 50%</div><div class=\"ds-pb-track\" aria-hidden=\"true\"><div class=\"ds-pb-fill\" style=\"width:50%\"></div></div></div>",
+      "css": ".ds-pb{font-family:-apple-system,system-ui,'SF Pro',sans-serif;display:flex;flex-direction:column;gap:4px;background:#FFFCF0;padding:8px}.ds-pb-line{font-size:15px;color:#100F0F;font-variant-numeric:tabular-nums}.ds-pb-track{width:160px;height:5px;border-radius:9999px;background:#E6E4D9;overflow:hidden}.ds-pb-fill{height:100%;min-width:4px;border-radius:9999px;background:#1C6C66}"
+    },
+    {
+      "name": "Reading-Length Bar",
+      "kind": "custom",
+      "refersTo": "reading-length-bar",
+      "description": "Past reading drawn as a teal capsule whose length is its days; the count is written beside it.",
+      "html": "<div class=\"ds-rlb\"><span class=\"ds-rlb-bar\" style=\"width:120px\"></span><span class=\"ds-rlb-n\">12 days</span></div><div class=\"ds-rlb\"><span class=\"ds-rlb-bar\" style=\"width:40px\"></span><span class=\"ds-rlb-n\">4 days</span></div>",
+      "css": ".ds-rlb{font-family:-apple-system,system-ui,'SF Pro',sans-serif;display:flex;align-items:center;gap:8px;padding:2px 0}.ds-rlb-bar{display:inline-block;height:6px;min-width:6px;border-radius:9999px;background:#1C6C66}.ds-rlb-n{font-size:12px;color:#575653;font-variant-numeric:tabular-nums}"
+    },
+    {
+      "name": "Stat Card",
+      "kind": "card",
+      "refersTo": "stat-card",
+      "description": "Accent symbol, bold tabular value, label, on a 12-radius card.",
+      "html": "<div class=\"ds-stat\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M2 4h7a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H2z\"/><path d=\"M22 4h-7a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h8z\"/></svg><div class=\"ds-stat-v\">23</div><div class=\"ds-stat-l\">Finished in 2026</div></div>",
+      "css": ".ds-stat{font-family:-apple-system,system-ui,'SF Pro',sans-serif;display:flex;flex-direction:column;align-items:center;gap:8px;padding:16px;background:#F2F0E5;border-radius:12px;width:160px;color:#1C6C66}.ds-stat svg{width:22px;height:22px}.ds-stat-v{font-size:20px;font-weight:700;color:#100F0F;font-variant-numeric:tabular-nums}.ds-stat-l{font-size:15px;color:#100F0F;text-align:center}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Pocket-Edition Programme",
+    "overview": "**Creative North Star: \"The Pocket-Edition Programme\".**\n\ntoku looks like the printed programme of a small, well-kept library: uniform rows, every book numbered, one restrained colour. Deep teal owns the shell (the iPhone header band and the Mac sidebar) and the one primary action. Everything else sits on warm Flexoki paper and card neutrals. Book covers are the only multicolour element. The app does not use the category default of a cover wall with stars. A cover is a small, fixed-size object in a row, never a tile that fills the screen.\n\nThe interface is native first. It uses San Francisco text styles at Dynamic Type sizes, the iPhone tab bar, and the Mac sidebar, table, and inspector, with no custom chrome where the platform already provides it. Density follows the job. The Mac library is a dense, sortable table for thousands of books (№, Title, Author, Status, Rating by default; Pages and Added on request). The iPhone Reading screen shows one card per book in progress. Progress appears in two places: as text on the card, and as a pale teal wash that fills the card's ground as far as the reading has come, ending in a thin teal edge.\n\nEvery count in the app is neutral. \"3 books · 23 finished in 2026\" is a tally, not a goal. Status always appears as a symbol and a word in ink tones, never as hue alone.",
+    "keyCharacteristics": [
+      "One hue (deep teal #1C6C66) on warm Flexoki neutrals; covers are the only multicolour.",
+      "A catalogue № for every book (order added, at least four digits, tabular).",
+      "Tabular digits on every count, page, date, and duration.",
+      "Progress drawn as a wash that fills the card's ground, always repeated in text.",
+      "System San Francisco text styles at Dynamic Type sizes; layouts stack at accessibility sizes.",
+      "Flat paper and card surfaces; only covers cast a shadow."
+    ],
+    "rules": [
+      {
+        "name": "The One Hue Rule",
+        "body": "Teal is the only interface hue. Covers are the only multicolour element. Placeholders, chips, and grounds stay neutral, never a random or per-book colour. toku never uses brega's signal yellow.",
+        "section": "colors"
+      },
+      {
+        "name": "The Readable Ground Rule",
+        "body": "Every text colour holds 4.5:1 or better on every ground it sits on (paper, card, and wash), in light and dark. Secondary Ink is 5.75:1 on the light wash and 4.8:1 on the dark wash. Status inks appear on paper and card only, never on the wash: the dark On Hold and Abandoned inks drop below 4.5:1 on it.",
+        "section": "colors"
+      },
+      {
+        "name": "The Readable Error Rule",
+        "body": "Error text is Error Ink, never the system red. It holds 4.5:1 or better on paper and card in light and dark. An error is always worded, never signalled by colour alone.",
+        "section": "colors"
+      },
+      {
+        "name": "The Symbol-and-Word Rule",
+        "body": "Status is never shown by colour alone. Every status renders as its SF Symbol plus its word, in its ink (`StatusLabel`). Ratings use filled, half, and empty star shapes, and VoiceOver reads them as one value (\"4.5 stars\").",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Rule",
+        "body": "Every number a reader might compare (catalogue №, page counts, progress, dates, day counts, stat values, tallies) uses tabular digits.",
+        "section": "typography"
+      },
+      {
+        "name": "The Catalogue Number Rule",
+        "body": "Every book has a quiet catalogue number: its order added, zero-padded to at least four digits, set as \"№ 0412\" in tabular Caption and Secondary Ink. On the Mac it is the table's first column (digits only, spoken as \"№ 0412\"). It is not sortable on its own, because Date Added sorts the same way.",
+        "section": "typography"
+      },
+      {
+        "name": "The System Type Rule",
+        "body": "Interface text uses only SwiftUI text styles (`.largeTitle` … `.caption2`), never fixed point sizes, so Dynamic Type applies everywhere.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat Ground Rule",
+        "body": "Paper, cards, sidebar, and header band never cast or receive shadows. To separate surfaces, step from paper to card or add a rule hairline.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Plain Ground Rule",
+        "body": "The progress wash is decorative and drawn only at standard Dynamic Type sizes with Increase Contrast off. At accessibility sizes or with Increase Contrast on, only the 3-point teal edge is drawn, so text always sits on one plain ground. Progress is always also written in the card's text, and the wash is hidden from VoiceOver.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** use deep teal for the shell (the iPhone header band, and the Mac sidebar's selection on Sidebar Teal) and for the one primary action per card. Keep everything else on paper, card, and rule.",
+      "**Do** render every status with `StatusLabel`: symbol plus word, in its ink.",
+      "**Do** give every book its catalogue № (\"№ 0412\") and set every number in tabular digits.",
+      "**Do** repeat any progress shown by wash or bar length in text beside it.",
+      "**Do** use Secondary Ink (#575653 / #9F9D96), not the system secondary grey, for secondary text on paper, card, or wash.",
+      "**Do** restack horizontal rows vertically and lift line limits at accessibility Dynamic Type sizes.",
+      "**Do** make Log the leading action for a book being read; keep Finish… secondary.",
+      "**Do** set error text in Error Ink (#AF3029 / #E8705F), not the system red.",
+      "**Do** mark an active filter chip with deep teal and paper text (the shell pair), and resting chips with Card.",
+      "**Do** drop the wash (keep its teal edge) at accessibility sizes and under Increase Contrast."
+    ],
+    "donts": [
+      "**Don't** build a cover wall with stars as the library's primary view. Covers are fixed 2:3 objects in uniform rows.",
+      "**Don't** introduce a second interface hue, per-book colours, or random placeholder colours. Covers are the only multicolour element.",
+      "**Don't** show status, completion, or rating by colour alone.",
+      "**Don't** set status inks on the teal wash or the teal shell.",
+      "**Don't** put the ember dot (#AF3029) directly on teal (brand rule). The app UI does not use the ember dot.",
+      "**Don't** use brand faces (Space Grotesk, IBM Plex) or fixed point sizes for interface text.",
+      "**Don't** add shadows to paper, cards, the sidebar, or the header band.",
+      "**Don't** frame counts as goals or streaks. Tallies are neutral (\"23 finished in 2026\")."
+    ]
+  }
+}

@@ -9,9 +9,13 @@ import TokuKit
 public struct SyncStatusBadge: View {
     @ObservedObject private var viewModel: SyncViewModel
     @State private var showingConflicts = false
+    private let foreground: Color?
 
-    public init(viewModel: SyncViewModel) {
+    /// - Parameter foreground: ink for a coloured background (the Mac's teal sidebar); the
+    ///   conflict badge then uses it too, its symbol and count still marking the conflict.
+    public init(viewModel: SyncViewModel, foreground: Color? = nil) {
         self.viewModel = viewModel
+        self.foreground = foreground
     }
 
     public var body: some View {
@@ -53,11 +57,11 @@ public struct SyncStatusBadge: View {
                 systemImage: "exclamationmark.triangle.fill"
             )
             .font(.caption)
-            .foregroundStyle(.orange)
+            .foregroundStyle(foreground ?? .orange)
         } else {
             Label("Synced", systemImage: "checkmark.icloud")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(foreground ?? Color.readableSecondary)
         }
     }
 }

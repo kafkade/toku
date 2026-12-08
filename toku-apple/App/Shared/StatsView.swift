@@ -45,7 +45,8 @@ struct StatsView: View {
             .frame(maxWidth: .infinity)
         }
         .navigationTitle("Statistics")
-        .onAppear { viewModel.loadStats() }
+        .onAppear { viewModel.screenAppeared() }
+        .onDisappear { viewModel.screenDisappeared() }
     }
 
     // MARK: - This year
@@ -69,13 +70,14 @@ struct StatsView: View {
                 .foregroundStyle(.tint)
                 .annotation(position: .top) {
                     if m.count > 0 {
-                        Text("\(m.count)").font(.caption2).foregroundStyle(.secondary)
+                        Text("\(m.count)").font(.caption2).foregroundStyle(Color.readableSecondary)
                     }
                 }
             }
             .chartYAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
             .frame(height: 180)
             .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isImage)
             // The per-month counts are in the label (macOS doesn't expose a custom value).
             .accessibilityLabel(
                 "Books finished per month in \(String(year)): "
@@ -86,7 +88,7 @@ struct StatsView: View {
             "Counts finishes with a date (UTC); a reread counts each time. Books marked read without a finish date, such as imported history, count in All Time."
         )
         .font(.footnote)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Color.readableSecondary)
     }
 
     // MARK: - All time
@@ -102,7 +104,7 @@ struct StatsView: View {
             "Marked Read counts books whose status is Read, including imported history without dates. Finishes with Dates counts each dated finish (a reread counts each time)."
         )
         .font(.footnote)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Color.readableSecondary)
     }
 
     // MARK: - Library
@@ -116,7 +118,11 @@ struct StatsView: View {
             card("Reading", stats.booksReading, icon: "book.fill", id: "stats.reading")
             card("Want to Read", stats.booksWantToRead, icon: "bookmark", id: "stats.wantToRead")
             if let avg = stats.averageRatingStars {
-                StatCard(title: "Average Rating", value: String(format: "%.1f★", avg), icon: "star.fill")
+                StatCard(
+                    title: "Average Rating", value: String(format: "%.1f★", avg), icon: "star.fill",
+                    spokenValue: StarRatingView.spokenRating((avg * 10).rounded() / 10))
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Average Rating")
             }
         }
     }
@@ -132,6 +138,7 @@ struct StatsView: View {
     private func card(_ title: String, _ value: Int, icon: String, id: String) -> some View {
         StatCard(title: title, value: value.formatted(), icon: icon)
             .accessibilityElement(children: .contain)
+            .accessibilityLabel(title)
             .accessibilityIdentifier(id)
     }
 

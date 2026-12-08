@@ -5,11 +5,14 @@ public struct StatCard: View {
     public let title: String
     public let value: String
     public let icon: String
+    /// What VoiceOver reads for the value when the text alone reads badly ("4.1 stars" for "4.1★").
+    public let spokenValue: String?
 
-    public init(title: String, value: String, icon: String) {
+    public init(title: String, value: String, icon: String, spokenValue: String? = nil) {
         self.title = title
         self.value = value
         self.icon = icon
+        self.spokenValue = spokenValue
     }
 
     public var body: some View {
@@ -17,17 +20,21 @@ public struct StatCard: View {
             Image(systemName: icon)
                 .font(.title2)
                 .foregroundStyle(.tint)
+                .accessibilityHidden(true)
             Text(value)
                 .font(.title3)
                 .fontWeight(.bold)
                 .monospacedDigit()
+                .accessibilityLabel(spokenValue ?? value)
             Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
         .padding()
-        .background(.background.secondary)
+        .background(Color(light: 0xF2F0E5, dark: 0x1C1B1A))
         .clipShape(RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
     }
 }

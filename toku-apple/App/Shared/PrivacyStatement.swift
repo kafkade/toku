@@ -1,4 +1,5 @@
 import SwiftUI
+import TokuKitUI
 
 /// The privacy promise shown in About (iPhone) and Settings (Mac). Keep it in step with the
 /// README and `docs/release-alpha.md` (N-10); every sentence must stay true of the app.
@@ -18,7 +19,7 @@ struct PrivacyStatementView: View {
             Text(PrivacyStatement.title).font(.headline)
             Text(PrivacyStatement.body)
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.readableSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)

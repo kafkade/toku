@@ -4,19 +4,9 @@ import TokuKitUI
 
 // Pieces shared by the iPhone and Mac library screens.
 
-extension ReadingStatus {
-    var tint: Color {
-        switch self {
-        case .wantToRead: return .blue
-        case .reading: return .green
-        case .read: return .secondary
-        case .onHold: return .orange
-        case .abandoned: return .red
-        }
-    }
-}
-
-/// A generated cover (title on a color derived from the title) until real covers land (#267).
+/// The cover until (or unless) there is an image: a neutral block with a quiet book glyph, so
+/// covers stay the only colour in the library. The title is always shown beside it, so the
+/// placeholder carries no words of its own (and nothing for VoiceOver).
 struct CoverPlaceholder: View {
     let title: String
     var author: String?
@@ -24,31 +14,16 @@ struct CoverPlaceholder: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: cornerRadius)
-            .fill(Self.color(for: title))
+            .fill(Theme.placeholder)
             .overlay {
-                VStack(spacing: 4) {
-                    Text(title)
-                        .font(.caption)
-                        .fontWeight(.semibold)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(3)
-                    if let author {
-                        Text(author)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                GeometryReader { geo in
+                    Image(systemName: "book.closed")
+                        .font(.system(size: min(geo.size.width * 0.4, 44)))
+                        .foregroundStyle(Theme.placeholderInk.opacity(0.6))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .foregroundStyle(.black.opacity(0.8))
-                .padding(8)
             }
             .accessibilityHidden(true)
-    }
-
-    /// A stable pastel color (Swift's `hashValue` changes between launches).
-    static func color(for title: String) -> Color {
-        let sum = title.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
-        return Color(hue: Double(sum % 360) / 360.0, saturation: 0.3, brightness: 0.9)
     }
 }
 
@@ -145,7 +120,7 @@ struct ActiveFiltersBar: View {
                 HStack(spacing: 8) {
                     Text(countText)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.inkSecondary)
                         .accessibilityIdentifier("library.count")
                     if let status = viewModel.statusFilter {
                         chip(status.displayName) { viewModel.statusFilter = nil }
@@ -278,35 +253,59 @@ extension View {
     }
 }
 
-/// A compact book row for lists.
+/// A compact book row for lists: cover, title, author, then status, rating, and the book's
+/// catalogue number on one line. At accessibility text sizes the cover and the lines stack.
 struct BookRow: View {
     let book: Book
+    /// Off where the section already says the status (Reading's Want to Read list).
+    var showsStatus = true
     @State private var hasCover = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        HStack(spacing: 12) {
+        let large = dynamicTypeSize.isAccessibilitySize
+        let rowLayout = large
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        let statusLayout = large
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
+        rowLayout {
             CoverView(
                 bookID: book.id, title: book.title, cornerRadius: 4, height: 60,
                 onImage: { hasCover = $0 }
             )
             .frame(width: 40, height: 60)
             VStack(alignment: .leading, spacing: 3) {
-                Text(book.title)
-                    .font(.body.weight(.medium))
-                    .lineLimit(2)
+                HStack(alignment: .firstTextBaseline) {
+                    Text(book.title)
+                        .font(.body.weight(.medium))
+                        .lineLimit(large ? nil : 2)
+                    Spacer(minLength: 8)
+                    if let number = book.catalogLabel {
+                        Text(number)
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.inkSecondary)
+                            .fixedSize()
+                    }
+                }
                 Text(book.authorDisplay)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                HStack(spacing: 8) {
-                    Label(book.status.displayName, systemImage: book.status.systemImage)
-                        .foregroundStyle(book.status.tint)
+                    .foregroundStyle(Theme.inkSecondary)
+                    .lineLimit(large ? nil : 1)
+                statusLayout {
+                    if showsStatus {
+                        StatusLabel(status: book.status)
+                    }
                     if let stars = book.starRating {
                         StarRatingView(rating: stars)
+                            .fixedSize()
                     }
                 }
                 .font(.caption)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("book.\(book.title)")
@@ -319,29 +318,58 @@ struct BookCard: View {
     let book: Book
     var isSelected = false
     @State private var hasCover = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(spacing: 6) {
             CoverView(
-                bookID: book.id, title: book.title, author: book.authorDisplay, cornerRadius: 10,
-                height: 200, onImage: { hasCover = $0 }
+                bookID: book.id, title: book.title, author: book.authorDisplay, cornerRadius: 6,
+                height: 210, onImage: { hasCover = $0 }
             )
-            .frame(width: 160, height: 200)
+            .frame(width: 140, height: 210)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10)
+                    RoundedRectangle(cornerRadius: 6)
                         .stroke(isSelected ? Color.accentColor : .clear, lineWidth: 3)
                 )
+                .overlay(alignment: .topTrailing) {
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, Color.accentColor)
+                            .font(.title3)
+                            .padding(6)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .shadow(radius: isSelected ? 4 : 1)
-            Label(book.status.displayName, systemImage: book.status.systemImage)
-                .font(.caption2)
-                .foregroundStyle(book.status.tint)
-            if let stars = book.starRating {
-                StarRatingView(rating: stars)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(book.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                Text(book.authorDisplay)
+                    .font(.caption)
+                    .foregroundStyle(Theme.inkSecondary)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                let statusLayout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                    : AnyLayout(HStackLayout(spacing: 6))
+                statusLayout {
+                    StatusLabel(status: book.status)
+                    if let stars = book.starRating {
+                        StarRatingView(rating: stars)
+                    }
+                }
+                .font(.caption)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(width: 160)
+        .frame(width: 140)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(book.title), \(book.authorDisplay), \(book.status.displayName)")
+        .accessibilityLabel(
+            [book.title, book.authorDisplay, book.status.displayName,
+             book.starRating.map(StarRatingView.spokenRating)]
+                .compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("book.\(book.title)")
         .coverStateValue(hasCover)
     }
@@ -389,7 +417,7 @@ private struct ConfirmBookDeletion: ViewModifier {
         ) { [book = pending] in
             guard let book else { return }
             viewModel.deleteBook(id: book.id) {
-                appState.statsVM?.loadStats()
+                appState.libraryChangedElsewhere(bookID: book.id)
                 onDeleted(book.id)
             }
         }

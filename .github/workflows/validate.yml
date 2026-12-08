@@ -180,8 +180,18 @@ jobs:
         run: |
           xcodebuild -project Toku.xcodeproj -scheme Toku \
             -destination 'platform=macOS' -configuration Debug test \
+            -resultBundlePath "$RUNNER_TEMP/toku-macos.xcresult" \
             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
             TOKU_MACOS_ENTITLEMENTS=App/Toku-macOS-AdHoc.entitlements
+      # A failed UI test's screenshots and accessibility tree, for diagnosing runner-only
+      # failures (the runner's screen is 1024×768 at 1×).
+      - name: Upload macOS test results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: toku-macos-xcresult
+          path: ${{ runner.temp }}/toku-macos.xcresult
+          retention-days: 7
       - name: Test on iOS Simulator
         working-directory: toku-apple
         run: |

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// The library screen's state: search, filters, sort, and the loaded pages (R-07).
 ///
@@ -30,7 +31,12 @@ public final class LibraryViewModel: ObservableObject {
     }
 
     /// Loaded books (the first pages of the current query).
-    @Published public private(set) var books: [Book] = []
+    @Published public private(set) var books: [Book] = [] {
+        didSet { prefetchIDs = Set(books.suffix(Self.prefetchDistance).map(\.id)) }
+    }
+    /// The last rows: when one of them appears, the next page loads.
+    private var prefetchIDs: Set<String> = []
+    static let prefetchDistance = 20
     /// Books matching the current query across all pages.
     @Published public private(set) var total = 0
     /// Whether the search text had searchable words.
@@ -59,8 +65,15 @@ public final class LibraryViewModel: ObservableObject {
     private var displayed: (generation: Int, query: BookQuery)?
     /// Whether filters narrowed the rows shown (from the accepted query, not the inputs).
     @Published private var displayedFiltered = false
-    /// How long search typing settles before querying.
-    var searchDebounce: Duration = .milliseconds(250)
+    /// "Library Results": from a query starting to the first row of its result appearing (N-06).
+    private var resultsInterval: (generation: Int, state: OSSignpostIntervalState)?
+    /// The rows of the result that interval waits for (a row of an earlier result doesn't count).
+    private var resultsIDs: Set<String> = []
+    /// "Library Write": from an edit starting to the refreshed rows being published.
+    private var writeInterval: OSSignpostIntervalState?
+    /// How long search typing settles before querying: short, because a search costs a few
+    /// milliseconds (N-06 counts the pause as part of the response); it only coalesces a burst.
+    var searchDebounce: Duration = .milliseconds(25)
 
     public init(ffi: TokuFFI) {
         self.ffi = ffi
@@ -149,15 +162,33 @@ public final class LibraryViewModel: ObservableObject {
         pendingOffset = nil
         isLoadingMore = false
         isLoading = true
+        endResults(.superseded)
+        let signposter = Performance.signposter
+        let queryInterval = signposter.beginInterval("Library Query", id: signposter.makeSignpostID())
+        resultsInterval = (gen, signposter.beginInterval("Library Results", id: signposter.makeSignpostID()))
         let ffi = self.ffi
         queue.async { [weak self] in
             let result = Result { try ffi.queryBooks(query) }
             Task { @MainActor in
+                signposter.endInterval("Library Query", queryInterval)
                 guard let self, gen == self.generation else { return }
                 self.isLoading = false
                 self.hasLoaded = true
+                if let write = self.writeInterval {
+                    signposter.endInterval("Library Write", write)
+                    self.writeInterval = nil
+                }
                 switch result {
                 case .success(let page):
+                    let shownBefore = self.books.first?.id
+                    self.resultsIDs = Set(page.books.map(\.id))
+                    if page.books.isEmpty {
+                        self.endResults(.empty)
+                    } else if page.books.first?.id == shownBefore {
+                        // The leading row stays on screen (it won't appear again): the new rows
+                        // are drawn with this publish.
+                        self.endResults(.visible)
+                    }
                     self.books = page.books
                     self.total = page.total
                     self.textApplied = page.textApplied
@@ -166,6 +197,7 @@ public final class LibraryViewModel: ObservableObject {
                     self.displayed = (gen, query)
                     self.errorMessage = nil
                 case .failure(let error):
+                    self.endResults(.failed)
                     self.books = []
                     self.total = 0
                     self.displayed = nil
@@ -175,12 +207,30 @@ public final class LibraryViewModel: ObservableObject {
         }
     }
 
-    /// Load the next page when `book` is one of the last rows shown.
+    /// A row appeared: ends the query's "Library Results" interval, and loads the next page
+    /// when `book` is one of the last rows shown.
     public func loadMoreIfNeeded(current book: Book) {
-        guard let index = books.firstIndex(where: { $0.id == book.id }),
-            index >= books.count - 20
-        else { return }
+        if let results = resultsInterval, results.generation == displayed?.generation,
+            resultsIDs.contains(book.id)
+        {
+            endResults(.visible)
+        }
+        guard prefetchIDs.contains(book.id) else { return }
         loadMore()
+    }
+
+    private enum ResultsEnd { case visible, empty, failed, superseded }
+
+    private func endResults(_ how: ResultsEnd) {
+        guard let (_, state) = resultsInterval else { return }
+        resultsInterval = nil
+        let signposter = Performance.signposter
+        switch how {
+        case .visible: signposter.endInterval("Library Results", state, "visible")
+        case .empty: signposter.endInterval("Library Results", state, "empty")
+        case .failed: signposter.endInterval("Library Results", state, "failed")
+        case .superseded: signposter.endInterval("Library Results", state, "superseded")
+        }
     }
 
     /// Load the next page of the query that produced the rows shown (once per offset). While
@@ -265,6 +315,10 @@ public final class LibraryViewModel: ObservableObject {
         completion: (@MainActor () -> Void)? = nil
     ) {
         let ffi = self.ffi
+        if writeInterval == nil {
+            writeInterval = Performance.signposter.beginInterval(
+                "Library Write", id: Performance.signposter.makeSignpostID())
+        }
         queue.async { [weak self] in
             let result = Result { try body(ffi) }
             Task { @MainActor in
@@ -273,6 +327,10 @@ public final class LibraryViewModel: ObservableObject {
                 case .success:
                     self.loadBooks()
                 case .failure(let error):
+                    if let write = self.writeInterval {
+                        Performance.signposter.endInterval("Library Write", write, "failed")
+                        self.writeInterval = nil
+                    }
                     self.actionError = error.localizedDescription
                 }
                 completion?()

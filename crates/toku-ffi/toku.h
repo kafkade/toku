@@ -290,6 +290,18 @@ enum TokuStatus toku_finish_reading(struct TokuDb *db,
                                     const char *notes);
 
 /**
+ * Abandon a book (Reading or On Hold → Abandoned) with an optional note saying why (null or
+ * empty for none). The reading stays open so it can resume; the note is stored on it and
+ * synced. A status change the reading state machine doesn't allow returns
+ * `ErrorInvalidArgument` with a user-facing message.
+ *
+ * # Safety
+ * - `db` must be a valid handle from `toku_open`.
+ * - `id` must be a valid NUL-terminated UUID string; `note` null or a valid string.
+ */
+enum TokuStatus toku_abandon_reading(struct TokuDb *db, const char *id, const char *note);
+
+/**
  * Delete a mistaken progress entry by its id. Emits a Progress Delete sync op.
  *
  * # Safety
@@ -354,6 +366,18 @@ enum TokuStatus toku_search_books(struct TokuDb *db, const char *query, char **o
 enum TokuStatus toku_query_books(struct TokuDb *db, const char *query_json, char **out_json);
 
 /**
+ * The Reading screen as JSON: `reading` (books being read, most recent activity first, each
+ * with `duration_minutes`, `current_progress`, and `started_at`), `want_to_read` (the `want`
+ * newest Want to Read books), `want_to_read_total`, and `finished_in_year` (readings finished
+ * in the UTC `year`, as the statistics count them).
+ *
+ * # Safety
+ * - `db` must be a valid handle from `toku_open`.
+ * - `out_json` must be a valid pointer to a `*mut c_char`.
+ */
+enum TokuStatus toku_now_reading(struct TokuDb *db, int32_t year, uint32_t want, char **out_json);
+
+/**
  * Everything the book screen shows, as JSON: the book's list fields plus `description`,
  * `duration_minutes`, `contributors` (name, role), `isbns`, `goodreads_id`, `calibre_id`,
  * `tags` (name, tag_type), `shelves`, `sessions` (newest first), and `recent_progress`
@@ -384,6 +408,17 @@ enum TokuStatus toku_create_demo_library(const char *path);
  * - `path` must be a valid NUL-terminated UTF-8 string.
  */
 enum TokuStatus toku_create_large_library(const char *path, uint32_t count);
+
+/**
+ * Create a NEW library at `path` shaped like a long-time reader's: `books` books (at most
+ * 20,000) and exactly `progress` progress entries (at most 200,000), with authors, tags,
+ * shelves, and fifteen years of readings — the N-06 performance fixture is 5,000 / 50,000.
+ * Same safety as `toku_create_demo_library`. For tests and UI tests.
+ *
+ * # Safety
+ * - `path` must be a valid NUL-terminated UTF-8 string.
+ */
+enum TokuStatus toku_create_perf_library(const char *path, uint32_t books, uint32_t progress);
 
 /**
  * Get reading statistics as a JSON object. Pass `year = 0` for all-time stats,

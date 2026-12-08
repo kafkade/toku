@@ -69,6 +69,9 @@ pub struct BookListItem {
     /// Contributor names, authors first, in their stored order.
     pub authors: Vec<String>,
     pub created_at: String,
+    /// The book's place in the library in the order books were added (1 = the first live
+    /// book): a quiet catalogue number. It closes up when a book is deleted.
+    pub catalog_number: u32,
 }
 
 /// One page of results.
@@ -244,6 +247,7 @@ pub fn query_books(db: &Database, query: &BookQuery) -> Result<BookPage, DbError
                 language: r.get(8)?,
                 authors: Vec::new(),
                 created_at: r.get(9)?,
+                catalog_number: 0,
             })
         })?
         .collect::<Result<_, _>>()?
@@ -251,8 +255,10 @@ pub fn query_books(db: &Database, query: &BookQuery) -> Result<BookPage, DbError
 
     let ids: Vec<&str> = books.iter().map(|b| b.id.as_str()).collect();
     let mut authors = contributor_names(&tx, &ids)?;
+    let numbers = catalog_numbers(&tx, &ids)?;
     for book in &mut books {
         book.authors = authors.remove(&book.id).unwrap_or_default();
+        book.catalog_number = numbers.get(&book.id).copied().unwrap_or(0);
     }
     drop(tx);
 
@@ -261,6 +267,143 @@ pub fn query_books(db: &Database, query: &BookQuery) -> Result<BookPage, DbError
         offset: query.offset,
         books,
         text_applied: fts.is_some(),
+    })
+}
+
+/// A book being read, as the Reading screen shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NowReadingItem {
+    #[serde(flatten)]
+    pub book: BookListItem,
+    pub duration_minutes: Option<i32>,
+    /// The latest entry of each progress type in the open reading, newest first.
+    pub current_progress: Vec<ProgressEntry>,
+    /// When the open reading started (RFC 3339).
+    pub started_at: Option<String>,
+}
+
+/// What the Reading screen shows: the books being read (most recent activity first), the
+/// newest Want to Read books, and how many readings finished in `year`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NowReading {
+    /// The books being read, most recent activity first (at most 50).
+    pub reading: Vec<NowReadingItem>,
+    /// How many books are being read in all.
+    pub reading_total: usize,
+    pub want_to_read: Vec<BookListItem>,
+    pub want_to_read_total: usize,
+    pub finished_in_year: usize,
+    /// Live books per status (`want-to-read`, `reading`, `read`, `on-hold`, `abandoned`).
+    pub status_counts: std::collections::BTreeMap<String, usize>,
+}
+
+/// The Reading screen in one call: the 50 most recently active books being read (of all of
+/// them, up to the page limit) and the `want` newest Want to Read books. `year` is a UTC year, counted as the statistics count dated finishes.
+pub fn now_reading(db: &Database, year: i32, want: u32) -> Result<NowReading, DbError> {
+    let reading_page = query_books(
+        db,
+        &BookQuery {
+            status: Some("reading".into()),
+            limit: Some(MAX_PAGE_SIZE),
+            ..BookQuery::default()
+        },
+    )?;
+    // The open reading and its latest entry of each progress type, as the book screen shows
+    // them (one small indexed query per book, no full detail).
+    let mut attempt_stmt = db.conn.prepare_cached(
+        "SELECT id, started_at, finished_at FROM reading_sessions WHERE book_id = ?1
+         ORDER BY created_at DESC, id DESC LIMIT 1",
+    )?;
+    let mut progress_stmt = db
+        .conn
+        .prepare_cached(crate::reading::OPEN_ATTEMPT_PROGRESS_SQL)?;
+    let mut duration_stmt = db
+        .conn
+        .prepare_cached("SELECT duration_minutes FROM books WHERE id = ?1")?;
+    let mut reading = Vec::with_capacity(reading_page.books.len());
+    for book in reading_page.books {
+        let attempt: Option<(String, Option<String>)> = attempt_stmt
+            .query_row([&book.id], |r| Ok((r.get(1)?, r.get(2)?)))
+            .optional()?;
+        let started_at =
+            attempt.and_then(|(started, finished)| finished.is_none().then_some(started));
+        let mut seen = std::collections::HashSet::new();
+        let current_progress = progress_stmt
+            .query_map([&book.id], |r| Ok(row_to_reading_progress(r)))?
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|p| seen.insert(p.progress_type.as_str()))
+            .map(|p| ProgressEntry {
+                id: p.id.to_string(),
+                session_id: p.session_id.map(|s| s.to_string()),
+                progress_type: p.progress_type.as_str().to_string(),
+                value: p.value,
+                note: p.note,
+                logged_at: p.logged_at.to_rfc3339(),
+            })
+            .collect();
+        let duration_minutes: Option<i32> = duration_stmt.query_row([&book.id], |r| r.get(0))?;
+        reading.push(NowReadingItem {
+            book,
+            duration_minutes,
+            current_progress,
+            started_at,
+        });
+    }
+    // Most recent activity first: the latest progress, else the start of the reading.
+    let activity = |r: &NowReadingItem| -> Option<chrono::DateTime<chrono::Utc>> {
+        r.current_progress
+            .iter()
+            .map(|p| p.logged_at.as_str())
+            .chain(r.started_at.as_deref())
+            .filter_map(|d| crate::reading::parse_date(d).ok())
+            .max()
+    };
+    reading.sort_by_key(|r| std::cmp::Reverse(activity(r)));
+    reading.truncate(50);
+
+    let want_page = query_books(
+        db,
+        &BookQuery {
+            status: Some("want-to-read".into()),
+            sort: BookSort::DateAdded,
+            descending: true,
+            limit: Some(want.max(1)),
+            ..BookQuery::default()
+        },
+    )?;
+    let from = format!("{year:04}-01-01T00:00:00+00:00");
+    let to = format!("{:04}-01-01T00:00:00+00:00", year + 1);
+    let finished: i64 = db.conn.query_row(
+        "SELECT COUNT(*) FROM reading_sessions s JOIN books b ON b.id = s.book_id
+         WHERE b.deleted_at IS NULL AND s.finished_at >= ?1 AND s.finished_at < ?2",
+        [&from, &to],
+        |r| r.get(0),
+    )?;
+    let status_counts = {
+        let mut stmt = db.conn.prepare_cached(
+            "SELECT status, COUNT(*) FROM books WHERE deleted_at IS NULL GROUP BY status",
+        )?;
+        stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                usize::try_from(r.get::<_, i64>(1)?).unwrap_or(0),
+            ))
+        })?
+        .collect::<Result<_, _>>()?
+    };
+    Ok(NowReading {
+        reading,
+        reading_total: reading_page.total,
+        status_counts,
+        want_to_read: if want == 0 {
+            Vec::new()
+        } else {
+            want_page.books
+        },
+        want_to_read_total: want_page.total,
+        finished_in_year: usize::try_from(finished).unwrap_or(0),
     })
 }
 
@@ -278,6 +421,28 @@ fn bind(
 
 fn non_empty(value: &Option<String>) -> Option<&str> {
     value.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// Catalogue numbers (order added among live books) for the given books, in one query.
+fn catalog_numbers(
+    conn: &rusqlite::Connection,
+    ids: &[&str],
+) -> Result<HashMap<String, u32>, DbError> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let placeholders = (1..=ids.len())
+        .map(|i| format!("?{i}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, n FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY created_at, id) AS n
+         FROM books WHERE deleted_at IS NULL) WHERE id IN ({placeholders})"
+    ))?;
+    let rows = stmt.query_map(params_from_iter(ids.iter()), |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// Contributor names for the given books in one query: authors first, then stored order.
@@ -452,6 +617,7 @@ pub fn book_detail(db: &Database, id: &Uuid) -> Result<BookDetail, DbError> {
                         language: r.get(8)?,
                         authors: Vec::new(),
                         created_at: r.get(9)?,
+                        catalog_number: 0,
                     },
                     r.get::<_, Option<String>>(10)?,
                     r.get::<_, Option<i32>>(11)?,
@@ -464,6 +630,10 @@ pub fn book_detail(db: &Database, id: &Uuid) -> Result<BookDetail, DbError> {
     let Some((mut book, description, duration_minutes, goodreads_id, calibre_id)) = row else {
         return Err(DbError::NotFound(format!("book {id_str}")));
     };
+    book.catalog_number = catalog_numbers(&tx, &[id_str.as_str()])?
+        .get(&id_str)
+        .copied()
+        .unwrap_or(0);
 
     let contributors: Vec<Contributor> = {
         let mut stmt = tx.prepare(
@@ -872,6 +1042,91 @@ mod tests {
         let db = Database::open_existing(&path).unwrap();
         let page = query_books(&db, &q(|q| q.text = Some("guin".into()))).unwrap();
         assert_eq!(titles(&page), ["Old Book"]);
+    }
+
+    #[test]
+    fn now_reading_lists_current_books_with_progress_and_this_years_finishes() {
+        let db = Database::open_in_memory().unwrap();
+        crate::fixtures::seed_demo_library(
+            &db,
+            chrono::NaiveDate::from_ymd_opt(2026, 6, 15).unwrap(),
+        )
+        .unwrap();
+        let now = now_reading(&db, 2026, 3).unwrap();
+        let titles: Vec<&str> = now.reading.iter().map(|r| r.book.title.as_str()).collect();
+        assert_eq!(titles, ["Project Hail Mary"]);
+        assert_eq!(now.reading[0].current_progress[0].value, 250);
+        assert!(now.reading[0].started_at.is_some());
+        assert_eq!(
+            now.finished_in_year, 2,
+            "Dune twice; the deleted book's finish doesn't count"
+        );
+        assert_eq!(now.want_to_read.len(), 3);
+        assert_eq!(
+            now.want_to_read_total, 123,
+            "Neuromancer and 122 filler books"
+        );
+        assert_eq!(now_reading(&db, 2025, 0).unwrap().finished_in_year, 1);
+        assert_eq!(now.status_counts["want-to-read"], 123);
+        assert_eq!(now.status_counts["read"], 3);
+        assert_eq!(now.status_counts.values().sum::<usize>(), 129);
+        assert!(now_reading(&db, 2025, 0).unwrap().want_to_read.is_empty());
+    }
+
+    #[test]
+    fn now_reading_puts_the_most_recently_active_book_first_beyond_fifty() {
+        let db = Database::open_in_memory().unwrap();
+        let tracker = crate::ReadingTracker::new(&db);
+        let repo = crate::BookRepository::new(&db);
+        let mut last = None;
+        for i in 0..60 {
+            let book = toku_core::Book::new(format!("Reading {i:02}"));
+            repo.create_book(&book).unwrap();
+            tracker
+                .start(
+                    &book.id,
+                    Some(chrono::Utc::now() - chrono::Duration::days(30)),
+                )
+                .unwrap();
+            last = Some(book.id);
+        }
+        // The title that sorts last is the one read most recently.
+        tracker
+            .log_progress(&last.unwrap(), toku_core::ProgressType::Percent, 10, None)
+            .unwrap();
+        let now = now_reading(&db, 2026, 0).unwrap();
+        assert_eq!(now.reading.len(), 50);
+        assert_eq!(now.reading_total, 60);
+        assert_eq!(now.reading[0].book.title, "Reading 59");
+    }
+
+    #[test]
+    fn books_carry_their_catalogue_number_in_order_added() {
+        let db = Database::open_in_memory().unwrap();
+        let repo = crate::BookRepository::new(&db);
+        let mut ids = Vec::new();
+        for (i, title) in ["Zeta", "Alpha", "Mid"].iter().enumerate() {
+            let mut book = toku_core::Book::new(*title);
+            book.created_at =
+                chrono::DateTime::from_timestamp(1_700_000_000 + i as i64, 0).unwrap();
+            repo.create_book(&book).unwrap();
+            ids.push(book.id);
+        }
+        let numbers = |db: &Database| -> Vec<(String, u32)> {
+            query_books(db, &q(|_| {}))
+                .unwrap()
+                .books
+                .into_iter()
+                .map(|b| (b.title, b.catalog_number))
+                .collect()
+        };
+        assert_eq!(
+            numbers(&db),
+            [("Alpha".into(), 2), ("Mid".into(), 3), ("Zeta".into(), 1)]
+        );
+        assert_eq!(book_detail(&db, &ids[2]).unwrap().book.catalog_number, 3);
+        repo.delete_book(&ids[0]).unwrap();
+        assert_eq!(numbers(&db), [("Alpha".into(), 1), ("Mid".into(), 2)]);
     }
 
     #[test]

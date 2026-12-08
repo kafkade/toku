@@ -159,7 +159,11 @@ impl<'a> ReadingTracker<'a> {
                     let at = at.max(session.started_at).max(last_logged.unwrap_or(at));
                     session.finished_at = Some(at);
                     session.rating = input.rating;
-                    session.notes = notes;
+                    // A note given earlier on this reading (when it was abandoned) stays unless a
+                    // new one replaces it, here and on other devices: without a new note the
+                    // sync update leaves `notes` out.
+                    let new_note = notes.is_some();
+                    session.notes = notes.or(session.notes);
                     self.db.conn.execute(
                         "UPDATE reading_sessions SET finished_at = ?1, rating = ?2, notes = ?3
                          WHERE id = ?4",
@@ -170,11 +174,15 @@ impl<'a> ReadingTracker<'a> {
                             session.id.to_string()
                         ],
                     )?;
+                    let mut fields = session_finish_op_fields(&session);
+                    if !new_note && let Some(obj) = fields.as_object_mut() {
+                        obj.remove("notes");
+                    }
                     self.sync().emit_local_op(
                         EntityType::Session,
                         session.id,
                         OpType::Update,
-                        Some(session_finish_op_fields(&session)),
+                        Some(fields),
                     )?;
                 }
                 None => {
@@ -207,6 +215,30 @@ impl<'a> ReadingTracker<'a> {
                 self.set_status_row(book_id, target)
             }),
         }
+    }
+
+    /// Abandon the book (Reading or On Hold → Abandoned), optionally saying why. The reading
+    /// stays open, so it can resume; the note goes on it (replacing an earlier note only when a
+    /// new one is given) and syncs like a finish note.
+    pub fn abandon(&self, book_id: &Uuid, note: Option<&str>) -> Result<(), DbError> {
+        self.atomically(|| {
+            let book = self.live_book(book_id)?;
+            self.check_transition(&book, ReadingStatus::Abandoned)?;
+            if let Some(note) = note.map(str::trim).filter(|n| !n.is_empty()) {
+                let session_id = self.ensure_open_attempt(book_id, None, None)?;
+                self.db.conn.execute(
+                    "UPDATE reading_sessions SET notes = ?1 WHERE id = ?2",
+                    params![note, session_id.to_string()],
+                )?;
+                self.sync().emit_local_op(
+                    EntityType::Session,
+                    session_id,
+                    OpType::Update,
+                    Some(serde_json::json!({ "notes": note })),
+                )?;
+            }
+            self.set_status_row(book_id, ReadingStatus::Abandoned)
+        })
     }
 
     /// Log progress on the book being read: pages, percent, or minutes (or chapters).
@@ -671,6 +703,66 @@ mod tests {
         let s = sessions(&db, &id);
         assert_eq!(s[1].rating, None);
         assert_eq!(repo.get_book(&id).unwrap().rating, Some(8));
+    }
+
+    #[test]
+    fn abandoning_keeps_the_reading_open_with_its_note() {
+        let db = db_with_device();
+        let t = ReadingTracker::new(&db);
+        let id = add(&db, "Slow Book", ReadingStatus::WantToRead, Some(500));
+        t.start(&id, Some(day(2026, 2, 1))).unwrap();
+        t.log_progress(&id, ProgressType::Page, 40, None).unwrap();
+
+        t.abandon(&id, Some("  Lost interest after part one.  "))
+            .unwrap();
+        assert_eq!(status(&db, &id), ReadingStatus::Abandoned);
+        let s = sessions(&db, &id);
+        assert_eq!(s.len(), 1);
+        assert!(s[0].finished_at.is_none(), "abandoning is not a finish");
+        assert_eq!(s[0].notes.as_deref(), Some("Lost interest after part one."));
+        let note_op = ops(&db)
+            .into_iter()
+            .rev()
+            .find(|(e, o, _)| *e == EntityType::Session && *o == OpType::Update);
+        assert_eq!(
+            note_op.and_then(|(_, _, f)| f),
+            Some(serde_json::json!({ "notes": "Lost interest after part one." }))
+        );
+
+        // Resuming continues the same reading; abandoning again without a note keeps it.
+        t.start(&id, None).unwrap();
+        t.abandon(&id, Some("   ")).unwrap();
+        let s = sessions(&db, &id);
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].notes.as_deref(), Some("Lost interest after part one."));
+
+        // Finishing later without a note keeps the one given when abandoning, and the finish's
+        // sync update leaves the note out (a device that hasn't seen it yet can't clear it).
+        t.start(&id, None).unwrap();
+        t.finish(&id, FinishInput::default()).unwrap();
+        let s = sessions(&db, &id);
+        assert_eq!(s.len(), 1);
+        assert!(s[0].finished_at.is_some());
+        assert_eq!(s[0].notes.as_deref(), Some("Lost interest after part one."));
+        let finish_op = ops(&db)
+            .into_iter()
+            .rev()
+            .find(|(e, o, _)| *e == EntityType::Session && *o == OpType::Update)
+            .and_then(|(_, _, f)| f)
+            .unwrap();
+        assert!(finish_op.get("finished_at").is_some());
+        assert!(finish_op.get("notes").is_none(), "{finish_op}");
+
+        // Only a book being read (or on hold) can be abandoned.
+        let unread = add(&db, "Unread", ReadingStatus::WantToRead, None);
+        assert!(matches!(
+            t.abandon(&unread, Some("why")),
+            Err(DbError::InvalidInput(_))
+        ));
+        assert!(
+            sessions(&db, &unread).is_empty(),
+            "nothing written on failure"
+        );
     }
 
     #[test]

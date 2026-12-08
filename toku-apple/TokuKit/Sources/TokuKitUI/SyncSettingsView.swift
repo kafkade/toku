@@ -37,7 +37,7 @@ public struct SyncSettingsView: View {
             if let error = viewModel.errorMessage {
                 Section {
                     Label(error, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.readableError)
                 }
             }
         }
@@ -118,7 +118,7 @@ public struct SyncSettingsView: View {
                     .foregroundStyle(status.hasConflicts ? .orange : .green)
                     Spacer()
                     Text(status.hasConflicts ? "\(status.conflicts) to review" : "None")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.readableSecondary)
                     Image(systemName: "chevron.right")
                         .font(.caption)
                         .foregroundStyle(.tertiary)
@@ -152,13 +152,13 @@ public struct SyncSettingsView: View {
                 ForEach(viewModel.devices) { device in
                     HStack {
                         Image(systemName: "laptopcomputer.and.iphone")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.readableSecondary)
                         VStack(alignment: .leading) {
                             Text(device.deviceName)
                             if let lastSeen = device.lastSeen {
                                 Text("Last seen \(lastSeen)")
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color.readableSecondary)
                             }
                         }
                     }

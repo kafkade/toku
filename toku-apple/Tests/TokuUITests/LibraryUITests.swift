@@ -227,6 +227,13 @@ final class LibraryUITests: TokuUITestCase {
             open(button)
         } else {
             // The footer loads the next page by itself once scrolled to.
+            #if os(macOS)
+            // Rows load as the table scrolls.
+            let target = element("book.The Art of War")
+            for list in [app.tables.firstMatch, app.outlines.firstMatch] where list.exists {
+                for _ in 0..<10 where !target.exists { list.scroll(byDeltaX: 0, deltaY: -800) }
+            }
+            #endif
             #if os(iOS)
             // Query the accessibility tree every few swipes, not after each one: frequent
             // queries of a 100-book grid can time out on a busy simulator.

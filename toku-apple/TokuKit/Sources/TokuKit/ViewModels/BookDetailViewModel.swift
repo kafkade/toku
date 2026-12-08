@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// The book screen's state: the book with identifiers, tags, shelves, and history, plus the
 /// reading actions (R-08). Every action runs off the main actor; on success the detail reloads
@@ -24,30 +25,46 @@ public final class BookDetailViewModel: ObservableObject {
     private let ffi: TokuFFI
     private let queue = DispatchQueue(label: "dev.toku.bookdetail", qos: .userInitiated)
     private var generation = 0
+    /// "Book Action": from a reading action starting to that book's refreshed detail (N-06).
+    private var actionInterval: (bookID: String, state: OSSignpostIntervalState)?
 
     public init(ffi: TokuFFI) {
         self.ffi = ffi
     }
 
-    /// Load a book's detail by ID; a newer request (another book) wins.
-    public func loadBook(id: String) {
+    /// Load a book's detail by ID; a newer request (another book) wins. `then` runs once the
+    /// detail is shown (or the load failed or was superseded).
+    public func loadBook(id: String, then: (@MainActor () -> Void)? = nil) {
         generation += 1
         let gen = generation
         requestedID = id
         isLoading = detail?.book.id != id
         errorMessage = nil
         let ffi = self.ffi
+        let signposter = Performance.signposter
+        let interval = signposter.beginInterval("Book Detail", id: signposter.makeSignpostID())
         queue.async { [weak self] in
             let result = Result { try ffi.getBookDetail(id: id) }
             Task { @MainActor in
-                guard let self, gen == self.generation else { return }
+                defer { then?() }
+                guard let self, gen == self.generation else {
+                    signposter.endInterval("Book Detail", interval, "superseded")
+                    return
+                }
                 self.isLoading = false
                 switch result {
                 case .success(let detail):
                     self.detail = detail
+                    // Both end once the refreshed detail is published.
+                    signposter.endInterval("Book Detail", interval)
+                    if let action = self.actionInterval, action.bookID == id {
+                        signposter.endInterval("Book Action", action.state)
+                        self.actionInterval = nil
+                    }
                 case .failure(let error):
                     self.detail = nil
                     self.errorMessage = error.localizedDescription
+                    signposter.endInterval("Book Detail", interval, "failed")
                 }
             }
         }
@@ -73,6 +90,13 @@ public final class BookDetailViewModel: ObservableObject {
         let at = day.flatMap(ReadingDates.instant)
         try await perform(bookID: bookID) { ffi, id in
             try ffi.finishReading(id: id, at: at, rating: rating, notes: notes)
+        }
+    }
+
+    /// Abandon the current reading with an optional note (why); it can resume later.
+    public func abandon(bookID: String, note: String?) async throws {
+        try await perform(bookID: bookID) { ffi, id in
+            try ffi.abandonReading(id: id, note: note)
         }
     }
 
@@ -133,14 +157,36 @@ public final class BookDetailViewModel: ObservableObject {
         isSaving = true
         defer { isSaving = false }
         let ffi = self.ffi
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            queue.async {
-                continuation.resume(with: Result { try body(ffi, id) })
+        let signposter = Performance.signposter
+        let interval = signposter.beginInterval("Book Action", id: signposter.makeSignpostID())
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                queue.async {
+                    continuation.resume(with: Result { try body(ffi, id) })
+                }
             }
+        } catch {
+            signposter.endInterval("Book Action", interval, "failed")
+            throw error
         }
-        // The user may have moved on to another book meanwhile.
-        if requestedID == id { loadBook(id: id) }
-        onChanged?()
+        if requestedID == id {
+            if let previous = actionInterval {
+                signposter.endInterval("Book Action", previous.state, "superseded")
+            }
+            actionInterval = (id, interval)
+        } else {
+            signposter.endInterval("Book Action", interval, "not shown")
+        }
+        // The user may have moved on to another book meanwhile. The book's own screen refreshes
+        // first; the library and statistics follow, so they don't queue ahead of it (N-06).
+        // `changed` is held here, not through self: a sheet's view model can be gone (the sheet
+        // closed) by the time the reload lands, and the app must still refresh.
+        let changed = onChanged
+        if requestedID == id {
+            loadBook(id: id) { changed?() }
+        } else {
+            changed?()
+        }
     }
 }
 

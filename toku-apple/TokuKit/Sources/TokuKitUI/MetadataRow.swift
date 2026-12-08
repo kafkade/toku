@@ -10,11 +10,20 @@ public struct MetadataRow: View {
         self.value = value
     }
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .callout) private var labelWidth: CGFloat = 80
+
     public var body: some View {
-        HStack {
+        // At accessibility text sizes the label goes above the value instead of truncating.
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+        layout {
             Text(label)
-                .foregroundStyle(.secondary)
-                .frame(width: 80, alignment: .leading)
+                .foregroundStyle(Color.readableSecondary)
+                .frame(
+                    width: dynamicTypeSize.isAccessibilitySize ? nil : labelWidth,
+                    alignment: .leading)
             Text(value)
         }
         .font(.callout)

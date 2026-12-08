@@ -255,6 +255,35 @@ xcodebuild -project Toku.xcodeproj -scheme Toku -destination 'platform=macOS' te
 cd TokuKit && swift test
 ```
 
+Performance and accessibility (N-06, N-07; results in
+`docs/validations/performance-accessibility-baseline.md`):
+
+- `AccessibilityUITests` runs Xcode's accessibility audit (Accessibility Inspector's checks:
+  labels, contrast, hit regions, clipped text, Dynamic Type) on the main screens, on both
+  platforms, with every test run. On iPhone it also audits at the largest accessibility text
+  size.
+- The app marks its work with signposts (subsystem `com.kafkade.toku`, category
+  `performance`): Library Query (the query), Library Results (until the first row of the new
+  result appears), Library Write (a library edit until the refreshed rows), Book Detail, Book
+  Action (a reading action until that book's refreshed detail), Stats, Reading Now, and Library
+  Page (each next page).
+  `PerformanceUITests` measures Library Results and Query (status filter, sort, search), Book
+  Detail, Book Action (logging progress), and Stats on the performance library, 5,000 books
+  and 50,000 progress entries (`TOKU_FIXTURE=perf`). Search's 25 ms typing pause comes before
+  its query and isn't included. During each measured action the test doesn't query the app
+  (on the Mac every accessibility query snapshots the table on the app's main thread and would
+  slow what is being measured); it checks the result afterwards. The tests are skipped unless
+  you ask for them:
+
+  ```bash
+  xcodebuild … test -only-testing:TokuUITests/PerformanceUITests TEST_RUNNER_TOKU_PERF=1
+  ```
+
+- TokuKit's `PerformanceTests` time the same calls without the UI (FFI and decoding); with
+  `TOKU_PERF=1` they also assert the 100 ms budget. The Rust core's baseline is
+  `cargo test -p toku-ffi --release --lib perf -- --ignored --nocapture`.
+- In Instruments, the os_signpost instrument shows the same intervals while you use the app.
+
 CI (`.github/workflows/validate.yml`, job *Apple app (iOS + macOS)*) runs the same
 commands on `macos-26`.
 

@@ -44,7 +44,7 @@ private struct BackupSection: View {
             Text(
                 "An encrypted copy of your whole library — books, reading history, notes, ratings, tags, and shelves — that you keep in Files, on a drive, or anywhere you like. Covers aren't included; they're fetched again."
             )
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.readableSecondary)
 
             switch viewModel.backupPhase {
             case .ready(let url, let summary):
@@ -59,7 +59,7 @@ private struct BackupSection: View {
                         "The contents of \(summary.filesOmitted) ebook \(summary.filesOmitted == 1 ? "file aren't" : "files aren't") in the backup; keep copies of them."
                     )
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.readableSecondary)
                 }
                 ArtifactActions(
                     viewModel: viewModel, url: url, contentType: .zip, identifier: "backup",
@@ -81,7 +81,7 @@ private struct BackupSection: View {
                     "You'll need this passphrase to restore the backup. If you forget it, the backup can't be opened — not even by toku."
                 )
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.readableSecondary)
                 if case .failed(let message) = viewModel.backupPhase {
                     ErrorText(message: message, identifier: "backup.error")
                 }
@@ -98,13 +98,13 @@ private struct BackupSection: View {
                 if !passphrase.isEmpty, !confirmation.isEmpty, passphrase != confirmation {
                     Text("The passphrases don't match.")
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.readableError)
                 } else if !passphrase.isEmpty,
                     passphrase.count < BackupViewModel.minimumPassphraseLength
                 {
                     Text("Use at least \(BackupViewModel.minimumPassphraseLength) characters.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.readableSecondary)
                 }
             }
         }
@@ -125,7 +125,7 @@ private struct RestoreSection: View {
             Text(
                 "Replace your library with a backup. Your library is only replaced after the backup has been decrypted and checked. Sync is turned off afterwards; turn it on again in Settings."
             )
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.readableSecondary)
             content
         }
         .textFieldStyle(.roundedBorder)
@@ -172,7 +172,7 @@ private struct RestoreSection: View {
                     "The backup was checked. Replacing your library can't be undone, and sync will be off."
                 )
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.readableSecondary)
                 HStack {
                     Button("Replace Library", role: .destructive) {
                         Task { await viewModel.confirmRestore() }
@@ -236,7 +236,7 @@ private struct ExportSection: View {
             Text(
                 "Your library in open formats, for spreadsheets and other apps: one entry per book with its authors, ISBNs, status, rating, shelves, and tags. Not encrypted."
             )
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.readableSecondary)
             switch viewModel.exportPhase {
             case .ready(let url, let format):
                 Label("\(format.title) export ready", systemImage: "checkmark.circle.fill")
@@ -279,7 +279,7 @@ private struct ArtifactActions: View {
         VStack(alignment: .leading, spacing: 8) {
             buttons
             if saved {
-                Text("Saved.").font(.footnote).foregroundStyle(.secondary)
+                Text("Saved.").font(.footnote).foregroundStyle(Color.readableSecondary)
                     .accessibilityIdentifier("\(identifier).saved")
             }
         }
@@ -348,7 +348,7 @@ private struct ErrorText: View {
 
     var body: some View {
         Label(message, systemImage: "exclamationmark.triangle")
-            .foregroundStyle(.red)
+            .foregroundStyle(Color.readableError)
             .accessibilityIdentifier(identifier)
     }
 }

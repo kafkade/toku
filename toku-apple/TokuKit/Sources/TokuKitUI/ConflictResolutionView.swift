@@ -51,7 +51,7 @@ public struct ConflictResolutionView: View {
                     "^[\(viewModel.conflicts.count) conflict](inflect: true) need your review. Choose which version to keep."
                 )
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.readableSecondary)
 
                 HStack {
                     Button("Keep All Local") {
@@ -71,7 +71,7 @@ public struct ConflictResolutionView: View {
             if let error = viewModel.errorMessage {
                 Section {
                     Label(error, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.readableError)
                 }
             }
         }
@@ -116,11 +116,11 @@ public struct ConflictResolutionView: View {
     private func valueRow(title: String, value: String?, systemImage: String) -> some View {
         HStack(alignment: .top) {
             Image(systemName: systemImage)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.readableSecondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.readableSecondary)
                 Text(value?.isEmpty == false ? value! : "—")
                     .font(.body)
                     .textSelection(.enabled)

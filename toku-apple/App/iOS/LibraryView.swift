@@ -149,9 +149,10 @@ struct LibraryView: View {
         }
     }
 
+    /// Wrapped, not scrolled: every chip stays fully visible (no faded edge) at any text size.
     private var statusChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+        FlowLayout(spacing: 8) {
+            Group {
                 FilterChip(title: "All", isActive: viewModel.statusFilter == nil) {
                     viewModel.statusFilter = nil
                 }
@@ -212,8 +213,8 @@ struct FilterChip: View {
                 .fontWeight(isActive ? .semibold : .regular)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
-                .background(isActive ? Color.accentColor : Color(.secondarySystemBackground))
-                .foregroundStyle(isActive ? .white : .primary)
+                .background(isActive ? Theme.shell : Theme.card)
+                .foregroundStyle(isActive ? Theme.onShell : .primary)
                 .clipShape(Capsule())
         }
         .buttonStyle(.plain)

@@ -36,8 +36,8 @@ pub use library_check::{
 pub use library_io::{LibraryIo, RestoreMode, RestoreResult};
 pub use library_query::{
     BookDetail, BookListItem, BookPage, BookQuery, BookSort, BookTag, Contributor,
-    DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, ProgressEntry, SessionEntry, ShelfSummary, book_detail,
-    fts_expression, list_shelves_with_counts, query_books,
+    DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, NowReading, NowReadingItem, ProgressEntry, SessionEntry,
+    ShelfSummary, book_detail, fts_expression, list_shelves_with_counts, now_reading, query_books,
 };
 pub use merge::MergeEngine;
 mod sync_state;

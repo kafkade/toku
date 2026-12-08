@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A new look for the iPhone and Mac apps: deep teal for the frame (the iPhone's Reading header,
+  the Mac sidebar), warm neutrals everywhere else, and book covers as the only colour. Status is
+  always a symbol and a word, and every book shows its number in your library (№ 0412, in the
+  order you added it) (#279)
+- **Reading** is the iPhone's first tab (and **Now Reading** in the Mac sidebar and above the
+  Mac library): the books you're reading, each filled with a teal wash as far as you've read,
+  with **Log** one tap away, and your newest Want to Read books below (#279)
+- The Mac sidebar lists Want to Read, Read, On Hold, and Abandoned with how many books each
+  holds; choosing one filters the library to it (#279)
+- Abandon a book with a note saying why (**Abandon…** on the book's screen or a Reading card).
+  Your progress is kept, and you can resume the book later; the note syncs (#279)
+- The library, book screens, and statistics work with VoiceOver and larger text sizes: ratings
+  read as "4.5 stars", every control has a label, rows reflow at accessibility sizes, and text
+  colours meet contrast guidelines in light and dark mode (N-07, #279)
+
 - Edit a book on iPhone and Mac (**Edit** on the book's screen): title, subtitle, authors with
   their roles and order, format, pages or length, publication date, language, description,
   tags (with suggestions from your other tags, or new ones), and shelves (including a new
@@ -174,6 +189,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   On the Mac you can also drop the CSV onto the import screen (#272)
 
 ### Changed
+
+- Faster with a big library: editing or logging progress refreshes the book's screen first,
+  statistics are only recomputed while you're looking at them, the Reading screen loads in
+  one small query, and search shows results as soon as you pause typing (N-06, #279)
 
 - Deleting a book from the library's menu now asks first (#271)
 - In dark mode, buttons and other controls in the app's accent colour are easier to read

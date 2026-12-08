@@ -14,12 +14,14 @@ public struct Book: Codable, Identifiable, Hashable, Sendable {
     public let authors: [String]
     /// When the book was added (RFC 3339); present in library query results.
     public let createdAt: String?
+    /// Place in the library in the order books were added (library queries and detail).
+    public let catalogNumber: Int?
 
     public init(
         id: String, title: String, subtitle: String? = nil, status: ReadingStatus,
         rating: Int? = nil, pageCount: Int? = nil, format: BookFormat = .physical,
         pubDate: String? = nil, language: String? = nil, authors: [String] = [],
-        createdAt: String? = nil
+        createdAt: String? = nil, catalogNumber: Int? = nil
     ) {
         self.id = id
         self.title = title
@@ -32,6 +34,13 @@ public struct Book: Codable, Identifiable, Hashable, Sendable {
         self.language = language
         self.authors = authors
         self.createdAt = createdAt
+        self.catalogNumber = catalogNumber
+    }
+
+    /// "№ 0412" (at least four digits), when the number is known.
+    public var catalogLabel: String? {
+        guard let n = catalogNumber, n > 0 else { return nil }
+        return "№ " + String(format: "%04d", n)
     }
 
     /// Display-friendly author string (comma-separated).

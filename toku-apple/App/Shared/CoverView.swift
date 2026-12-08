@@ -108,6 +108,7 @@ extension View {
             self.overlay {
                 Color.clear
                     .accessibilityElement()
+                    .accessibilityAddTraits(.isImage)
                     .accessibilityIdentifier(identifier)
                     .accessibilityLabel(hasImage ? "image" : "placeholder")
                     .accessibilityValue(hasImage ? "image" : "placeholder")

@@ -8,7 +8,7 @@ final class TokuLaunchTests: XCTestCase {
 
     @MainActor
     func testLaunchesWithEmptyLibraryAndOpensImport() throws {
-        let app = XCUIApplication()
+        let app = XCUIApplication.toku()
         // A bare name: the app creates a fresh library in its own temporary directory.
         app.launchEnvironment["TOKU_DATA_DIR"] = "toku-uitest-\(UUID().uuidString)"
         app.launch()
@@ -39,7 +39,7 @@ final class TokuLaunchTests: XCTestCase {
     /// First Mac launch offers the earlier library; starting empty opens the library window.
     @MainActor
     func testFirstMacLaunchOffersTheEarlierLibrary() throws {
-        let app = XCUIApplication()
+        let app = XCUIApplication.toku()
         app.launchEnvironment["TOKU_DATA_DIR"] = "toku-uitest-\(UUID().uuidString)"
         app.launchEnvironment["TOKU_OFFER_LEGACY_MIGRATION"] = "1"
         app.launch()

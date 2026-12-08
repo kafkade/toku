@@ -15,7 +15,7 @@ class TokuUITestCase: XCTestCase {
         pinLayout: Bool = true, environment: [String: String] = [:]
     ) {
         continueAfterFailure = false
-        app = XCUIApplication()
+        app = .toku()
         app.launchEnvironment["TOKU_DATA_DIR"] = "toku-uitest-\(prefix)-\(UUID().uuidString)"
         if let fixture { app.launchEnvironment["TOKU_FIXTURE"] = fixture }
         app.launchEnvironment["TOKU_METADATA_STUB"] = stub
@@ -320,5 +320,17 @@ class TokuUITestCase: XCTestCase {
         tree.lifetime = .keepAlways
         add(tree)
         print(app.debugDescription)
+    }
+}
+
+extension XCUIApplication {
+    /// The app under test. On the Mac it ignores saved window state: after a crash, macOS
+    /// otherwise asks whether to reopen the windows, and that alert blocks every later launch.
+    static func toku() -> XCUIApplication {
+        let app = XCUIApplication()
+        #if os(macOS)
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
+        #endif
+        return app
     }
 }

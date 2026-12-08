@@ -194,4 +194,14 @@ extension TokuFFI {
     public static func createLargeLibrary(atPath path: String, count: Int) throws {
         try check(path.withCString { toku_create_large_library($0, UInt32(clamping: count)) })
     }
+
+    /// Create a new library shaped like a long-time reader's (N-06): `books` books and exactly
+    /// `progress` progress entries over fifteen years of readings. Fails if `path` exists.
+    public static func createPerfLibrary(atPath path: String, books: Int, progress: Int) throws {
+        try check(
+            path.withCString {
+                toku_create_perf_library(
+                    $0, UInt32(clamping: books), UInt32(clamping: progress))
+            })
+    }
 }

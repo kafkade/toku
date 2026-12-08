@@ -36,7 +36,7 @@ struct BookEditView: View {
                 if let message = editor.message {
                     Section {
                         Label(message, systemImage: editor.isGone ? "trash" : "arrow.triangle.2.circlepath")
-                            .foregroundStyle(editor.isGone ? Color.red : Color.primary)
+                            .foregroundStyle(editor.isGone ? Theme.error : Color.primary)
                             .accessibilityIdentifier("edit.message")
                     }
                 }
@@ -61,7 +61,7 @@ struct BookEditView: View {
                 if hasEdits, let problem = editor.problem {
                     Label(problem, systemImage: "exclamationmark.circle")
                         .font(.callout)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Theme.error)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 20)
                         .padding(.vertical, 10)
@@ -198,7 +198,7 @@ struct BookEditView: View {
                         #endif
                         .accessibilityIdentifier("edit.language")
                     if let name = languageName {
-                        Text(name).font(.caption).foregroundStyle(.secondary)
+                        Text(name).font(.caption).foregroundStyle(Color.readableSecondary)
                     }
                 }
             } label: {
@@ -343,7 +343,7 @@ struct BookEditView: View {
                 }
                 .accessibilityIdentifier("edit.newShelf")
             if let shelfProblem {
-                Text(shelfProblem).font(.footnote).foregroundStyle(.red)
+                Text(shelfProblem).font(.footnote).foregroundStyle(Theme.error)
             }
         } header: {
             Text("Shelves")
@@ -535,7 +535,7 @@ private struct TagChip: View {
                 Text(name)
                 Image(systemName: "xmark")
                     .font(.caption2.weight(.bold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.readableSecondary)
             }
             .font(.callout)
             .padding(.horizontal, 10)

@@ -283,6 +283,305 @@ pub fn seed_large_library(db: &Database, count: usize) -> Result<(), DbError> {
     Ok(())
 }
 
+/// Books in the performance fixture (N-06).
+pub const PERF_BOOKS: usize = 5_000;
+/// Progress entries in the performance fixture (N-06).
+pub const PERF_PROGRESS: usize = 50_000;
+
+/// Create a new library at `path` shaped like a long-time reader's (N-06, #279): `books`
+/// books and `progress` progress entries, with authors, ISBNs, tags, shelves, and readings
+/// spread over fifteen years. Deterministic for a given `today`. Same safety as
+/// [`create_demo_library`].
+pub fn create_perf_library(
+    path: &Path,
+    today: NaiveDate,
+    books: usize,
+    progress: usize,
+) -> Result<(), DbError> {
+    create_demo_library_with(path, today, |db, today| {
+        seed_perf_library(db, today, books, progress)
+    })
+}
+
+/// A small deterministic generator (no `rand` dependency; the fixture must be reproducible).
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        self.0 >> 33
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+}
+
+const PERF_WORDS: &[&str] = &[
+    "Night",
+    "River",
+    "Glass",
+    "Empire",
+    "Winter",
+    "Garden",
+    "Silent",
+    "Iron",
+    "Paper",
+    "Star",
+    "Harbor",
+    "Shadow",
+    "Golden",
+    "Last",
+    "Hidden",
+    "Salt",
+    "Northern",
+    "Orchard",
+    "Ember",
+    "Atlas",
+    "Memory",
+    "Signal",
+    "Quiet",
+    "Distant",
+    "Lantern",
+    "Tide",
+    "Cartographer",
+    "Ash",
+];
+const PERF_TAGS: &[&str] = &[
+    "fiction",
+    "non-fiction",
+    "sci-fi",
+    "fantasy",
+    "history",
+    "philosophy",
+    "poetry",
+    "mystery",
+    "biography",
+    "essays",
+    "classics",
+    "science",
+    "travel",
+    "memoir",
+    "math",
+    "economics",
+    "art",
+    "design",
+    "japan",
+    "translated",
+    "short-stories",
+    "horror",
+    "romance",
+    "politics",
+    "nature",
+    "music",
+    "programming",
+    "cooking",
+    "graphic-novel",
+    "plays",
+    "religion",
+    "psychology",
+    "language",
+    "architecture",
+    "film",
+    "sport",
+    "adventure",
+    "humor",
+    "crime",
+    "war",
+];
+const PERF_MOODS: &[&str] = &[
+    "dark",
+    "hopeful",
+    "funny",
+    "tense",
+    "reflective",
+    "sad",
+    "adventurous",
+    "mysterious",
+];
+const PERF_SHELVES: &[&str] = &[
+    "Favorites",
+    "To Reread",
+    "Owned",
+    "Library Loans",
+    "Book Club Picks",
+    "Gifts",
+    "Signed",
+    "Kindle",
+    "Audible",
+    "Reference",
+];
+
+/// Seed the performance library in one transaction. Books are "Perf Book 0001: <words>";
+/// about 30% are read (some reread), 3% reading, 3% on hold, 4% abandoned, the rest want to
+/// read. Every reading book has one open reading; rereads never overlap. Exactly `progress`
+/// entries are spread over the readings (pages, percent, or minutes by format), inside each
+/// reading's dates and never past the book's length. The shape is deterministic; ids and
+/// timestamps of creation are not.
+pub fn seed_perf_library(
+    db: &Database,
+    today: NaiveDate,
+    books: usize,
+    progress: usize,
+) -> Result<(), DbError> {
+    let tx = db.conn.unchecked_transaction()?;
+    let repo = BookRepository::new(db);
+    let mut rng = Lcg(0x70_6B_75);
+    let end = utc(today.year(), today.month(), today.day());
+    let span_days = 15 * 365;
+    let authors = (books / 4).max(1);
+
+    struct Reading {
+        book_id: Uuid,
+        session_id: Uuid,
+        progress_type: ProgressType,
+        goal: i32,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+    }
+    let mut readings: Vec<Reading> = Vec::new();
+
+    for i in 1..=books {
+        let title = format!(
+            "Perf Book {i:04}: {} {}",
+            PERF_WORDS[rng.below(PERF_WORDS.len())],
+            PERF_WORDS[rng.below(PERF_WORDS.len())]
+        );
+        let mut book = Book::new(title);
+        book.created_at = end - chrono::Duration::days(rng.below(span_days) as i64);
+        book.updated_at = book.created_at;
+        let pages = 80 + rng.below(820) as i32;
+        book.page_count = Some(pages);
+        book.format = match rng.below(10) {
+            0..=5 => BookFormat::Physical,
+            6..=8 => BookFormat::Ebook,
+            _ => BookFormat::Audiobook,
+        };
+        book.status = match rng.below(100) {
+            0..=29 => ReadingStatus::Read,
+            30..=32 => ReadingStatus::Reading,
+            33..=35 => ReadingStatus::OnHold,
+            36..=39 => ReadingStatus::Abandoned,
+            _ => ReadingStatus::WantToRead,
+        };
+        if matches!(book.status, ReadingStatus::Read | ReadingStatus::Abandoned) {
+            book.rating = Some(1 + rng.below(10) as i32);
+        }
+        if book.format == BookFormat::Audiobook {
+            book.duration_minutes = Some(300 + rng.below(900) as i32);
+        }
+        repo.create_book(&book)?;
+        let author_count = if rng.below(8) == 0 { 2 } else { 1 };
+        for position in 0..author_count {
+            let n = rng.below(authors);
+            repo.add_book_author(
+                &Author::new(format!(
+                    "Author {n:04} {}",
+                    PERF_WORDS[n % PERF_WORDS.len()]
+                )),
+                &book.id,
+                ContributorRole::Author,
+                position,
+            )?;
+        }
+        repo.add_isbn(&generated_isbn(1_000_000 + i), &book.id)?;
+        for _ in 0..rng.below(4) {
+            repo.add_tag_to_book(&book.id, PERF_TAGS[rng.below(PERF_TAGS.len())])?;
+        }
+        if rng.below(4) == 0 {
+            repo.add_typed_tag_to_book(
+                &book.id,
+                PERF_MOODS[rng.below(PERF_MOODS.len())],
+                TagType::Mood,
+            )?;
+        }
+        if rng.below(5) == 0 {
+            repo.add_book_to_shelf(&book.id, PERF_SHELVES[rng.below(PERF_SHELVES.len())])?;
+        }
+
+        let progress_type = match book.format {
+            BookFormat::Audiobook => ProgressType::Duration,
+            BookFormat::Ebook if rng.below(2) == 0 => ProgressType::Percent,
+            _ => ProgressType::Page,
+        };
+        let goal = match progress_type {
+            ProgressType::Percent => 100,
+            ProgressType::Duration => book.duration_minutes.unwrap_or(600),
+            ProgressType::Chapter => 30,
+            _ => pages,
+        };
+        let days = |n: usize| chrono::Duration::days(n as i64);
+        // Readings as ordered, non-overlapping (start, finish) windows; the last one stays open
+        // for Reading, On Hold, and Abandoned (they can resume).
+        let mut windows: Vec<(DateTime<Utc>, Option<DateTime<Utc>>)> = Vec::new();
+        match book.status {
+            ReadingStatus::WantToRead => {}
+            ReadingStatus::Reading => windows.push((end - days(1 + rng.below(60)), None)),
+            ReadingStatus::OnHold | ReadingStatus::Abandoned => {
+                windows.push((end - days(60 + rng.below(span_days - 60)), None));
+            }
+            ReadingStatus::Read => {
+                let start = end - days(200 + rng.below(span_days - 200));
+                let finish = start + days(3 + rng.below(40));
+                windows.push((start, Some(finish)));
+                let again = finish + days(30 + rng.below(400));
+                if rng.below(10) == 0 && again + days(45) < end {
+                    windows.push((again, Some(again + days(3 + rng.below(40)))));
+                }
+            }
+        }
+        for (started, finished) in windows {
+            let mut s = ReadingSession::new(book.id);
+            s.started_at = started;
+            s.finished_at = finished;
+            s.rating = finished.and(book.rating);
+            repo.create_reading_session(&s)?;
+            readings.push(Reading {
+                book_id: book.id,
+                session_id: s.id,
+                progress_type,
+                goal,
+                from: started,
+                to: finished.unwrap_or(end),
+            });
+        }
+    }
+
+    // Spread progress evenly over the readings: rising values, logged inside each reading.
+    if progress > 0 && readings.is_empty() {
+        return Err(DbError::InvalidOperation(
+            "no readings to log progress on".into(),
+        ));
+    }
+    let base = progress / readings.len().max(1);
+    let extra = progress % readings.len().max(1);
+    for (k, r) in readings.iter().enumerate() {
+        let count = base + usize::from(k < extra);
+        let span = (r.to - r.from).num_seconds().max(1);
+        for step in 1..=count {
+            let at = step as i64 * span / (count as i64 + 1);
+            let value = (r.goal as i64 * step as i64 / (count as i64 + 1)).max(1) as i32;
+            let mut p = ReadingProgress::new(r.book_id, r.progress_type, value);
+            p.session_id = Some(r.session_id);
+            p.logged_at = r.from + chrono::Duration::seconds(at);
+            repo.log_progress(&p)?;
+        }
+    }
+
+    let favourites =
+        SmartFilter::parse("rating:>=8").map_err(|e| DbError::InvalidOperation(e.to_string()))?;
+    repo.create_smart_shelf("Loved", &favourites)?;
+    let long_reads =
+        SmartFilter::parse("pages:>600").map_err(|e| DbError::InvalidOperation(e.to_string()))?;
+    repo.create_smart_shelf("Long reads", &long_reads)?;
+
+    tx.commit()?;
+    Ok(())
+}
+
 /// A valid ISBN-13 (978 prefix) numbered `n`.
 fn generated_isbn(n: usize) -> String {
     let body = format!("978{:09}", n % 1_000_000_000);
@@ -379,6 +678,60 @@ mod tests {
         let before = std::fs::read(&path).unwrap();
         assert!(create_demo_library(&path, today()).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn the_perf_library_has_consistent_reading_histories() {
+        let db = Database::open_in_memory().unwrap();
+        seed_perf_library(&db, today(), 600, 6_000).unwrap();
+        let count = |sql: &str| -> i64 { db.conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(count("SELECT COUNT(*) FROM books"), 600);
+        assert_eq!(count("SELECT COUNT(*) FROM reading_progress"), 6_000);
+        assert_eq!(
+            count("SELECT COUNT(*) FROM reading_progress WHERE session_id IS NULL"),
+            0
+        );
+        // Reading, On Hold, and Abandoned books have exactly one open reading; others none.
+        assert_eq!(
+            count(
+                "SELECT COUNT(*) FROM books b WHERE (SELECT COUNT(*) FROM reading_sessions s
+                 WHERE s.book_id = b.id AND s.finished_at IS NULL)
+                 != (b.status IN ('reading', 'on-hold', 'abandoned'))"
+            ),
+            0
+        );
+        // Rereads never overlap.
+        assert_eq!(
+            count(
+                "SELECT COUNT(*) FROM reading_sessions a JOIN reading_sessions b
+                 ON a.book_id = b.book_id AND a.id < b.id
+                 AND a.started_at < COALESCE(b.finished_at, '9999')
+                 AND b.started_at < COALESCE(a.finished_at, '9999')"
+            ),
+            0
+        );
+        // Progress is logged inside its own reading, on the same book, within the book's length.
+        assert_eq!(
+            count(
+                "SELECT COUNT(*) FROM reading_progress p JOIN reading_sessions s
+                 ON s.id = p.session_id JOIN books b ON b.id = p.book_id
+                 WHERE s.book_id != p.book_id OR p.logged_at < s.started_at
+                 OR (s.finished_at IS NOT NULL AND p.logged_at > s.finished_at)
+                 OR p.value < 1
+                 OR (p.progress_type = 'page' AND p.value > b.page_count)
+                 OR (p.progress_type = 'percent' AND p.value > 100)
+                 OR (p.progress_type = 'duration' AND p.value > b.duration_minutes)"
+            ),
+            0
+        );
+        let statuses = count("SELECT COUNT(DISTINCT status) FROM books");
+        assert_eq!(statuses, 5, "every status is represented");
+    }
+
+    #[test]
+    fn the_perf_library_needs_readings_for_progress() {
+        let db = Database::open_in_memory().unwrap();
+        assert!(seed_perf_library(&db, today(), 0, 10).is_err());
     }
 
     #[test]

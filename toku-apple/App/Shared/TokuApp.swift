@@ -69,6 +69,20 @@ final class AppState: ObservableObject {
     @Published private(set) var launchState: LaunchState = .ready
     @Published var libraryVM: LibraryViewModel?
     @Published var statsVM: StatsViewModel?
+    /// The Reading screen (books being read, newest Want to Read, this year's finishes).
+    @Published var readingVM: ReadingNowViewModel?
+    /// The last change to the library, from any screen or sheet: open book screens reload
+    /// their detail when it may concern them, so a quick log or an abandon elsewhere is never
+    /// shown stale. The screen that made the change has already reloaded and skips it.
+    @Published private(set) var lastChange = LibraryChange()
+
+    struct LibraryChange: Equatable {
+        var revision = 0
+        /// The book changed, or nil for many (an import, a sync).
+        var bookID: String?
+        /// The book screen's model that made the change (it already shows it).
+        var origin: ObjectIdentifier?
+    }
     @Published var importVM: ImportViewModel?
     @Published var syncVM: SyncViewModel?
     @Published var errorMessage: String?
@@ -179,12 +193,14 @@ final class AppState: ObservableObject {
             let libraryVM = LibraryViewModel(ffi: ffi)
             self.libraryVM = libraryVM
             self.statsVM = StatsViewModel(ffi: ffi)
+            let readingVM = ReadingNowViewModel(ffi: ffi)
+            self.readingVM = readingVM
+            readingVM.load()
             // App state owns the post-import refresh so it happens even if the
             // import screen has been left.
             let statsVM = self.statsVM
-            let importVM = ImportViewModel(ffi: ffi, onLibraryChanged: { [weak libraryVM, weak statsVM] in
-                libraryVM?.loadBooks()
-                statsVM?.loadStats()
+            let importVM = ImportViewModel(ffi: ffi, onLibraryChanged: { [weak self] in
+                self?.refreshAfterReadingChange()
             })
             #if DEBUG
             importVM.pickedFileOverride = uiTestImportFile()
@@ -304,6 +320,7 @@ final class AppState: ObservableObject {
     private func closeLibrary() {
         libraryVM = nil
         statsVM = nil
+        readingVM = nil
         importVM = nil
         syncVM = nil
         coverStore?.close()
@@ -447,9 +464,19 @@ final class AppState: ObservableObject {
     #endif
 
     /// After a reading change (status, progress, finish): refresh the library and statistics.
-    func refreshAfterReadingChange() {
+    func refreshAfterReadingChange(bookID: String? = nil, origin: AnyObject? = nil) {
         libraryVM?.loadBooks()
-        statsVM?.loadStats()
+        libraryChangedElsewhere(bookID: bookID, origin: origin)
+    }
+
+    /// The library changed and the library list already refreshed itself (or will): refresh
+    /// Reading, mark statistics stale, and tell open book screens.
+    func libraryChangedElsewhere(bookID: String? = nil, origin: AnyObject? = nil) {
+        readingVM?.load()
+        statsVM?.libraryChanged()
+        lastChange = LibraryChange(
+            revision: lastChange.revision &+ 1, bookID: bookID,
+            origin: origin.map(ObjectIdentifier.init))
     }
 
     // MARK: - Adding books
@@ -521,8 +548,7 @@ final class AppState: ObservableObject {
     func performLaunchSync() {
         syncVM?.syncOnLaunch { [weak self] pulledChanges in
             guard pulledChanges else { return }
-            self?.libraryVM?.loadBooks()
-            self?.statsVM?.loadStats()
+            self?.refreshAfterReadingChange()
         }
     }
 
@@ -542,7 +568,8 @@ final class AppState: ObservableObject {
 
     #if DEBUG
     /// Environment variable (Debug builds) that seeds the shared demo fixture into a new
-    /// library: `TOKU_FIXTURE=demo` (or `large`: 1,000 generated books). Only together with a bare-name `TOKU_DATA_DIR` (a folder in
+    /// library: `TOKU_FIXTURE=demo` (or `large`: 1,000 generated books; or `perf`: 5,000 books
+    /// and 50,000 progress entries, N-06). Only together with a bare-name `TOKU_DATA_DIR` (a folder in
     /// the app's own temporary directory), only when that library doesn't exist yet; never the
     /// real library, never on relaunch. UI tests use it.
     nonisolated static let fixtureEnvironmentKey = "TOKU_FIXTURE"
@@ -586,7 +613,8 @@ final class AppState: ObservableObject {
     /// Seed the demo library if requested; returns an error message on failure.
     private func seedDemoLibraryIfRequested() -> String? {
         let fixture = ProcessInfo.processInfo.environment[Self.fixtureEnvironmentKey]
-        guard fixture == "demo" || fixture == "large", isUITestLibrary() else { return nil }
+        guard fixture == "demo" || fixture == "large" || fixture == "perf", isUITestLibrary()
+        else { return nil }
         let path = Self.databasePath(in: dataDirectory)
         // Never reseed: not over a library, nor one that existed before and went missing.
         guard !FileManager.default.fileExists(atPath: path),
@@ -595,6 +623,9 @@ final class AppState: ObservableObject {
         do {
             if fixture == "large" {
                 try TokuFFI.createLargeLibrary(atPath: path, count: 1000)
+            } else if fixture == "perf" {
+                // The N-06 library: 5,000 books and 50,000 progress entries (#279).
+                try TokuFFI.createPerfLibrary(atPath: path, books: 5_000, progress: 50_000)
             } else {
                 try TokuFFI.createDemoLibrary(atPath: path)
             }
@@ -679,7 +710,7 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text("Book details and covers from Open Library")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.readableSecondary)
                 .padding(8)
         }
         .frame(width: 460, height: 540)
@@ -693,7 +724,7 @@ struct SettingsView: View {
             } else {
                 Form {
                     Text("Sync is unavailable because the library failed to open.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.readableSecondary)
                         .padding()
                 }
             }

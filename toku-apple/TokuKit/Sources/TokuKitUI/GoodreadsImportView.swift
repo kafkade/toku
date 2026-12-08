@@ -11,6 +11,7 @@ public struct GoodreadsImportView: View {
     @ObservedObject private var viewModel: ImportViewModel
     @State private var showPicker = false
     @State private var isDropTargeted = false
+    @ScaledMetric(relativeTo: .largeTitle) private var iconSize: CGFloat = 44
 
     public init(viewModel: ImportViewModel) {
         self.viewModel = viewModel
@@ -71,7 +72,7 @@ public struct GoodreadsImportView: View {
     private var chooseFile: some View {
         VStack(spacing: 16) {
             Image(systemName: "arrow.down.doc")
-                .font(.system(size: 44))
+                .font(.system(size: iconSize))
                 .foregroundStyle(isDropTargeted ? Color.accentColor : Color.secondary)
                 .accessibilityHidden(true)
             Text("Import from Goodreads")
@@ -80,12 +81,12 @@ public struct GoodreadsImportView: View {
                 "In Goodreads, go to My Books → Import and export → Export Library, then choose the CSV file here. You'll see a preview before anything is added."
             )
             .multilineTextAlignment(.center)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.readableSecondary)
             chooseButton(title: "Choose CSV File…", prominent: true)
             #if os(macOS)
             Text("or drop the file here")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.readableSecondary)
             #endif
         }
         .padding(32)
@@ -163,7 +164,7 @@ public struct GoodreadsImportView: View {
     private func finished(_ report: ImportReport) -> some View {
         VStack(spacing: 16) {
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 44))
+                .font(.system(size: iconSize))
                 .foregroundStyle(.green)
                 .accessibilityHidden(true)
             Text(finishedTitle(report))
@@ -171,11 +172,11 @@ public struct GoodreadsImportView: View {
                 .accessibilityIdentifier("import.finished")
             if report.skipped > 0 {
                 Text("\(report.skipped) already in your library were left unchanged.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.readableSecondary)
             }
             if report.errors > 0 {
                 Text("\(report.errors) \(report.errors == 1 ? "row" : "rows") couldn't be imported.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.readableSecondary)
             }
             Button("Done") { viewModel.reset() }
                 .buttonStyle(.borderedProminent)
@@ -252,7 +253,7 @@ struct ImportPreviewCard: View {
             Text(fileName)
                 .font(.headline)
             Text("\(report.totalRows) \(report.totalRows == 1 ? "row" : "rows") in this file")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.readableSecondary)
 
             VStack(alignment: .leading, spacing: 8) {
                 countRow("New books", report.imported, systemImage: "plus.circle")
@@ -267,7 +268,7 @@ struct ImportPreviewCard: View {
                             : "\(report.linked) of them, added here without Goodreads, are recognized by their ISBNs. Importing remembers their Goodreads entries, so they're recognized next time too."
                     )
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.readableSecondary)
                     .accessibilityIdentifier("import.preview.linked")
                 }
                 if report.errors > 0 {
@@ -294,7 +295,7 @@ struct ImportPreviewCard: View {
                         }
                         if report.imported > report.importedSamples.count {
                             Text("and \(report.imported - report.importedSamples.count) more")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.readableSecondary)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

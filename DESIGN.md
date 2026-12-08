@@ -1,0 +1,365 @@
+---
+name: toku
+description: A pocket-edition programme for a personal library. Uniform rows, everything numbered, one restrained colour.
+colors:
+  deep-teal: "#1C6C66"
+  deep-teal-dark: "#164F4A"
+  sidebar-teal: "#145458"
+  accent-teal-dark: "#3AA99F"
+  paper: "#FFFCF0"
+  paper-dark: "#100F0F"
+  card: "#F2F0E5"
+  card-dark: "#1C1B1A"
+  rule: "#E6E4D9"
+  rule-dark: "#282726"
+  wash: "#D9E7E0"
+  wash-dark: "#1E3533"
+  ink-secondary: "#575653"
+  ink-secondary-dark: "#9F9D96"
+  placeholder-ink: "#403E3C"
+  placeholder-ink-dark: "#CECDC3"
+  status-on-hold: "#9D4310"
+  status-on-hold-dark: "#DA702C"
+  status-abandoned: "#AF3029"
+  status-abandoned-dark: "#E8705F"
+  error-ink: "#AF3029"
+  error-ink-dark: "#E8705F"
+typography:
+  display:
+    fontFamily: "SF Pro, -apple-system, system-ui"
+    fontSize: "34pt"
+    fontWeight: 700
+  title:
+    fontFamily: "SF Pro, -apple-system, system-ui"
+    fontSize: "22pt"
+    fontWeight: 700
+  section:
+    fontFamily: "SF Pro, -apple-system, system-ui"
+    fontSize: "20pt"
+    fontWeight: 600
+  headline:
+    fontFamily: "SF Pro, -apple-system, system-ui"
+    fontSize: "17pt"
+    fontWeight: 600
+  count-line:
+    fontFamily: "SF Pro, -apple-system, system-ui"
+    fontSize: "17pt"
+    fontWeight: 400
+    fontFeature: "tnum"
+  body:
+    fontFamily: "SF Pro, -apple-system, system-ui"
+    fontSize: "17pt"
+    fontWeight: 400
+  row-title:
+    fontFamily: "SF Pro, -apple-system, system-ui"
+    fontSize: "17pt"
+    fontWeight: 500
+  callout:
+    fontFamily: "SF Pro, -apple-system, system-ui"
+    fontSize: "16pt"
+    fontWeight: 400
+  subheadline:
+    fontFamily: "SF Pro, -apple-system, system-ui"
+    fontSize: "15pt"
+    fontWeight: 400
+  footnote:
+    fontFamily: "SF Pro, -apple-system, system-ui"
+    fontSize: "13pt"
+    fontWeight: 400
+  label:
+    fontFamily: "SF Pro, -apple-system, system-ui"
+    fontSize: "12pt"
+    fontWeight: 400
+  numeral:
+    fontFamily: "SF Pro, -apple-system, system-ui"
+    fontSize: "12pt"
+    fontWeight: 400
+    fontFeature: "tnum"
+  star:
+    fontFamily: "SF Pro, -apple-system, system-ui"
+    fontSize: "11pt"
+    fontWeight: 400
+rounded:
+  cover-xxs: "2px"
+  cover-xs: "3px"
+  cover-sm: "4px"
+  cover-md: "6px"
+  md: "8px"
+  cover-lg: "10px"
+  lg: "12px"
+  capsule: "9999px"
+spacing:
+  hair: "2px"
+  xs: "4px"
+  sm: "8px"
+  md: "12px"
+  lg: "16px"
+  xl: "20px"
+components:
+  header-band:
+    backgroundColor: "{colors.deep-teal}"
+    textColor: "{colors.paper}"
+    typography: "{typography.display}"
+    padding: "12px 16px 20px"
+  mac-sidebar:
+    backgroundColor: "{colors.sidebar-teal}"
+    textColor: "{colors.paper}"
+  reading-card:
+    backgroundColor: "{colors.card}"
+    rounded: "{rounded.lg}"
+    padding: "12px"
+  reading-card-wash:
+    backgroundColor: "{colors.wash}"
+  reading-card-wash-edge:
+    backgroundColor: "{colors.deep-teal}"
+    height: "3px"
+  log-button:
+    backgroundColor: "{colors.deep-teal}"
+    textColor: "{colors.paper}"
+    typography: "{typography.headline}"
+  now-reading-strip-card:
+    backgroundColor: "{colors.card}"
+    rounded: "{rounded.md}"
+    padding: "8px"
+    width: "270px"
+  progress-bar:
+    backgroundColor: "{colors.deep-teal}"
+    rounded: "{rounded.capsule}"
+    height: "5px"
+    width: "160px"
+  book-row:
+    typography: "{typography.row-title}"
+    padding: "8px 0"
+  catalogue-number:
+    textColor: "{colors.ink-secondary}"
+    typography: "{typography.numeral}"
+  status-want-to-read:
+    textColor: "{colors.ink-secondary}"
+    typography: "{typography.label}"
+  status-reading:
+    textColor: "{colors.deep-teal}"
+    typography: "{typography.label}"
+  status-read:
+    textColor: "{colors.ink-secondary}"
+    typography: "{typography.label}"
+  status-on-hold:
+    textColor: "{colors.status-on-hold}"
+    typography: "{typography.label}"
+  status-abandoned:
+    textColor: "{colors.status-abandoned}"
+    typography: "{typography.label}"
+  cover-placeholder:
+    backgroundColor: "{colors.rule}"
+    textColor: "{colors.placeholder-ink}"
+    rounded: "{rounded.md}"
+  reading-length-bar:
+    backgroundColor: "{colors.deep-teal}"
+    rounded: "{rounded.capsule}"
+    height: "6px"
+  filter-chip:
+    backgroundColor: "{colors.card}"
+    typography: "{typography.subheadline}"
+    rounded: "{rounded.capsule}"
+    padding: "7px 14px"
+  filter-chip-active:
+    backgroundColor: "{colors.deep-teal}"
+    textColor: "{colors.paper}"
+    typography: "{typography.subheadline}"
+    rounded: "{rounded.capsule}"
+    padding: "7px 14px"
+  error-message:
+    textColor: "{colors.error-ink}"
+    typography: "{typography.footnote}"
+  stat-card:
+    backgroundColor: "{colors.card}"
+    rounded: "{rounded.lg}"
+    padding: "16px"
+---
+
+# Design System: toku
+
+## Overview
+
+**Creative North Star: "The Pocket-Edition Programme".**
+
+toku looks like the printed programme of a small, well-kept library: uniform rows, every book numbered, one restrained colour. Deep teal owns the shell (the iPhone header band and the Mac sidebar) and the one primary action. Everything else sits on warm Flexoki paper and card neutrals. Book covers are the only multicolour element. The app does not use the category default of a cover wall with stars. A cover is a small, fixed-size object in a row, never a tile that fills the screen.
+
+The interface is native first. It uses San Francisco text styles at Dynamic Type sizes, the iPhone tab bar, and the Mac sidebar, table, and inspector, with no custom chrome where the platform already provides it. Density follows the job. The Mac library is a dense, sortable table for thousands of books (№, Title, Author, Status, Rating by default; Pages and Added on request). The iPhone Reading screen shows one card per book in progress. Progress appears in two places: as text on the card, and as a pale teal wash that fills the card's ground as far as the reading has come, ending in a thin teal edge.
+
+Every count in the app is neutral. "3 books · 23 finished in 2026" is a tally, not a goal. Status always appears as a symbol and a word in ink tones, never as hue alone.
+
+**Key Characteristics:**
+
+- One hue (deep teal #1C6C66) on warm Flexoki neutrals; covers are the only multicolour.
+- A catalogue № for every book (order added, at least four digits, tabular).
+- Tabular digits on every count, page, date, and duration.
+- Progress drawn as a wash that fills the card's ground, always repeated in text.
+- System San Francisco text styles at Dynamic Type sizes; layouts stack at accessibility sizes.
+- Flat paper and card surfaces; only covers cast a shadow.
+
+## Colors
+
+Each colour is a light and dark pair defined with `Color(light:dark:)`. The light hex is the base token, and the `-dark` token is its dark-appearance counterpart.
+
+### Primary
+
+- **Deep Teal** (`deep-teal` / `deep-teal-dark`): toku's own colour (Flexoki cyan-700). It fills the iPhone Reading header band and the Log button. It is the "Reading" status ink, the reading-length bars, and the wash's edge. The app's AccentColor asset carries the same teal, so star ratings, tints, and system controls inherit it. On paper in dark appearance, controls and marks switch to **Accent Teal, Dark** (`accent-teal-dark`) so they stay readable; the shell itself darkens to `deep-teal-dark`.
+- **Sidebar Teal** (`sidebar-teal`): a fixed teal, deeper than the shell, used only for the Mac sidebar. It does not change between light and dark. The sidebar always renders in the light colour scheme, so AppKit draws the selected row in the accent deep teal (#1C6C66). The deeper sidebar keeps that row distinct, and paper text holds about 6:1 or better on both (8.4:1 on the sidebar). The token is the base colour: macOS 26's sidebar material tints what is rendered slightly (about #356A66 was sampled), and the system adds that material.
+
+### Neutral
+
+- **Paper** (`paper` / `paper-dark`): the page background on every screen, and the text and symbol colour on the teal shell (6:1 on deep teal).
+- **Card** (`card` / `card-dark`): reading cards, Now Reading strip cards, stat cards, and grouped rows on the page.
+- **Rule** (`rule` / `rule-dark`): hairline dividers between rows, the resting border of a strip card, and the cover placeholder's fill.
+- **Wash** (`wash` / `wash-dark`): pale teal fill that shows how far a reading has come. It is only ever drawn over a card.
+- **Secondary Ink** (`ink-secondary` / `ink-secondary-dark`): authors, subtitles, the catalogue №, dates, counts, and the "Read" status. The system secondary grey falls just short of 4.5:1 on warm paper, so toku uses this colour instead.
+- **Placeholder Ink** (`placeholder-ink` / `placeholder-ink-dark`, at 60% opacity): the quiet book glyph on a cover placeholder.
+- Primary text uses the system primary label colour.
+
+### Status Inks
+
+Status inks colour a status's symbol and word, never a fill. The active states are Flexoki 600s in light appearance and 400s in dark; the settled states (Want to Read, Read) use Secondary Ink.
+
+- **Want to Read**: secondary ink (`ink-secondary`). Most of a library is Want to Read, so it stays quiet; its symbol and word set it apart from Read.
+- **Reading**: deep teal (`deep-teal` / `accent-teal-dark`).
+- **Read**: secondary ink (`ink-secondary`).
+- **On Hold**: orange (`status-on-hold`).
+- **Abandoned**: red (`status-abandoned`).
+
+### Error Ink
+
+- **Error Ink** (`error-ink` / `error-ink-dark`): failure text such as save errors, import and sync failures, and form validation. It replaces the system red, which falls short of 4.5:1. It shares the Abandoned ink's values, but the two roles are separate: an error is always a written message, and usually has a symbol beside it.
+
+### Named Rules
+
+**The One Hue Rule.** Teal is the only interface hue. Covers are the only multicolour element. Placeholders, chips, and grounds stay neutral, never a random or per-book colour. toku never uses brega's signal yellow.
+
+**The Readable Ground Rule.** Every text colour holds 4.5:1 or better on every ground it sits on (paper, card, and wash), in light and dark. Secondary Ink is 5.75:1 on the light wash and 4.8:1 on the dark wash. Status inks appear on paper and card only, never on the wash: the dark On Hold and Abandoned inks drop below 4.5:1 on it.
+
+**The Readable Error Rule.** Error text is Error Ink, never the system red. It holds 4.5:1 or better on paper and card in light and dark. An error is always worded, never signalled by colour alone.
+
+**The Symbol-and-Word Rule.** Status is never shown by colour alone. Every status renders as its SF Symbol plus its word, in its ink (`StatusLabel`). Ratings use filled, half, and empty star shapes, and VoiceOver reads them as one value ("4.5 stars").
+
+## Typography
+
+**Display Font:** San Francisco (system), through SwiftUI text styles
+**Body Font:** San Francisco (system)
+**Label/Mono Font:** none. Numerals use San Francisco with tabular digits (`.monospacedDigit()`).
+
+**Character:** Interface text uses only the platform's own type, so it scales with Dynamic Type and reads as native on iPhone and Mac. The brand faces (Space Grotesk, IBM Plex) are for marketing and the wordmark, not the app. Personality comes from the numbering and tabular figures, not from a typeface.
+
+### Hierarchy
+
+Sizes are the system defaults at the standard Dynamic Type size; every role scales with the user's setting.
+
+- **Display** (Large Title, bold): the iPhone Reading header band title only, in paper on deep teal.
+- **Title** (Title 2, bold): the book title on the book detail screen.
+- **Section** (Title 3, semibold): section heads on the page, such as "Want to Read".
+- **Headline** (Headline): reading-card titles, the Now Reading strip head, and the detail screen's contributor line.
+- **Count Line** (Headline weight regular, tabular): the screen-level tally under a title ("3 books · 23 finished in 2026").
+- **Row Title** (Body, medium): book titles in rows and table cells.
+- **Body** (Body): form fields and running text.
+- **Subheadline** (Subheadline): authors and progress text on reading cards.
+- **Callout / Footnote** (Callout, Footnote): notices, error lines, and match counts.
+- **Label** (Caption): the status line in rows and cards (status, stars, catalogue №), and the day counts beside the reading-length bars.
+- **Star** (Caption 2): rating stars.
+
+### Named Rules
+
+**The Tabular Rule.** Every number a reader might compare (catalogue №, page counts, progress, dates, day counts, stat values, tallies) uses tabular digits.
+
+**The Catalogue Number Rule.** Every book has a quiet catalogue number: its order added, zero-padded to at least four digits, set as "№ 0412" in tabular Caption and Secondary Ink. On the Mac it is the table's first column (digits only, spoken as "№ 0412"). It is not sortable on its own, because Date Added sorts the same way.
+
+**The System Type Rule.** Interface text uses only SwiftUI text styles (`.largeTitle` … `.caption2`), never fixed point sizes, so Dynamic Type applies everywhere.
+
+## Layout
+
+- **iPhone.** The tab bar holds Reading, Library, Stats, and More, and Reading is the first tab. The Reading screen hides the navigation bar and opens with the teal header band. The band extends under the status bar and stretches on overscroll (padding 12 top, 16 sides, 20 bottom). The cards follow it in a single column with 12 spacing and 16 page padding.
+- **Mac.** A `NavigationSplitView` with the teal sidebar, a content column, and the book inspector. The sidebar sections are Reading (Now Reading), Library (All Books, Want to Read, Read, On Hold, Abandoned, then Grid View), Insights, and Manage, and every library row carries a count badge. The library is a native `Table` on paper with no alternating row colours. A Now Reading strip of compact washed cards (270 wide, spaced 10) sits above it on paper whenever no search or filter is active. The active-filters and count bar sits below the strip, on solid paper.
+- **Reading column.** The Reading content is capped at 760 wide and centred, so cards do not stretch across wide windows.
+- **Rhythm.** Spacing uses 2, 4, 8, 12, 16, and 20 (`spacing` tokens). Rows use 12 between cover and text and 3 between text lines. Rows are 8 vertical with a rule divider.
+- **Accessibility sizes.** At accessibility Dynamic Type sizes, every horizontal row (reading card, book row, status line, grid card status) restacks vertically and line limits are lifted. Text is never truncated to keep a row on one line.
+
+## Elevation & Depth
+
+The system is flat and tonal. Depth comes from three layers: paper (the page), card (a step darker, holding what you act on), and wash (pale teal, for progress only). Dividers are rule hairlines. Covers are the one exception. As physical objects they may carry a soft system shadow: a radius of 3 on the detail cover, and on grid cards a radius of 1 at rest and 4 when selected. No other surface casts a shadow.
+
+### Named Rules
+
+**The Flat Ground Rule.** Paper, cards, sidebar, and header band never cast or receive shadows. To separate surfaces, step from paper to card or add a rule hairline.
+
+**The Plain Ground Rule.** The progress wash is decorative and drawn only at standard Dynamic Type sizes with Increase Contrast off. At accessibility sizes or with Increase Contrast on, only the 3-point teal edge is drawn, so text always sits on one plain ground. Progress is always also written in the card's text, and the wash is hidden from VoiceOver.
+
+## Shapes
+
+Corners are gently rounded and grow with the object. Covers are 2 in table cells, 3 on strip cards, 4 in rows and reading cards, 6 on grid cards, and 10 on the detail screen. Strip cards and placeholders are 8, and reading cards and stat cards are 12. Status filter chips, removable filter chips, tag chips, and reading-length bars are capsules. Cover aspect is fixed at 2:3 (16×24, 36×54, 40×60, 48×72, 100×150, 140×210), so rows stay uniform whatever the image.
+
+## Components
+
+### Buttons
+
+- **Primary (Log):** a bordered-prominent button tinted deep teal, with "Log" and a plus symbol in semibold. It sits at the trailing edge of each reading card and is the screen's one-tap action. Sheets and the detail screen use bordered-prominent buttons for their main action (Log Progress, Start Reading) and bordered buttons for secondary ones, at large control size.
+- **Text links:** borderless buttons with text in the accent (`Theme.accent`), such as "See All 12" and "Try Again".
+- **Logging leads while reading.** On the book screen of a book being read, logging comes first. On the Mac, an inline Log Progress form sits above the action buttons. On iPhone, "Log Progress" is the prominent action. Finish… is then a regular bordered button; it is prominent only when the book is not being read.
+- **Log sheet:** the toolbar's confirmation button is "Log", next to Cancel. On iPhone the value field starts empty, with the last logged value as its prompt.
+- **Destructive:** only inside context menus and confirmations ("Abandon…", "Delete Book…"), using the system destructive role.
+
+### Chips
+
+- **Status filter chip (iPhone library):** a Subheadline capsule with 7×14 padding. At rest it is regular weight in primary text on Card. When active it is semibold paper text on deep teal, reported to VoiceOver as selected. The active state uses the shell's teal pair, which keeps paper text at 6:1 or more in both appearances; the dark-mode accent teal is never used here.
+- **Removable filter chip:** Footnote text and an xmark symbol on a capsule of the tint at 15% opacity, padding 4×10.
+- **Tag / shelf chip:** Caption text on a capsule of the system quaternary fill, padding 4×8, in a flowing layout.
+
+### Cards / Containers
+
+- **Reading card:** a 12-radius card with 12 padding. It holds a cover (48×72), title (Headline), author (Subheadline, Secondary Ink), progress text ("p. 148 of 245 · 60%", tabular), and the Log button. The ground is the progress wash (see the Plain Ground Rule). A context menu offers Open, Log Progress…, and Abandon….
+- **Now Reading strip card (Mac):** an 8-radius card, 270 wide, with 8 padding. It holds a 36×54 cover, title (Callout semibold), author, and progress, all on the same wash. A small prominent deep-teal "Log" button sits at the trailing edge. Its border is a 1-point rule hairline, which becomes a 2-point accent border when the card is selected.
+- **Stat card:** an accent SF Symbol (Title 2), a bold tabular value (Title 3), and a Subheadline label, on a 12-radius card with 16 padding.
+
+### Lists and Tables
+
+- **Book row:** a 40×60 cover, title (Body medium, up to 2 lines), author (Subheadline, Secondary Ink), then one Caption status line: StatusLabel, stars, a flexible gap, and the catalogue № at the trailing edge. Where the list already names the status (Reading's Want to Read list), the row leaves out the StatusLabel (`showsStatus: false`).
+- **Mac library table:** sits on paper with no alternating row colours. The columns are № (Secondary Ink, tabular), Title (16×24 cover, title in medium weight, subtitle in Caption), Author, Status (StatusLabel), Rating (stars, empty when unrated), Pages (tabular, "—" when unknown), and Added (ISO date, tabular, Secondary Ink). The columns are fixed: hiding columns through customization crashed AppKit at launch (it animates the table while the first rows load). Every column except № sorts, and the sort runs in the Rust core across all pages. More rows load as you scroll. The Load More bar appears only while a page is loading or after a page fails to load.
+
+### Navigation
+
+- **iPhone:** the native tab bar, tinted by the accent. The header band acts as the Reading screen's title, and pushed screens bring the navigation bar back.
+- **Mac sidebar:** a native sidebar list on Sidebar Teal, with its content background hidden, forced to the light colour scheme. It uses paper text and symbols, with section headers in paper at 85% opacity. The selected row is the accent deep teal, drawn by AppKit. Status rows (Want to Read, Read, On Hold, Abandoned) and All Books carry count badges. The window title is lowercase "toku".
+
+### Cover Placeholder
+
+Used until a cover image exists, or when there is none: a rule-coloured block with a centred `book.closed` symbol in Placeholder Ink at 60% opacity, sized to 40% of the width up to 44. It carries no words and nothing for VoiceOver, because the title is always shown beside it.
+
+### Progress Bar
+
+On the book screen of a book being read, a progress line ("p. 250 of 496 · 50%", Subheadline, tabular) sits under the status, with a thin bar below it. The bar is a 5-high capsule, 160 wide (scaled with Caption), filled in accent teal to the fraction over a rule track. VoiceOver skips the bar, because the line states the progress.
+
+### Reading-Length Bar
+
+A history row on the detail screen draws each past reading as a 6-high teal capsule. Its length is the reading's days relative to the book's longest reading, with a maximum of 160 scaled with Caption and a minimum of 6. The day count ("12 days", tabular Caption, Secondary Ink) is always written beside it.
+
+## Do's and Don'ts
+
+### Do:
+
+- **Do** use deep teal for the shell (the iPhone header band, and the Mac sidebar's selection on Sidebar Teal) and for the one primary action per card. Keep everything else on paper, card, and rule.
+- **Do** render every status with `StatusLabel`: symbol plus word, in its ink.
+- **Do** give every book its catalogue № ("№ 0412") and set every number in tabular digits.
+- **Do** repeat any progress shown by wash or bar length in text beside it.
+- **Do** use Secondary Ink (#575653 / #9F9D96), not the system secondary grey, for secondary text on paper, card, or wash.
+- **Do** restack horizontal rows vertically and lift line limits at accessibility Dynamic Type sizes.
+- **Do** make Log the leading action for a book being read; keep Finish… secondary.
+- **Do** set error text in Error Ink (#AF3029 / #E8705F), not the system red.
+- **Do** mark an active filter chip with deep teal and paper text (the shell pair), and resting chips with Card.
+- **Do** drop the wash (keep its teal edge) at accessibility sizes and under Increase Contrast.
+
+### Don't:
+
+- **Don't** build a cover wall with stars as the library's primary view. Covers are fixed 2:3 objects in uniform rows.
+- **Don't** introduce a second interface hue, per-book colours, or random placeholder colours. Covers are the only multicolour element.
+- **Don't** show status, completion, or rating by colour alone.
+- **Don't** set status inks on the teal wash or the teal shell.
+- **Don't** put the ember dot (#AF3029) directly on teal (brand rule). The app UI does not use the ember dot.
+- **Don't** use brand faces (Space Grotesk, IBM Plex) or fixed point sizes for interface text.
+- **Don't** add shadows to paper, cards, the sidebar, or the header band.
+- **Don't** frame counts as goals or streaks. Tallies are neutral ("23 finished in 2026").

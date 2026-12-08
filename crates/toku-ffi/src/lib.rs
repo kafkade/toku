@@ -188,6 +188,8 @@ pub mod backup;
 pub mod covers;
 pub mod edit;
 pub mod metadata;
+#[cfg(test)]
+mod perf;
 
 // ── FFI-specific DTOs ───────────────────────────────────────────────────
 
@@ -1048,6 +1050,42 @@ pub unsafe extern "C" fn toku_finish_reading(
     }))
 }
 
+/// Abandon a book (Reading or On Hold → Abandoned) with an optional note saying why (null or
+/// empty for none). The reading stays open so it can resume; the note is stored on it and
+/// synced. A status change the reading state machine doesn't allow returns
+/// `ErrorInvalidArgument` with a user-facing message.
+///
+/// # Safety
+/// - `db` must be a valid handle from `toku_open`.
+/// - `id` must be a valid NUL-terminated UUID string; `note` null or a valid string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn toku_abandon_reading(
+    db: *mut TokuDb,
+    id: *const c_char,
+    note: *const c_char,
+) -> TokuStatus {
+    ffi_guard(AssertUnwindSafe(|| {
+        clear_last_error();
+        if db.is_null() {
+            set_last_error("null db pointer");
+            return TokuStatus::ErrorNullPointer;
+        }
+        let uuid = match unsafe { uuid_arg(id) } {
+            Ok(u) => u,
+            Err(st) => return st,
+        };
+        let note = match unsafe { cstr_opt(note) } {
+            Ok(n) => n,
+            Err(st) => return st,
+        };
+        acquire_db!(db => handle);
+        tracker_status(
+            toku_db::ReadingTracker::new(handle).abandon(&uuid, note),
+            "failed to abandon the book",
+        )
+    }))
+}
+
 /// Delete a mistaken progress entry by its id. Emits a Progress Delete sync op.
 ///
 /// # Safety
@@ -1321,6 +1359,38 @@ pub unsafe extern "C" fn toku_query_books(
     }))
 }
 
+/// The Reading screen as JSON: `reading` (books being read, most recent activity first, each
+/// with `duration_minutes`, `current_progress`, and `started_at`), `want_to_read` (the `want`
+/// newest Want to Read books), `want_to_read_total`, and `finished_in_year` (readings finished
+/// in the UTC `year`, as the statistics count them).
+///
+/// # Safety
+/// - `db` must be a valid handle from `toku_open`.
+/// - `out_json` must be a valid pointer to a `*mut c_char`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn toku_now_reading(
+    db: *mut TokuDb,
+    year: i32,
+    want: u32,
+    out_json: *mut *mut c_char,
+) -> TokuStatus {
+    ffi_guard(AssertUnwindSafe(|| {
+        clear_last_error();
+        if db.is_null() || out_json.is_null() {
+            set_last_error("null db or out_json pointer");
+            return TokuStatus::ErrorNullPointer;
+        }
+        acquire_db!(db => handle);
+        match toku_db::now_reading(handle, year, want.min(50)) {
+            Ok(now) => write_json(&now, out_json),
+            Err(e) => {
+                set_last_error(&format!("failed to load the books being read: {e}"));
+                TokuStatus::ErrorDb
+            }
+        }
+    }))
+}
+
 /// Everything the book screen shows, as JSON: the book's list fields plus `description`,
 /// `duration_minutes`, `contributors` (name, role), `isbns`, `goodreads_id`, `calibre_id`,
 /// `tags` (name, tag_type), `shelves`, `sessions` (newest first), and `recent_progress`
@@ -1409,6 +1479,44 @@ pub unsafe extern "C" fn toku_create_large_library(path: *const c_char, count: u
             Path::new(path),
             chrono::Utc::now().date_naive(),
             count.min(10_000) as usize,
+        ) {
+            Ok(()) => TokuStatus::Ok,
+            Err(e) => {
+                set_last_error(&format!("failed to create the library: {e}"));
+                TokuStatus::ErrorDb
+            }
+        }
+    }))
+}
+
+/// Create a NEW library at `path` shaped like a long-time reader's: `books` books (at most
+/// 20,000) and exactly `progress` progress entries (at most 200,000), with authors, tags,
+/// shelves, and fifteen years of readings — the N-06 performance fixture is 5,000 / 50,000.
+/// Same safety as `toku_create_demo_library`. For tests and UI tests.
+///
+/// # Safety
+/// - `path` must be a valid NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn toku_create_perf_library(
+    path: *const c_char,
+    books: u32,
+    progress: u32,
+) -> TokuStatus {
+    ffi_guard(AssertUnwindSafe(|| {
+        clear_last_error();
+        let path = match unsafe { cstr_to_str(path) } {
+            Ok(s) => s,
+            Err(st) => return st,
+        };
+        if books > 20_000 || progress > 200_000 {
+            set_last_error("the performance library is at most 20,000 books and 200,000 entries");
+            return TokuStatus::ErrorInvalidArgument;
+        }
+        match toku_db::fixtures::create_perf_library(
+            Path::new(path),
+            chrono::Utc::now().date_naive(),
+            books as usize,
+            progress as usize,
         ) {
             Ok(()) => TokuStatus::Ok,
             Err(e) => {

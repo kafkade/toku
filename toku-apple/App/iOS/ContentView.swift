@@ -46,7 +46,7 @@ struct ContentView: View {
 
     // MARK: - iPad: Sidebar navigation
 
-    @State private var iPadSelection: SidebarItem? = .library
+    @State private var iPadSelection: SidebarItem? = .reading
     @State private var selectedBookID: String?
 
     private var iPadLayout: some View {
@@ -54,6 +54,17 @@ struct ContentView: View {
             iPadSidebar
         } content: {
             switch iPadSelection {
+            case .reading:
+                if let vm = appState.readingVM {
+                    ReadingNowView(
+                        viewModel: vm, ffi: appState.ffi,
+                        openBook: { selectedBookID = $0 },
+                        showInLibrary: { status in
+                            appState.libraryVM?.clearFilters()
+                            appState.libraryVM?.statusFilter = status
+                            iPadSelection = .library
+                        })
+                }
             case .library:
                 if let vm = appState.libraryVM {
                     LibraryView(viewModel: vm, ffi: appState.ffi, selection: $selectedBookID)
@@ -74,7 +85,7 @@ struct ContentView: View {
                 }
             case .none:
                 Text("Select an item from the sidebar")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.readableSecondary)
             }
         } detail: {
             if let bookID = selectedBookID, let ffi = appState.ffi {
@@ -83,7 +94,7 @@ struct ContentView: View {
                 }
             } else {
                 Text("Select a book to see details")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.readableSecondary)
             }
         }
         .task {
@@ -97,6 +108,11 @@ struct ContentView: View {
 
     private var iPadSidebar: some View {
         List(selection: $iPadSelection) {
+            Section("Reading") {
+                Label("Now Reading", systemImage: "book")
+                    .tag(SidebarItem.reading)
+            }
+
             Section("Library") {
                 Label("All Books", systemImage: "books.vertical")
                     .tag(SidebarItem.library)
@@ -120,7 +136,7 @@ struct ContentView: View {
             }
         }
         .listStyle(.sidebar)
-        .navigationTitle("Toku")
+        .navigationTitle("toku")
         .safeAreaInset(edge: .bottom) {
             if let syncVM = appState.syncVM {
                 HStack {
@@ -141,10 +157,10 @@ struct ContentView: View {
             Image(systemName: "exclamationmark.triangle")
                 .font(.largeTitle)
                 .foregroundStyle(.red)
-            Text("Unable to start Toku")
+            Text("Unable to start toku")
                 .font(.headline)
             Text(message)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.readableSecondary)
                 .multilineTextAlignment(.center)
             Button("Try Again") { appState.launch() }
                 .accessibilityIdentifier("launch.retry")
@@ -161,6 +177,7 @@ struct ContentView: View {
 
 /// Sidebar navigation items for iPad.
 enum SidebarItem: String, Identifiable, CaseIterable {
+    case reading = "Now Reading"
     case library = "Library"
     case stats = "Statistics"
     case importBooks = "Import"
@@ -200,10 +217,36 @@ private struct PhoneTabsContent: View {
     let conflictCount: Int
     /// Books opened in the Library tab (by tapping one, or after adding one).
     @State private var libraryPath: [String] = []
+    /// Books opened from the Reading tab.
+    @State private var readingPath: [String] = []
+    @State private var tab: PhoneTab = .reading
+
+    enum PhoneTab: Hashable { case reading, library, stats, more }
 
     var body: some View {
-        TabView {
-            Tab("Library", systemImage: "books.vertical") {
+        TabView(selection: $tab) {
+            Tab("Reading", systemImage: "book", value: PhoneTab.reading) {
+                NavigationStack(path: $readingPath) {
+                    if let vm = appState.readingVM {
+                        ReadingNowView(
+                            viewModel: vm, ffi: appState.ffi,
+                            openBook: { readingPath.append($0) },
+                            showInLibrary: { status in
+                                appState.libraryVM?.clearFilters()
+                                appState.libraryVM?.statusFilter = status
+                                libraryPath = []  // The list itself, not a book left open there.
+                                tab = .library
+                            })
+                        .navigationDestination(for: String.self) { bookID in
+                            if let ffi = appState.ffi {
+                                BookDetailView(bookID: bookID, ffi: ffi)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Tab("Library", systemImage: "books.vertical", value: PhoneTab.library) {
                 NavigationStack(path: $libraryPath) {
                     if let vm = appState.libraryVM {
                         LibraryView(
@@ -213,7 +256,7 @@ private struct PhoneTabsContent: View {
                 }
             }
 
-            Tab("Stats", systemImage: "chart.bar") {
+            Tab("Stats", systemImage: "chart.bar", value: PhoneTab.stats) {
                 NavigationStack {
                     if let vm = appState.statsVM {
                         StatsView(viewModel: vm)
@@ -221,7 +264,7 @@ private struct PhoneTabsContent: View {
                 }
             }
 
-            Tab("More", systemImage: "ellipsis") {
+            Tab("More", systemImage: "ellipsis", value: PhoneTab.more) {
                 NavigationStack {
                     MoreView()
                 }
@@ -231,11 +274,12 @@ private struct PhoneTabsContent: View {
         // A restore reopened the library: books pushed before may no longer exist.
         .onChange(of: appState.libraryVM.map(ObjectIdentifier.init)) { _, _ in
             libraryPath = []
+            readingPath = []
         }
     }
 }
 
-/// Placeholder "More" screen for iPhone (settings, import, about).
+/// The iPhone's More screen: import, backup and export, sync, and about.
 struct MoreView: View {
     @EnvironmentObject var appState: AppState
 
@@ -245,7 +289,7 @@ struct MoreView: View {
                 NavigationLink {
                     GoodreadsImportView(viewModel: vm)
                 } label: {
-                    Label("Import Goodreads CSV", systemImage: "square.and.arrow.down")
+                    row("Import Goodreads CSV", "square.and.arrow.down")
                         .accessibilityIdentifier("more.import")
                 }
             }
@@ -253,28 +297,73 @@ struct MoreView: View {
             NavigationLink {
                 BackupView(viewModel: appState.backupVM)
             } label: {
-                Label("Backup & Export", systemImage: "externaldrive")
+                row("Backup & Export", "externaldrive")
                     .accessibilityIdentifier("more.backup")
             }
 
             if let vm = appState.syncVM {
-                Section("Settings") {
+                Section {
                     NavigationLink {
                         SyncSettingsView(viewModel: vm)
                     } label: {
                         SyncMoreRow(viewModel: vm)
                     }
+                } header: {
+                    header("Settings")
                 }
             }
 
-            Section("About") {
+            Section {
                 PrivacyStatementView()
                     .padding(.vertical, 4)
-                LabeledContent("Version", value: "0.2.1")
-                LabeledContent("Book details and covers", value: "Open Library")
+                AboutRow(label: "Version", value: Self.version)
+                AboutRow(label: "Book details and covers", value: "Open Library")
+            } header: {
+                header("About")
             }
         }
         .navigationTitle("More")
+    }
+
+    private func row(_ title: String, _ icon: String) -> some View {
+        Label {
+            Text(title).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: icon)
+        }
+    }
+
+    private func header(_ title: String) -> some View {
+        Text(title).foregroundStyle(Color.readableSecondary)
+    }
+
+    /// The app's version, from its bundle.
+    static var version: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String
+        return build.map { "\(short) (\($0))" } ?? short
+    }
+}
+
+/// A label and value that sit side by side, or stack at accessibility text sizes.
+private struct AboutRow: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                Text(label)
+                Spacer()
+                Text(value).foregroundStyle(Color.readableSecondary)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                Text(value).foregroundStyle(Color.readableSecondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -284,7 +373,11 @@ private struct SyncMoreRow: View {
 
     var body: some View {
         HStack {
-            Label("Sync", systemImage: "arrow.triangle.2.circlepath")
+            Label {
+                Text("Sync").fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "arrow.triangle.2.circlepath")
+            }
             Spacer()
             if viewModel.hasConflicts {
                 Text("\(viewModel.conflictCount)")

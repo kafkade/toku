@@ -20,8 +20,11 @@ struct LibraryGridView: View {
                 ActiveFiltersBar(viewModel: viewModel)
                 LazyVGrid(columns: columns, spacing: 20) {
                     ForEach(viewModel.books) { book in
-                        BookCard(book: book, isSelected: selectedBookID == book.id)
-                            .onTapGesture { selectedBookID = book.id }
+                        // A button, so the grid works with the keyboard and VoiceOver.
+                        Button { selectedBookID = book.id } label: {
+                            BookCard(book: book, isSelected: selectedBookID == book.id)
+                        }
+                        .buttonStyle(.plain)
                             .onAppear { viewModel.loadMoreIfNeeded(current: book) }
                             .contextMenu {
                                 Button("Delete Book\u{2026}", role: .destructive) {

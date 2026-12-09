@@ -32,12 +32,16 @@ jobs:
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
       docs: ${{ steps.filter.outputs.docs }}
-      apple: ${{ steps.filter.outputs.apple }}
+      apple-macos: ${{ steps.filter.outputs.apple-macos }}
+      apple-ios: ${{ steps.filter.outputs.apple-ios }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v4
         id: filter
         with:
+          # Lets a filter list paths and exclusions (`!`); filters without exclusions match as
+          # before (any pattern).
+          predicate-quantifier: some-with-excludes
           filters: |
             rust:
               - 'crates/**'
@@ -47,11 +51,28 @@ jobs:
             docs:
               - '**/*.md'
               - '.markdownlint*'
-            apple:
-              - 'toku-apple/**'
+            # Each Apple platform's tests run when its own code or what both share changed: the
+            # Rust core, and the app's shared sources (`App/Shared`, TokuKit, the tests,
+            # project.yml). A change under `App/iOS` can't break the Mac app, and the other way
+            # round. The watchOS targets aren't in the project (dormant); Markdown is linted.
+            apple-core: &apple-core
               - 'crates/**'
               - 'Cargo.*'
               - '.github/workflows/validate.yml'
+            apple-macos:
+              - *apple-core
+              - 'toku-apple/**'
+              - '!toku-apple/App/iOS/**'
+              - '!toku-apple/App/Toku-iOS.entitlements'
+              - '!toku-apple/TokuWatch*/**'
+              - '!**/*.md'
+            apple-ios:
+              - *apple-core
+              - 'toku-apple/**'
+              - '!toku-apple/App/macOS/**'
+              - '!toku-apple/App/Toku-macOS*.entitlements'
+              - '!toku-apple/TokuWatch*/**'
+              - '!**/*.md'
 
   # ── Rust checks ───────────────────────────────────────────────────────────────
 
@@ -147,17 +168,18 @@ jobs:
           globs: "**/*.md"
 
   # ── Apple app (iPhone + Mac) ────────────────────────────────────────────────
-  # Builds the Rust core as an XCFramework (SQLCipher on CommonCrypto), then builds
-  # and tests the single multiplatform `Toku` scheme on macOS and the iOS Simulator:
-  # app unit tests, the launch UI test, and TokuKit's tests. iOS is unsigned. macOS
-  # is ad-hoc signed with the sandbox-only entitlements, because UI tests need a
-  # signed runner and iCloud/Keychain entitlements need a provisioning profile.
-  # Not a required check itself: it gates merges through `Validate` (name unchanged),
+  # Builds the Rust core as an XCFramework (SQLCipher on CommonCrypto), then builds and tests
+  # the single multiplatform `Toku` scheme: app unit tests, UI tests (with the accessibility
+  # audits), and TokuKit's tests. The Mac and the iPhone run as two parallel jobs (together they
+  # outgrew one job's hour), each only when its platform's code or the shared core changed.
+  # macOS is ad-hoc signed with the sandbox-only entitlements, because UI tests need a signed
+  # runner and iCloud/Keychain entitlements need a provisioning profile; iOS is unsigned.
+  # Neither is a required check itself: they gate merges through `Validate` (name unchanged),
   # so kafkade/github-infra needs no change.
-  apple:
-    name: Apple app (iOS + macOS)
+  apple-macos:
+    name: Apple app (macOS)
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.apple == 'true'
+    if: github.event_name == 'push' || needs.changes.outputs.apple-macos == 'true'
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -192,12 +214,42 @@ jobs:
           name: toku-macos-xcresult
           path: ${{ runner.temp }}/toku-macos.xcresult
           retention-days: 7
+
+  apple-ios:
+    name: Apple app (iOS)
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.apple-ios == 'true'
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: apple
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build TokuFFI.xcframework (SQLCipher)
+        run: toku-apple/build-xcframework.sh
+      - name: Generate Xcode project
+        working-directory: toku-apple
+        run: xcodegen generate
       - name: Test on iOS Simulator
         working-directory: toku-apple
         run: |
           xcodebuild -project Toku.xcodeproj -scheme Toku \
             -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
-            -configuration Debug test CODE_SIGNING_ALLOWED=NO
+            -configuration Debug test -resultBundlePath "$RUNNER_TEMP/toku-ios.xcresult" \
+            CODE_SIGNING_ALLOWED=NO
+      - name: Upload iOS test results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: toku-ios-xcresult
+          path: ${{ runner.temp }}/toku-ios.xcresult
+          retention-days: 7
       - name: Build for iOS device (unsigned)
         working-directory: toku-apple
         run: |
@@ -258,7 +310,7 @@ jobs:
   validate:
     name: Validate
     if: always()
-    needs: [test, clippy, fmt, msrv, audit, markdownlint, apple]
+    needs: [test, clippy, fmt, msrv, audit, markdownlint, apple-macos, apple-ios]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if any dependency failed

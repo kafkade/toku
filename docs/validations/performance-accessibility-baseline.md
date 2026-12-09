@@ -165,7 +165,9 @@ Exceptions the audit allows (each scoped to an element, a screen, or a geometry,
   the library table's combined title cells (near-black on white in the recording), text covered
   by the detail column, the Now Reading strip, or a scroll bar (on the runner, where scroll bars
   always show, the table's horizontal scroller covered "№ 0017", measured 3.5:1 against it), text
-  outside the window, and, while a sheet is up, elements that aren't the
+  outside the window or scrolled past the edge of its scroll view (on the 1024×768 runner, the
+  statistics' Average Rating card sits below the scroll view, still inside the window), and, while
+  a sheet is up, elements that aren't the
   sheet's (the screen behind is audited on its own).
 - Mac, hosted CI runners only: the simulated Touch Bar, and the window's title-bar button group
   (a parent/child mismatch AppKit reports).

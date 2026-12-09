@@ -192,6 +192,10 @@ final class AccessibilityUITests: TokuUITestCase {
         // the sheet's own elements are known by membership, not by where they are.
         let sheet = app.sheets.firstMatch
         let inSheet: Set<String> = sheet.exists ? Self.elementKeys(in: sheet) : []
+        // What each scroll view shows: content scrolled past its edge is still inside the window
+        // (at 1024×768 the statistics' lower cards sit below the scroll view), so the window
+        // alone can't tell what's on screen.
+        let shownByScrollViews = Self.scrollViewClips(in: app.windows.firstMatch)
         // Contrast reports to check against the text's own pixels (see below).
         var toMeasure: [(XCUIElement, String)] = []
         #endif
@@ -209,6 +213,13 @@ final class AccessibilityUITests: TokuUITestCase {
                     || scrollBars.contains(where: { $0.intersects(element.frame) })
             {
                 skipped.append("covered \(issue.compactDescription)")
+                return true
+            }
+            if Self.measuresPixels(issue.auditType), let element = issue.element,
+                let shown = shownByScrollViews[Self.key(element)],
+                !shown.insetBy(dx: -1, dy: -1).contains(element.frame)
+            {
+                skipped.append("scrolled out of view \(issue.compactDescription)")
                 return true
             }
             // On a 1× screen (the hosted runners' 1024×768), the audit reports text as low
@@ -326,6 +337,22 @@ final class AccessibilityUITests: TokuUITestCase {
             stack.append(contentsOf: next.children)
         }
         return keys
+    }
+
+    /// Every element inside a scroll view under `root`, keyed like `key(_:)`, with the part of the
+    /// screen its scroll views show (the intersection of their frames).
+    private static func scrollViewClips(in root: XCUIElement) -> [String: CGRect] {
+        guard root.exists, let snapshot = try? root.snapshot() else { return [:] }
+        var clips: [String: CGRect] = [:]
+        var stack: [(XCUIElementSnapshot, CGRect?)] = [(snapshot, nil)]
+        while let item = stack.popLast() {
+            let (next, shown) = item
+            if let shown { clips[key(next)] = shown }
+            let clip = next.elementType == .scrollView
+                ? (shown ?? next.frame).intersection(next.frame) : shown
+            stack.append(contentsOf: next.children.map { ($0, clip) })
+        }
+        return clips
     }
 
     private static func key(_ e: XCUIElementAttributes) -> String {

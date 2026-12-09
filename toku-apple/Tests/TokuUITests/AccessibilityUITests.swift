@@ -184,6 +184,10 @@ final class AccessibilityUITests: TokuUITestCase {
         let detailEdge = detailTitle.exists ? detailTitle.frame.minX - 16 : nil
         let strip = element("library.nowReading")
         let stripFrame = strip.exists ? strip.frame : CGRect.null
+        // Scroll bars, always visible on hosted runners: a row scrolled under one (the table is
+        // wider than its column at 1024×768) is measured against the scroller, not its own row.
+        let scrollBars = app.windows.firstMatch.scrollBars.allElementsBoundByIndex
+            .filter(\.exists).map(\.frame)
         // With a sheet up, the window behind it (audited on its own before) isn't the subject:
         // the sheet's own elements are known by membership, not by where they are.
         let sheet = app.sheets.firstMatch
@@ -202,6 +206,7 @@ final class AccessibilityUITests: TokuUITestCase {
             if issue.auditType == .contrast, let element = issue.element,
                 (detailEdge.map { element.frame.minX < $0 && element.frame.maxX > $0 } ?? false)
                     || (!stripFrame.isNull && stripFrame.intersects(element.frame))
+                    || scrollBars.contains(where: { $0.intersects(element.frame) })
             {
                 skipped.append("covered \(issue.compactDescription)")
                 return true

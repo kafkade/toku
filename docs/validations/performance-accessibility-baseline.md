@@ -163,7 +163,9 @@ Exceptions the audit allows (each scoped to an element, a screen, or a geometry,
 - Mac: AppKit's containers without descriptions (split-view panes, sidebar group rows, grid
   cells), the window title on the toolbar's glass, the ⋯, filter, and sort menu buttons' action,
   the library table's combined title cells (near-black on white in the recording), text covered
-  by the detail column or outside the window, and, while a sheet is up, elements that aren't the
+  by the detail column, the Now Reading strip, or a scroll bar (on the runner, where scroll bars
+  always show, the table's horizontal scroller covered "№ 0017", measured 3.5:1 against it), text
+  outside the window, and, while a sheet is up, elements that aren't the
   sheet's (the screen behind is audited on its own).
 - Mac, hosted CI runners only: the simulated Touch Bar, and the window's title-bar button group
   (a parent/child mismatch AppKit reports).

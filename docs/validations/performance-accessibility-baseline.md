@@ -150,6 +150,10 @@ What the audit found and what changed:
 - Star ratings were read image by image; they are now one element ("4.5 stars").
 - The progress stepper had no label; the delete buttons in a book's history were under 44 pt;
   the More screen's rows didn't reflow; statistics cards and the chart had no description.
+- On iPhone, the book's action buttons (Log Progress, Finish, Put on Hold, Abandon) didn't
+  follow Dynamic Type: their rows picked side by side or stacked with `ViewThatFits`, whose
+  measured buttons the audit reported as partly unsupported. They now stack by text size
+  (accessibility sizes); the Mac keeps `ViewThatFits` for its narrow book pane.
 
 Exceptions the audit allows (each scoped to an element, a screen, or a geometry, and explained in
 `AccessibilityUITests.swift`):
@@ -157,14 +161,41 @@ Exceptions the audit allows (each scoped to an element, a screen, or a geometry,
 - iPhone: text passing under the Liquid Glass tab bar (iOS 26's scroll-edge fade), reports the
   audit can't attach to an element (contrast or clipping only; attached to the test log), the
   system search field's prompt at the largest sizes, and the More screen's list rows (checked
-  in the run's recording at the default and largest sizes: they wrap fully).
-- iPhone: system bar buttons (Cancel, Log, Done) in a sheet's navigation bar, and content under
-  the keyboard (the Log Progress sheet is audited again with the keyboard put away).
+  in the run's recording at the default and largest sizes: they wrap fully) and, for Dynamic
+  Type only, its section headers. CI run 48410506228 reported the "Settings" header as partly
+  unscalable at Accessibility XXXL, but its screenshot shows the header drawn in full at that
+  size; the same code passed in the run before, and six local audits reported no Dynamic Type
+  issue on the screen. Allowed issues are attached to each run with the element they covered.
+- iPhone: system bar buttons (Cancel, Log, Done) in a sheet's navigation bar, including the
+  clipped-text report on Cancel at the largest size (drawn in full in the run's screenshot), and
+  content under the keyboard (the Log Progress sheet is audited again with the keyboard put
+  away, at full height: at half height the audit misreads the floating sheet's text as clipped
+  or low contrast, though its screenshot shows every line in full).
+- iPhone: a contrast report on a text or button is checked against its own pixels, and fails
+  only if they measure below 4.5:1. In the iOS 26.5 simulator the audit's contrast verdicts
+  changed from run to run: it reported black text ("Page" in the Log Progress sheet) and black
+  chips on cream at the largest size, and the library's "129 books" measured 5.5:1 in one run's
+  screenshot and 7.3:1 in the next.
 - Mac: AppKit's containers without descriptions (split-view panes, sidebar group rows, grid
   cells), the window title on the toolbar's glass, the ⋯, filter, and sort menu buttons' action,
   the library table's combined title cells (near-black on white in the recording), text covered
-  by the detail column or outside the window, and, while a sheet is up, elements that aren't the
-  sheet's (the screen behind is audited on its own).
+  by the detail column, the Now Reading strip, or a scroll bar (on the runner, where scroll bars
+  always show, the table's horizontal scroller covered "№ 0017", measured 3.5:1 against it), text
+  outside the window or scrolled past the edge of its scroll view (on the 1024×768 runner, the
+  statistics' Average Rating card sits below the scroll view, still inside the window), and, while
+  a sheet is up, elements that aren't the sheet's (the screen behind is audited on its own).
+- Mac, hosted CI runners only: the simulated Touch Bar, and the window's title-bar button group
+  (a parent/child mismatch AppKit reports).
+- Mac, on a 1× (non-Retina) screen only: a contrast report on a text is checked against that
+  text's own pixels, and fails only if they measure below 4.5:1. On the CI runner (1024×768 at
+  1×) the audit flagged the book's title, progress line, and catalogue number, which measured
+  12.3:1, 12.3:1, and 5.4:1 in the runner's own screenshot (the same 5.4:1 as labels it passed).
+  On Retina screens the audit's verdict stands.
+
+The CI runner's 1× screen also found real faults, now fixed: text centred on a half point (drawn
+blurred across two pixels), the book pane wider than its column in a narrow window with
+always-visible scroll bars (a fixed-width progress bar, and buttons that couldn't stack), and
+stacked text landing between pixels (the book pane now places each row on a whole point).
 
 The Mac sidebar's selected row is not an exception: it once was, and it hid a real failure (the
 dark scheme's light teal selection under paper text, 2.7:1). The sidebar now renders in the
@@ -172,13 +203,18 @@ light scheme, so AppKit draws the selection in deep teal (paper text about 6:1),
 checks it. macOS 26 lays its sidebar glass over the teal, which lightens the rendered colour a
 little.
 
-Not audited automatically: the Add Book and Edit Book sheets (unchanged here), Sync settings,
-and backup on iPhone. VoiceOver focus order and keyboard operation aren't covered by the audit.
+Not audited automatically: the Add Book and Edit Book sheets (unchanged here; #318), Sync
+settings, and backup on iPhone. VoiceOver focus order and keyboard operation aren't covered by the audit.
+
+The audits are the slowest part of the iOS CI job: the Accessibility XXXL test alone takes about
+4 minutes, and the whole `Apple app (iOS)` job took 42–49 minutes in December 2026 (runs
+48401059630 and 48410506228) against its 60-minute timeout. A new screen in the audit needs
+that headroom checked.
 
 ### Manual checks still owed
 
 - A VoiceOver pass over Reading → Log → Abandon on a device (#297).
-- Keyboard-only use of the Mac sidebar, table, and Now Reading strip.
+- Keyboard-only use of the Mac sidebar, table, and Now Reading strip (#319).
 
 ## Not covered here
 

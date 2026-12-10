@@ -284,8 +284,10 @@ Performance and accessibility (N-06, N-07; results in
   `cargo test -p toku-ffi --release --lib perf -- --ignored --nocapture`.
 - In Instruments, the os_signpost instrument shows the same intervals while you use the app.
 
-CI (`.github/workflows/validate.yml`, job *Apple app (iOS + macOS)*) runs the same
-commands on `macos-26`.
+CI (`.github/workflows/validate.yml`, jobs *Apple app (macOS)* and *Apple app (iOS)*) runs the
+same commands on `macos-26`, the two in parallel. Each runs only when its platform's code
+(`App/macOS` or `App/iOS`, and their entitlements) or something both share (`App/Shared`,
+TokuKit, the tests, `project.yml`, the Rust core) changed; pushes to `main` run both.
 
 The library, add-book, and cover UI tests start each case from the same state
 (`TokuUITestCase.makeApp`): a new throwaway library, Open Library answered in-process

@@ -81,6 +81,16 @@ final class AccessibilityUITests: TokuUITestCase {
             open(done)
             try waitForGone(app.keyboards.firstMatch)
         }
+        // Putting the keyboard away leaves the sheet at either height (it grew for the keyboard),
+        // and the audit misreads text in the floating half-height sheet as clipped or low
+        // contrast (drawn in full in its screenshot). At full height the state is the same every
+        // run, and all of the form shows.
+        let grabber = app.buttons["Sheet Grabber"].firstMatch
+        // The grabber sits near the top of a full-height sheet, mid-screen on a half-height one.
+        if grabber.exists, grabber.frame.minY > app.frame.height / 3 {
+            grabber.swipeUp()
+            Thread.sleep(forTimeInterval: 1)
+        }
         try waitFor(element("progress.log"))
         try audit("log progress, keyboard down")
         try cancelSheet()
@@ -122,9 +132,15 @@ final class AccessibilityUITests: TokuUITestCase {
             "Import Goodreads CSV", "Backup & Export", "Sync", "Version", "Book details and covers",
             "Open Library",
         ]
+        // The section headers, for Dynamic Type only: CI run 48410506228 reported "Settings" as
+        // partly unscalable at the largest size, though its screenshot shows it drawn in full at
+        // that size. The same code passed in the run before, and locally the audit reported no
+        // Dynamic Type issue on this screen in six audits: its verdict varies from run to run.
+        let moreHeaders = ["Settings", "About"]
         try audit("more") { issue in
             guard [.textClipped, .dynamicType].contains(issue.auditType) else { return false }
             guard let element = issue.element else { return issue.auditType == .dynamicType }
+            if issue.auditType == .dynamicType, moreHeaders.contains(element.label) { return true }
             // The version row reads "Version, 0.4.0 (1)".
             return moreRows.contains { element.label.hasPrefix($0) }
         }
@@ -165,14 +181,14 @@ final class AccessibilityUITests: TokuUITestCase {
         var skipped: [String] = []
         #if os(iOS)
         let tabBar = app.tabBars.firstMatch.exists ? app.tabBars.firstMatch.frame : .null
-        let bar = app.navigationBars.firstMatch
-        let navigationBar = bar.exists ? bar.frame : CGRect.null
+        // Every bar: with a sheet up, the screen behind it has one too.
+        let navigationBars = app.navigationBars.allElementsBoundByIndex.filter(\.exists).map(\.frame)
         let keyboard = app.keyboards.firstMatch.exists ? app.keyboards.firstMatch.frame : .null
         #else
         // The toolbar of the window: its title is drawn by AppKit on the toolbar's glass.
         let toolbar = app.windows.firstMatch.toolbars.firstMatch
         let tabBar = toolbar.exists ? toolbar.frame : .null
-        let navigationBar = CGRect.null
+        let navigationBars: [CGRect] = []
         let keyboard = CGRect.null
         #endif
         let window = app.windows.firstMatch.exists ? app.windows.firstMatch.frame : CGRect.null
@@ -184,26 +200,52 @@ final class AccessibilityUITests: TokuUITestCase {
         let detailEdge = detailTitle.exists ? detailTitle.frame.minX - 16 : nil
         let strip = element("library.nowReading")
         let stripFrame = strip.exists ? strip.frame : CGRect.null
+        // Scroll bars, always visible on hosted runners: a row scrolled under one (the table is
+        // wider than its column at 1024×768) is measured against the scroller, not its own row.
+        let scrollBars = app.windows.firstMatch.scrollBars.allElementsBoundByIndex
+            .filter(\.exists).map(\.frame)
         // With a sheet up, the window behind it (audited on its own before) isn't the subject:
         // the sheet's own elements are known by membership, not by where they are.
         let sheet = app.sheets.firstMatch
         let inSheet: Set<String> = sheet.exists ? Self.elementKeys(in: sheet) : []
-        // Contrast reports to check against the text's own pixels (see below).
-        var toMeasure: [(XCUIElement, String)] = []
+        // What each scroll view shows: content scrolled past its edge is still inside the window
+        // (at 1024×768 the statistics' lower cards sit below the scroll view), so the window
+        // alone can't tell what's on screen.
+        let shownByScrollViews = Self.scrollViewClips(in: app.windows.firstMatch)
         #endif
+        // Contrast reports to check against the text's own pixels (see below).
+        var toMeasure: [(XCUIElement, AuditElement, String)] = []
         try app.performAccessibilityAudit(for: .all) { issue in
-            #if os(macOS)
-            if let element = issue.element, !inSheet.isEmpty,
-                !inSheet.contains(Self.key(element))
+            // Every attribute read on an `XCUIElement` is its own query to the app, and the
+            // library table reports hundreds of issues (one per loaded row): reading each
+            // attribute again per check took the Mac audit past 20 minutes on the CI runner.
+            let element = issue.element.map(AuditElement.init)
+            // Content scrolled outside the window can't be measured; it's audited where it shows.
+            // Checked first, as it needs only the frame: most of the table's rows are off-screen.
+            if Self.measuresPixels(issue.auditType), let element,
+                !window.isNull, !window.contains(element.frame)
             {
+                skipped.append("off-screen \(issue.auditType.rawValue): \(issue.compactDescription)")
+                return true
+            }
+            #if os(macOS)
+            if let element, !inSheet.isEmpty, !inSheet.contains(Self.key(element)) {
                 skipped.append("behind the sheet \(issue.compactDescription)")
                 return true
             }
-            if issue.auditType == .contrast, let element = issue.element,
+            if issue.auditType == .contrast, let element,
                 (detailEdge.map { element.frame.minX < $0 && element.frame.maxX > $0 } ?? false)
                     || (!stripFrame.isNull && stripFrame.intersects(element.frame))
+                    || scrollBars.contains(where: { $0.intersects(element.frame) })
             {
                 skipped.append("covered \(issue.compactDescription)")
+                return true
+            }
+            if Self.measuresPixels(issue.auditType), let element,
+                let shown = shownByScrollViews["\(element.frame)"],
+                !shown.insetBy(dx: -1, dy: -1).contains(element.frame)
+            {
+                skipped.append("scrolled out of view \(issue.compactDescription)")
                 return true
             }
             // On a 1× screen (the hosted runners' 1024×768), the audit reports text as low
@@ -211,53 +253,61 @@ final class AccessibilityUITests: TokuUITestCase {
             // 48100759301 the book's title measured 13.7:1, and "№ 0004" measured the same 5.3:1
             // as labels the audit passed. There the text's pixels decide; Retina screens keep the
             // audit's verdict.
-            if issue.auditType == .contrast, Self.isOneXScreen, let element = issue.element,
-                element.elementType == .staticText
+            if issue.auditType == .contrast, Self.isOneXScreen, let element,
+                let onScreen = issue.element, element.elementType == .staticText
             {
-                toMeasure.append((element, issue.compactDescription))
+                toMeasure.append((onScreen, element, issue.compactDescription))
                 return true
             }
             #endif
-            // Content scrolled outside the window can't be measured; it's audited where it shows.
-            if Self.measuresPixels(issue.auditType), let element = issue.element,
-                !window.isNull, !window.contains(element.frame)
-            {
-                skipped.append("off-screen \(issue.auditType.rawValue): \(issue.compactDescription)")
-                return true
-            }
             // Content under the keyboard (a sheet focuses its field) scrolls into view when needed.
-            if Self.measuresPixels(issue.auditType), let element = issue.element,
+            if Self.measuresPixels(issue.auditType), let element,
                 !keyboard.isNull, keyboard.intersects(element.frame)
             {
                 skipped.append("under the keyboard \(issue.compactDescription)")
                 return true
             }
             if Self.isSystemIssue(
-                issue, tabBar: tabBar, navigationBar: navigationBar, window: window)
+                issue.auditType, element: element, tabBar: tabBar, navigationBars: navigationBars,
+                window: window)
                 || allowed(issue)
             {
-                skipped.append("\(issue.auditType.rawValue): \(issue.compactDescription)")
+                // Named, so a passing run shows which elements an allowance covered.
+                let described = element.map(Self.describe) ?? "no element"
+                skipped.append("\(issue.auditType.rawValue): \(issue.compactDescription) — \(described)")
                 return true
             }
-            let element = issue.element.map {
-                "\($0.elementType.rawValue) '\($0.identifier)' '\($0.label)' "
-                    + "'\($0.value as? String ?? "")' at \($0.frame)"
+            #if os(iOS)
+            // The iPhone audit's contrast verdicts don't hold up in the simulator: it reported
+            // black text ("Page" in the Log Progress sheet) and black chips on cream at the largest
+            // size, a different set each run, and "129 books" measured 5.5:1 in one run's
+            // screenshot and 7.3:1 in the next. The text's own pixels decide.
+            if issue.auditType == .contrast, let element, let onScreen = issue.element,
+                [.staticText, .button].contains(element.elementType)
+            {
+                toMeasure.append((onScreen, element, issue.compactDescription))
+                return true
             }
-            found.append("\(issue.auditType): \(issue.compactDescription) — \(element ?? "no element")")
+            #endif
+            let described = element.map(Self.describe)
+            found.append("\(issue.auditType): \(issue.compactDescription) — \(described ?? "no element")")
             return true
         }
         #if os(macOS)
-        for (element, description) in toMeasure {
-            let ratio = Self.measuredContrast(of: element)
+        let measuredOn = "on a 1× screen"
+        #else
+        let measuredOn = "in its screenshot"
+        #endif
+        for (onScreen, element, description) in toMeasure {
+            let ratio = Self.measuredContrast(of: onScreen)
             let measured = ratio.map { String(format: "%.1f:1", $0) } ?? "unmeasured"
             if let ratio, ratio >= 4.5 {
-                skipped.append("measured \(measured) on a 1× screen: \(description)")
+                skipped.append("measured \(measured) \(measuredOn): \(description)")
             } else {
-                found.append("contrast \(measured) (measured on a 1× screen): \(description) — "
+                found.append("contrast \(measured) (measured \(measuredOn)): \(description) — "
                     + "'\(element.label)' '\(element.value as? String ?? "")' at \(element.frame)")
             }
         }
-        #endif
         if !skipped.isEmpty {
             let note = XCTAttachment(string: skipped.joined(separator: "\n"))
             note.name = "\(screen): allowed audit issues"
@@ -323,8 +373,71 @@ final class AccessibilityUITests: TokuUITestCase {
         return keys
     }
 
+    /// Every element inside a scroll view under `root`, keyed by its frame (one query per issue,
+    /// where type, identifier, and label would be four), with the part of the screen its scroll
+    /// views show (the intersection of their frames).
+    private static func scrollViewClips(in root: XCUIElement) -> [String: CGRect] {
+        guard root.exists, let snapshot = try? root.snapshot() else { return [:] }
+        var clips: [String: CGRect] = [:]
+        var stack: [(XCUIElementSnapshot, CGRect?)] = [(snapshot, nil)]
+        while let item = stack.popLast() {
+            let (next, shown) = item
+            if let shown { clips["\(next.frame)"] = shown }
+            let clip = next.elementType == .scrollView
+                ? (shown ?? next.frame).intersection(next.frame) : shown
+            stack.append(contentsOf: next.children.map { ($0, clip) })
+        }
+        return clips
+    }
+
     private static func key(_ e: XCUIElementAttributes) -> String {
         "\(e.elementType.rawValue)|\(e.identifier)|\(e.label)|\(e.frame)"
+    }
+
+    private static func key(_ e: AuditElement) -> String {
+        "\(e.elementType.rawValue)|\(e.identifier)|\(e.label)|\(e.frame)"
+    }
+    #endif
+
+    #if os(iOS)
+    /// The contrast of an element's text as drawn: its most common colour is the background,
+    /// and the pixel farthest from it in luminance is the text (WCAG relative luminance).
+    /// (The Mac's version reads the screenshot through `NSBitmapImageRep`.)
+    private static func measuredContrast(of element: XCUIElement) -> Double? {
+        guard element.exists, let image = element.screenshot().image.cgImage,
+            let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else {
+            return nil
+        }
+        let width = image.width, height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: sRGB,
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+            else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return nil }
+        func luminance(_ rgb: Int) -> Double {
+            func channel(_ byte: Int) -> Double {
+                let v = Double(byte) / 255
+                return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * channel(rgb >> 16 & 0xFF) + 0.7152 * channel(rgb >> 8 & 0xFF)
+                + 0.0722 * channel(rgb & 0xFF)
+        }
+        var counts: [Int: Int] = [:]
+        for offset in stride(from: 0, to: pixels.count, by: 4) {
+            let rgb = Int(pixels[offset]) << 16 | Int(pixels[offset + 1]) << 8 | Int(pixels[offset + 2])
+            counts[rgb, default: 0] += 1
+        }
+        guard let background = counts.max(by: { $0.value < $1.value })?.key else { return nil }
+        let backgroundLuminance = luminance(background)
+        return counts.keys.map { luminance($0) }.map {
+            (max($0, backgroundLuminance) + 0.05) / (min($0, backgroundLuminance) + 0.05)
+        }.max()
     }
     #endif
 
@@ -337,30 +450,37 @@ final class AccessibilityUITests: TokuUITestCase {
         #endif
     }
 
+    private static func describe(_ e: AuditElement) -> String {
+        "\(e.elementType.rawValue) '\(e.identifier)' '\(e.label)' '\(e.value as? String ?? "")' "
+            + "at \(e.frame)"
+    }
+
     private static func isSystemIssue(
-        _ issue: XCUIAccessibilityAuditIssue, tabBar: CGRect, navigationBar: CGRect = .null,
-        window: CGRect = .null
+        _ auditType: XCUIAccessibilityAuditType, element: AuditElement?, tabBar: CGRect,
+        navigationBars: [CGRect] = [], window: CGRect = .null
     ) -> Bool {
         #if os(iOS)
-        guard let element = issue.element else {
+        guard let element else {
             // Contrast and clipping reported for content the audit can't resolve to an element:
             // on iOS 26 that is content scrolled under the Liquid Glass tab bar (see below).
             // They're attached to the test log, not failed.
-            return [.contrast, .textClipped].contains(issue.auditType)
+            return [.contrast, .textClipped].contains(auditType)
         }
         // A sheet's Cancel and Done are system bar buttons on the navigation bar's glass; the
-        // bar sizes them itself (they don't grow past its height).
-        if [.contrast, .dynamicType].contains(issue.auditType), element.elementType == .button,
-            navigationBar.contains(element.frame)
+        // bar sizes them itself (they don't grow past its height). At the largest text size the
+        // audit reports the sheet's Cancel as clipped; its screenshot shows it in full.
+        if [.contrast, .dynamicType, .textClipped].contains(auditType),
+            element.elementType == .button,
+            navigationBars.contains(where: { $0.insetBy(dx: -1, dy: -1).contains(element.frame) })
         {
             return true
         }
         // The system search field truncates its own prompt at the largest text sizes.
-        if issue.auditType == .textClipped, element.elementType == .searchField { return true }
+        if auditType == .textClipped, element.elementType == .searchField { return true }
         // iOS 26 fades content scrolling under the Liquid Glass tab bar (the scroll edge
         // effect), so text passing beneath it measures low contrast or partly hidden. The same
         // text passes once scrolled into view.
-        if [.contrast, .dynamicType, .textClipped].contains(issue.auditType),
+        if [.contrast, .dynamicType, .textClipped].contains(auditType),
             !tabBar.isNull, element.frame.maxY > tabBar.minY - 40
         {
             return true
@@ -368,27 +488,27 @@ final class AccessibilityUITests: TokuUITestCase {
         return false
         #else
         // A parent/child mismatch the audit can't attach to an element is logged, not failed.
-        guard let element = issue.element else { return issue.auditType == .parentChild }
+        guard let element else { return auditType == .parentChild }
         let text = element.label.isEmpty ? (element.value as? String ?? "") : element.label
         // Hosted runners mirror the screen in a simulated Touch Bar; it is the system's.
         if element.elementType == .touchBar { return true }
         // The window's title-bar buttons (close, minimize, zoom) are an AppKit group whose
         // children the audit reports as mismatched; seen on 1024×768 runners.
-        if issue.auditType == .parentChild, element.elementType == .group,
+        if auditType == .parentChild, element.elementType == .group,
             element.identifier.isEmpty, text.isEmpty,
             !window.isNull, element.frame.minY < window.minY + 40
         {
             return true
         }
         // AppKit's toolbar menu buttons report no action of their own (the menu is the action).
-        if issue.auditType == .action, element.elementType == .menuButton,
+        if auditType == .action, element.elementType == .menuButton,
             ["detail.more", "library.filter", "library.sort"].contains(element.identifier)
         {
             return true
         }
         // AppKit's own containers (split-view panes, the sidebar's outline group rows, a lazy
         // grid's cells) have no description of their own; SwiftUI can't give them one.
-        if issue.auditType == .sufficientElementDescription,
+        if auditType == .sufficientElementDescription,
             [.group, .other].contains(element.elementType),
             element.identifier.isEmpty, text.isEmpty
         {
@@ -397,14 +517,14 @@ final class AccessibilityUITests: TokuUITestCase {
         // The table's title cells combine a (hidden) cover and the title into one element, and
         // the audit measures it over the whole cell; the title is near-black on white (checked in
         // the run's recording).
-        if issue.auditType == .contrast, element.identifier.hasPrefix("book."),
+        if auditType == .contrast, element.identifier.hasPrefix("book."),
             element.elementType == .staticText
         {
             return true
         }
         // A text element with no text has nothing to read; the window title is AppKit's, drawn
         // on the toolbar's glass (`tabBar` holds the toolbar's frame on the Mac).
-        if issue.auditType == .contrast, element.elementType == .staticText,
+        if auditType == .contrast, element.elementType == .staticText,
             text.isEmpty || (!tabBar.isNull && tabBar.intersects(element.frame))
         {
             return true
@@ -412,4 +532,18 @@ final class AccessibilityUITests: TokuUITestCase {
         return false
         #endif
     }
+}
+
+/// An audit issue's element, each attribute read from the app at most once: every read on an
+/// `XCUIElement` is a query to the app. (A snapshot reads them in one query, but copies the
+/// element's whole subtree, and on the Mac many issues belong to containers holding most of the
+/// window.)
+private final class AuditElement {
+    private let element: XCUIElement
+    init(_ element: XCUIElement) { self.element = element }
+    lazy var frame: CGRect = element.frame
+    lazy var elementType: XCUIElement.ElementType = element.elementType
+    lazy var identifier: String = element.identifier
+    lazy var label: String = element.label
+    lazy var value: Any? = element.value
 }

@@ -13,6 +13,9 @@ struct BookDetailView: View {
     var onDeleted: ((String) -> Void)?
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
+    #if os(iOS)
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #endif
     @State private var editing: EditSession?
     /// A book deleted from its edit sheet, handled once the sheet has closed.
     @State private var deletedInSheet: String?
@@ -383,13 +386,24 @@ struct BookDetailView: View {
         .disabled(viewModel.isSaving)
     }
 
-    /// Buttons side by side, or stacked in a pane too narrow for them.
+    /// Buttons side by side, or stacked where they don't fit: on the iPhone at accessibility text
+    /// sizes, and on the Mac in a pane too narrow for them.
     private func actionRow<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         let buttons = content()
+        #if os(iOS)
+        // Chosen by text size, not `ViewThatFits`: the accessibility audit grows the text in
+        // place, and buttons measured by `ViewThatFits` don't follow (it reported all four as
+        // "Dynamic Type partially unsupported").
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout { buttons }
+        #else
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) { buttons }
             VStack(alignment: .leading, spacing: 10) { buttons }
         }
+        #endif
     }
 
     private func startTitle(_ status: ReadingStatus) -> String {

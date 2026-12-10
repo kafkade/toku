@@ -132,9 +132,15 @@ final class AccessibilityUITests: TokuUITestCase {
             "Import Goodreads CSV", "Backup & Export", "Sync", "Version", "Book details and covers",
             "Open Library",
         ]
+        // The section headers, for Dynamic Type only: CI run 48410506228 reported "Settings" as
+        // partly unscalable at the largest size, though its screenshot shows it drawn in full at
+        // that size. The same code passed in the run before, and locally the audit reported no
+        // Dynamic Type issue on this screen in six audits: its verdict varies from run to run.
+        let moreHeaders = ["Settings", "About"]
         try audit("more") { issue in
             guard [.textClipped, .dynamicType].contains(issue.auditType) else { return false }
             guard let element = issue.element else { return issue.auditType == .dynamicType }
+            if issue.auditType == .dynamicType, moreHeaders.contains(element.label) { return true }
             // The version row reads "Version, 0.4.0 (1)".
             return moreRows.contains { element.label.hasPrefix($0) }
         }
@@ -266,7 +272,9 @@ final class AccessibilityUITests: TokuUITestCase {
                 window: window)
                 || allowed(issue)
             {
-                skipped.append("\(issue.auditType.rawValue): \(issue.compactDescription)")
+                // Named, so a passing run shows which elements an allowance covered.
+                let described = element.map(Self.describe) ?? "no element"
+                skipped.append("\(issue.auditType.rawValue): \(issue.compactDescription) — \(described)")
                 return true
             }
             #if os(iOS)

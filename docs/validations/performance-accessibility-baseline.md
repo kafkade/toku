@@ -161,7 +161,11 @@ Exceptions the audit allows (each scoped to an element, a screen, or a geometry,
 - iPhone: text passing under the Liquid Glass tab bar (iOS 26's scroll-edge fade), reports the
   audit can't attach to an element (contrast or clipping only; attached to the test log), the
   system search field's prompt at the largest sizes, and the More screen's list rows (checked
-  in the run's recording at the default and largest sizes: they wrap fully).
+  in the run's recording at the default and largest sizes: they wrap fully) and, for Dynamic
+  Type only, its section headers. CI run 48410506228 reported the "Settings" header as partly
+  unscalable at Accessibility XXXL, but its screenshot shows the header drawn in full at that
+  size; the same code passed in the run before, and six local audits reported no Dynamic Type
+  issue on the screen. Allowed issues are attached to each run with the element they covered.
 - iPhone: system bar buttons (Cancel, Log, Done) in a sheet's navigation bar, including the
   clipped-text report on Cancel at the largest size (drawn in full in the run's screenshot), and
   content under the keyboard (the Log Progress sheet is audited again with the keyboard put
@@ -201,6 +205,11 @@ little.
 
 Not audited automatically: the Add Book and Edit Book sheets (unchanged here; #318), Sync
 settings, and backup on iPhone. VoiceOver focus order and keyboard operation aren't covered by the audit.
+
+The audits are the slowest part of the iOS CI job: the Accessibility XXXL test alone takes about
+4 minutes, and the whole `Apple app (iOS)` job took 42–49 minutes in December 2026 (runs
+48401059630 and 48410506228) against its 60-minute timeout. A new screen in the audit needs
+that headroom checked.
 
 ### Manual checks still owed
 

@@ -2,6 +2,7 @@ mod calibre;
 pub mod common;
 mod error;
 mod goodreads;
+mod goodreads_text;
 mod storygraph;
 
 pub use calibre::{CalibreImportOptions, import_calibre};

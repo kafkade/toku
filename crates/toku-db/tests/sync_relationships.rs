@@ -354,3 +354,52 @@ fn a_metadata_edit_with_authors_tags_and_shelves_round_trips() {
     assert_eq!(count(&a.db, "SELECT COUNT(*) FROM book_shelves"), 1);
     assert_eq!(count(&a.db, "SELECT COUNT(*) FROM sync_conflicts"), 0);
 }
+
+/// Notes and reviews written before sync was turned on (a Goodreads import adds them, #293)
+/// are backfilled once on enrollment and reach the other device; deleted ones aren't sent.
+#[test]
+fn sync_backfill_includes_notes_and_reviews() {
+    let db = Database::open_in_memory().unwrap();
+    let book = toku_core::Book::new("Dune");
+    BookRepository::new(&db).create_book(&book).unwrap();
+    let (note, review, gone) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    toku_db::insert_note(&db, &note, &book.id, "Reread before the film.").unwrap();
+    toku_db::insert_review(&db, &review, &book.id, "Amazing book.").unwrap();
+    toku_db::insert_note(&db, &gone, &book.id, "Deleted.").unwrap();
+    db.conn
+        .execute(
+            "UPDATE notes SET deleted_at = '2024-01-01T00:00:00+00:00' WHERE id = ?1",
+            [gone.to_string()],
+        )
+        .unwrap();
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM sync_ops"), 0);
+
+    let mut a = Device {
+        db,
+        seen: Default::default(),
+    };
+    SyncRepository::new(&a.db)
+        .get_or_create_device("a")
+        .unwrap();
+    let counts = backfill_sync_ops(&a.db).unwrap();
+    assert_eq!((counts.notes, counts.reviews), (1, 1), "{counts:?}");
+    assert_eq!(backfill_sync_ops(&a.db).unwrap().total(), 0, "idempotent");
+
+    let (_, mut b, mut relay, mut rng) = pair();
+    exchange(&mut a, &mut b, &mut relay, &mut rng);
+    let rows = |db: &Database, sql: &str| -> Vec<String> {
+        let mut stmt = db.conn.prepare(sql).unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    assert_eq!(
+        rows(&b.db, "SELECT id || ' ' || content FROM notes"),
+        [format!("{note} Reread before the film.")]
+    );
+    assert_eq!(
+        rows(&b.db, "SELECT id || ' ' || content FROM reviews"),
+        [format!("{review} Amazing book.")]
+    );
+}

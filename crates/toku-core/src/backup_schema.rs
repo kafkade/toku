@@ -261,6 +261,12 @@ pub struct BookRow {
     pub deleted_at: Option<String>,
     #[serde(default)]
     pub deleted_by_device: Option<String>,
+    /// Added after format 2 shipped (#293); omitted when empty so older readers see the same
+    /// rows they always did, and ignored by them otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_count: Option<i64>,
 }
 
 /// A row of `authors`.
@@ -358,7 +364,11 @@ pub struct BookTagRow {
 pub struct ReadingSessionRow {
     pub id: String,
     pub book_id: String,
+    /// Always a timestamp, so builds that require one can read the row. When the start isn't
+    /// known this is the finish instant and `start_unknown` is set (ADR-018).
     pub started_at: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub start_unknown: bool,
     #[serde(default)]
     pub finished_at: Option<String>,
     #[serde(default)]

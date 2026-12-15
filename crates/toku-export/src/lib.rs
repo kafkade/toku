@@ -43,6 +43,12 @@ pub struct BookExport {
     pub shelves: Vec<String>,
     pub tags: Vec<String>,
     pub cover_hash: Option<String>,
+    #[serde(default)]
+    pub publisher: Option<String>,
+    /// Times read, as another app recorded it (Goodreads' Read Count).
+    #[serde(default)]
+    pub read_count: Option<i32>,
+    /// When the book was added to the library (its Date Added).
     pub created_at: String,
     pub updated_at: String,
 }
@@ -105,6 +111,8 @@ pub fn build_library_export(db: &Database) -> Result<LibraryExport, ExportError>
             shelves,
             tags,
             cover_hash: book.cover_hash.clone(),
+            publisher: book.publisher.clone(),
+            read_count: book.read_count,
             created_at: book.created_at.to_rfc3339(),
             updated_at: book.updated_at.to_rfc3339(),
         });
@@ -116,4 +124,57 @@ pub fn build_library_export(db: &Database) -> Result<LibraryExport, ExportError>
         book_count: book_exports.len(),
         books: book_exports,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{DateTime, Utc};
+    use toku_core::Book;
+
+    /// The open exports carry what a Goodreads import keeps (#293, FR-016): publisher, read
+    /// count, and date added.
+    #[test]
+    fn json_and_csv_include_publisher_read_count_and_date_added() {
+        let db = Database::open_in_memory().unwrap();
+        let mut book = Book::new("Dune");
+        book.publisher = Some("Ace".into());
+        book.read_count = Some(2);
+        book.created_at = DateTime::parse_from_rfc3339("2022-06-15T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        BookRepository::new(&db).create_book(&book).unwrap();
+        BookRepository::new(&db)
+            .create_book(&Book::new("Plain"))
+            .unwrap();
+
+        let mut json = Vec::new();
+        export_json(&db, &mut json).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        let dune = json["books"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["title"] == "Dune")
+            .unwrap();
+        assert_eq!(dune["publisher"], "Ace");
+        assert_eq!(dune["read_count"], 2);
+        assert_eq!(dune["created_at"], "2022-06-15T12:00:00+00:00");
+
+        let mut csv_out = Vec::new();
+        export_csv(&db, &mut csv_out).unwrap();
+        let mut rdr = csv::Reader::from_reader(csv_out.as_slice());
+        let headers = rdr.headers().unwrap().clone();
+        let col = |name: &str| headers.iter().position(|h| h == name).unwrap();
+        let rows: Vec<csv::StringRecord> = rdr.records().map(Result::unwrap).collect();
+        let dune = rows.iter().find(|r| &r[col("title")] == "Dune").unwrap();
+        assert_eq!(&dune[col("publisher")], "Ace");
+        assert_eq!(&dune[col("read_count")], "2");
+        assert_eq!(&dune[col("date_added")], "2022-06-15T12:00:00+00:00");
+        let plain = rows.iter().find(|r| &r[col("title")] == "Plain").unwrap();
+        assert_eq!(
+            (&plain[col("publisher")], &plain[col("read_count")]),
+            ("", "")
+        );
+    }
 }

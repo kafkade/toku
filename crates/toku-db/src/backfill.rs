@@ -4,9 +4,9 @@
 //! op in the log — a device identity is created *by* opt-in, and #194's
 //! op-emission is a no-op until then. Backfill closes that boundary: it
 //! synthesizes `Create` ops for the existing rows of the syncable entity types
-//! (Book, Session, Progress, Tag; and, since #286, author links, identifiers — ISBNs and
-//! Goodreads ids — shelves, and shelf memberships) and stages them so the normal push
-//! pipeline uploads them.
+//! (Book, Session, Progress, Tag; since #286, author links, identifiers — ISBNs and
+//! Goodreads ids — shelves, and shelf memberships; and since #293, notes and reviews) and
+//! stages them so the normal push pipeline uploads them.
 //!
 //! Design notes:
 //!
@@ -30,6 +30,7 @@ use std::collections::HashSet;
 use toku_core::{EntityType, OpType};
 
 use crate::merge::{author_key, identifier_key};
+use crate::notes_reviews::{note_op_fields, review_op_fields};
 use crate::repo::{
     author_op_fields, book_op_fields, identifier_op_fields, progress_op_fields, session_op_fields,
     shelf_book_op_fields, shelf_op_fields, tag_op_fields,
@@ -48,6 +49,8 @@ pub struct BackfillCounts {
     pub identifiers: usize,
     pub shelves: usize,
     pub memberships: usize,
+    pub notes: usize,
+    pub reviews: usize,
 }
 
 impl BackfillCounts {
@@ -61,6 +64,8 @@ impl BackfillCounts {
             + self.identifiers
             + self.shelves
             + self.memberships
+            + self.notes
+            + self.reviews
     }
 }
 
@@ -233,6 +238,50 @@ fn backfill_inner(db: &Database, sync: &SyncRepository) -> Result<BackfillCounts
         }
     }
 
+    // Notes and reviews of live books, not deleted themselves.
+    let mut stmt = db.conn.prepare(
+        "SELECT 'note', n.id, n.book_id, n.content, NULL FROM notes n
+         JOIN books b ON b.id = n.book_id
+         WHERE n.deleted_at IS NULL AND b.deleted_at IS NULL
+         UNION ALL
+         SELECT 'review', r.id, r.book_id, r.content, r.rating FROM reviews r
+         JOIN books b ON b.id = r.book_id
+         WHERE r.deleted_at IS NULL AND b.deleted_at IS NULL
+         ORDER BY 1, 2",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<i64>>(4)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (kind, id, book_id, content, rating) in rows {
+        let (Ok(id), Ok(book_id)) = (uuid::Uuid::parse_str(&id), uuid::Uuid::parse_str(&book_id))
+        else {
+            continue;
+        };
+        if kind == "note" {
+            if existing.notes.contains(&id.to_string()) {
+                continue;
+            }
+            let fields = note_op_fields(&book_id, content.as_deref().unwrap_or(""));
+            sync.emit_local_op(EntityType::Note, id, OpType::Create, Some(fields))?;
+            counts.notes += 1;
+        } else {
+            if existing.reviews.contains(&id.to_string()) {
+                continue;
+            }
+            let fields = review_op_fields(&book_id, content.as_deref(), rating);
+            sync.emit_local_op(EntityType::Review, id, OpType::Create, Some(fields))?;
+            counts.reviews += 1;
+        }
+    }
+
     Ok(counts)
 }
 
@@ -244,6 +293,8 @@ struct ExistingCreateOps {
     sessions: HashSet<String>,
     progress: HashSet<String>,
     tags: HashSet<(String, String, String)>,
+    notes: HashSet<String>,
+    reviews: HashSet<String>,
 }
 
 impl ExistingCreateOps {
@@ -253,6 +304,8 @@ impl ExistingCreateOps {
             sessions: HashSet::new(),
             progress: HashSet::new(),
             tags: HashSet::new(),
+            notes: HashSet::new(),
+            reviews: HashSet::new(),
         };
 
         let mut stmt = db.conn.prepare(
@@ -277,6 +330,12 @@ impl ExistingCreateOps {
                 }
                 "progress" => {
                     out.progress.insert(entity_id);
+                }
+                "note" => {
+                    out.notes.insert(entity_id);
+                }
+                "review" => {
+                    out.reviews.insert(entity_id);
                 }
                 "tag" => {
                     if let Some((name, ty)) = tag_key_from_fields(fields_json.as_deref()) {

@@ -10,11 +10,16 @@ use toku_core::{
 use toku_db::{BookRepository, Database, SyncRepository, claim_isbn, live_isbn_owners};
 use uuid::Uuid;
 
+mod history;
+#[cfg(test)]
+mod history_tests;
+
 use crate::ImportError;
 use crate::common::{
     ImportObserver, ImportReport, MAX_REPORT_SAMPLES, RowOutcome, RowSummary, check_cancelled,
     count_csv_rows, emit_event, set_provenance,
 };
+use crate::goodreads_text::parse_goodreads_date;
 
 /// Options for a Goodreads import.
 pub struct GoodreadsImportOptions {
@@ -110,16 +115,14 @@ fn import_goodreads_inner(
     Ok(report)
 }
 
-/// Goodreads fields Toku doesn't import yet, counted on newly imported books so
-/// the preview can say what will be left behind.
+/// Goodreads values Toku couldn't import, counted so the preview can say exactly what will be
+/// left behind.
 #[derive(Default)]
 struct UnimportedFields {
-    date_read: usize,
-    date_added: usize,
-    review: usize,
-    private_notes: usize,
-    read_count: usize,
-    publisher: usize,
+    /// Date Read values that aren't a `YYYY/MM/DD` date, or are in the future.
+    unreadable_date_read: usize,
+    /// The same for Date Added.
+    unreadable_date_added: usize,
     invalid_rating: usize,
     invalid_isbn: usize,
 }
@@ -127,16 +130,12 @@ struct UnimportedFields {
 impl UnimportedFields {
     fn into_warnings(self) -> Vec<String> {
         [
-            (self.date_read, "Date Read"),
-            (self.date_added, "Date Added"),
-            (self.review, "My Review"),
-            (self.private_notes, "Private Notes"),
-            (self.read_count, "Read Count"),
-            (self.publisher, "Publisher"),
+            (self.unreadable_date_read, "Date Read"),
+            (self.unreadable_date_added, "Date Added"),
         ]
         .into_iter()
         .filter(|(n, _)| *n > 0)
-        .map(|(n, field)| format!("{field} on {n} {} isn't imported yet", books(n)))
+        .map(|(n, field)| format!("{field} on {n} {} couldn't be read", books(n)))
         .chain((self.invalid_isbn > 0).then(|| {
             format!(
                 "{} {} an ISBN that isn't valid; {} imported without it",
@@ -239,6 +238,8 @@ fn import_rows(
     }
 
     let mut unimported = UnimportedFields::default();
+    // Dates after today are mistakes, not history (judged by calendar day, UTC).
+    let today = Utc::now().date_naive();
 
     for result in rdr.records() {
         check_cancelled(observer)?;
@@ -338,10 +339,39 @@ fn import_rows(
             continue;
         };
 
-        // Already in the library (from an earlier import or earlier in this file):
-        // skip untouched so user edits — including removed tags — are preserved.
-        if existing_gr_ids.contains_key(&gr_id) {
-            report.skip(&title, &author_name, &status_str);
+        // A read on a date Goodreads recorded (12:00 UTC that day, start unknown; ADR-018).
+        let date_read = get(col_date_read).and_then(|v| {
+            let parsed = parse_goodreads_date(&v, today);
+            unimported.unreadable_date_read += usize::from(parsed.is_none());
+            parsed
+        });
+
+        let date_added = get(col_date_added).and_then(|v| {
+            let parsed = parse_goodreads_date(&v, today);
+            unimported.unreadable_date_added += usize::from(parsed.is_none());
+            parsed
+        });
+        let row_history = history::RowHistory {
+            date_read,
+            date_added,
+            publisher: get(col_publisher),
+            // Goodreads' count of reads; 0 (or anything else) means none recorded.
+            read_count: get(col_read_count)
+                .and_then(|n| n.parse::<i32>().ok())
+                .filter(|n| *n >= 1),
+            ..Default::default()
+        }
+        .with_texts(
+            get(col_review).as_deref(),
+            get(col_private_notes).as_deref(),
+        );
+
+        // Already in the library (from an earlier import or earlier in this file): fill in
+        // only what it's missing (#293, fill-only), so user edits — including removed tags —
+        // are preserved.
+        if let Some(&existing) = existing_gr_ids.get(&gr_id) {
+            let gained = history::fill_existing(db, &existing, &row_history)?;
+            let outcome = report.matched(gained, &title, &author_name, &status_str);
             emit_event(
                 observer,
                 report.total_rows,
@@ -349,7 +379,7 @@ fn import_rows(
                 &title,
                 &author_name,
                 &status_str,
-                RowOutcome::Skipped,
+                outcome,
             )?;
             continue;
         }
@@ -396,7 +426,8 @@ fn import_rows(
                 )?;
                 existing_gr_ids.insert(gr_id, owner);
             }
-            report.skip(&title, &author_name, &status_str);
+            let gained = history::fill_existing(db, &owner, &row_history)?;
+            let outcome = report.matched(gained, &title, &author_name, &status_str);
             emit_event(
                 observer,
                 report.total_rows,
@@ -404,7 +435,7 @@ fn import_rows(
                 &title,
                 &author_name,
                 &status_str,
-                RowOutcome::Skipped,
+                outcome,
             )?;
             continue;
         }
@@ -441,12 +472,20 @@ fn import_rows(
             book.format = map_binding_to_format(&binding);
         }
 
+        book.publisher = row_history.publisher.clone();
+        book.read_count = row_history.read_count;
+        // Added when the reader added it on Goodreads (data-model.md Book.created_at).
+        if let Some(added) = row_history.date_added {
+            book.created_at = added;
+        }
+
         // Insert book with goodreads_id
         db.conn.execute(
             "INSERT INTO books (id, title, subtitle, description, page_count, pub_date,
              language, format, duration_minutes, cover_hash, work_id, status, rating,
-             created_at, updated_at, goodreads_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+             created_at, updated_at, goodreads_id, publisher, read_count)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+                     ?18)",
             params![
                 book.id.to_string(),
                 book.title,
@@ -464,6 +503,8 @@ fn import_rows(
                 book.created_at.to_rfc3339(),
                 book.updated_at.to_rfc3339(),
                 gr_id,
+                book.publisher,
+                book.read_count,
             ],
         )?;
 
@@ -512,6 +553,15 @@ fn import_rows(
         if book.pub_date.is_some() {
             set_provenance(&db.conn, &book.id, "pub_date", "goodreads_import")?;
         }
+        if book.publisher.is_some() {
+            set_provenance(&db.conn, &book.id, "publisher", "goodreads_import")?;
+        }
+        if book.read_count.is_some() {
+            set_provenance(&db.conn, &book.id, "read_count", "goodreads_import")?;
+        }
+        if row_history.date_added.is_some() {
+            set_provenance(&db.conn, &book.id, "created_at", "goodreads_import")?;
+        }
 
         // Emit the Book Create sync op after provenance is written so the
         // importer's `source` labels survive (emit only advances `sync_hlc`).
@@ -532,20 +582,11 @@ fn import_rows(
             Some(toku_db::identifier_op_fields("goodreads", &gr_id)),
         )?;
 
+        history::add_new(db, &book.id, &row_history)?;
+
         existing_gr_ids.insert(gr_id, book.id);
 
-        let has = |col: Option<usize>| get(col).is_some();
-        unimported.date_read += usize::from(has(col_date_read));
-        unimported.date_added += usize::from(has(col_date_added));
-        unimported.review += usize::from(has(col_review));
-        unimported.private_notes += usize::from(has(col_private_notes));
-        unimported.publisher += usize::from(has(col_publisher));
         unimported.invalid_isbn += usize::from(rejected_isbn);
-        unimported.read_count += usize::from(
-            get(col_read_count)
-                .and_then(|n| n.parse::<u32>().ok())
-                .is_some_and(|n| n > 1),
-        );
 
         let book_status = book.status.as_str().to_string();
         report.imported += 1;
@@ -608,6 +649,17 @@ pub fn undo_import(db: &Database, import_id: &str) -> Result<usize, ImportError>
         |row| row.get(0),
     )?;
 
+    // Notes and reviews don't cascade with their book (`notes.book_id` and `reviews.book_id`
+    // have no ON DELETE), so they go first; sessions and other children cascade.
+    for table in ["notes", "reviews"] {
+        db.conn.execute(
+            &format!(
+                "DELETE FROM {table} WHERE book_id IN
+                 (SELECT book_id FROM import_books WHERE import_id = ?1)"
+            ),
+            params![import_id],
+        )?;
+    }
     db.conn.execute(
         "DELETE FROM books WHERE id IN (SELECT book_id FROM import_books WHERE import_id = ?1)",
         params![import_id],
@@ -806,10 +858,16 @@ mod tests {
 
         let repo = BookRepository::new(&db);
         assert_eq!(repo.list_books().unwrap().len(), 3);
+        assert_eq!(count(&db, "reviews"), 1, "the import kept a review");
+        let first = repo.list_books().unwrap()[0].id;
+        toku_db::insert_note(&db, &Uuid::now_v7(), &first, "A note.").unwrap();
 
         let undone = undo_import(&db, &import_id).unwrap();
         assert_eq!(undone, 3);
         assert_eq!(repo.list_books().unwrap().len(), 0);
+        assert_eq!(count(&db, "reviews"), 0);
+        assert_eq!(count(&db, "notes"), 0);
+        assert_eq!(count(&db, "reading_sessions"), 0);
     }
 
     #[test]
@@ -1055,8 +1113,10 @@ mod tests {
         assert_eq!(count(&db, "books"), 2);
     }
 
+    /// The import keeps every Goodreads column it reads (#293): the only warnings left are
+    /// for values it can't read, counted exactly (FR-010).
     #[test]
-    fn warns_about_fields_that_are_not_imported() {
+    fn warnings_name_only_unreadable_dates() {
         let tmp = tempfile::TempDir::new().unwrap();
         let csv_path = write_test_csv(tmp.path());
         let db = Database::open_in_memory().unwrap();
@@ -1067,18 +1127,18 @@ mod tests {
             None,
         )
         .unwrap();
-        for expected in [
-            "Date Read on 2 books",
-            "Date Added on 3 books",
-            "My Review on 1 book ",
-            "Publisher on 3 books",
-        ] {
-            assert!(
-                report.warnings.iter().any(|w| w.contains(expected)),
-                "missing {expected:?} in {:?}",
-                report.warnings
-            );
-        }
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/goodreads/export.csv");
+        let report = import_goodreads(
+            &db,
+            &fixture,
+            &GoodreadsImportOptions { dry_run: true },
+            None,
+        )
+        .unwrap();
+        assert_eq!(report.warnings, ["Date Added on 1 book couldn't be read"]);
     }
 
     #[test]

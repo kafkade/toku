@@ -478,7 +478,13 @@ pub fn book_detail_page(detail: &BookDetailData) -> Markup {
                         tbody {
                             @for session in &detail.sessions {
                                 tr {
-                                    td { (session.started_at.format("%Y-%m-%d")) }
+                                    td {
+                                        @if let Some(s) = session.started_at {
+                                            (s.format("%Y-%m-%d"))
+                                        } @else {
+                                            em { "Unknown" }
+                                        }
+                                    }
                                     td {
                                         @if let Some(f) = session.finished_at {
                                             (f.format("%Y-%m-%d"))

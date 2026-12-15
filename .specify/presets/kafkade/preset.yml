@@ -1,0 +1,45 @@
+schema_version: "1.0"
+
+preset:
+  id: "kafkade"
+  name: "Kafkade"
+  version: "1.1.0"
+  description: >-
+    Kafkade conventions for Spec Kit: AGENTS.md stays the single source of
+    principles, specs trace to release requirement IDs, every spec and plan
+    covers data, security, and recovery, and the maintainer approves each
+    phase.
+  author: "kafkade"
+  repository: "https://github.com/kafkade/agentkit"
+  license: "MIT"
+
+requires:
+  speckit_version: ">=1.5.0"
+
+provides:
+  templates:
+    - type: "template"
+      name: "constitution-template"
+      file: "templates/constitution-template.md"
+      description: "Constitution that adopts AGENTS.md instead of restating it"
+      strategy: "replace"
+    - type: "template"
+      name: "spec-template"
+      file: "templates/spec-addendum.md"
+      description: "Traceability, current behavior, data/security/recovery, decisions, approval"
+      strategy: "append"
+    - type: "template"
+      name: "plan-template"
+      file: "templates/plan-addendum.md"
+      description: "ADRs, data and recovery design, verification matrix, approval"
+      strategy: "append"
+    - type: "template"
+      name: "tasks-template"
+      file: "templates/tasks-addendum.md"
+      description: "Evidence rule for ticking tasks and the closing verification tasks"
+      strategy: "append"
+
+tags:
+  - "kafkade"
+  - "governance"
+  - "traceability"

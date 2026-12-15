@@ -67,7 +67,7 @@ fn finish(
     notes: Option<&str>,
 ) -> Result<(), DbError> {
     let mut s = ReadingSession::new(book.id);
-    s.started_at = started;
+    s.started_at = Some(started);
     s.finished_at = finished;
     s.rating = rating;
     s.notes = notes.map(str::to_string);
@@ -535,7 +535,7 @@ pub fn seed_perf_library(
         }
         for (started, finished) in windows {
             let mut s = ReadingSession::new(book.id);
-            s.started_at = started;
+            s.started_at = Some(started);
             s.finished_at = finished;
             s.rating = finished.and(book.rating);
             repo.create_reading_session(&s)?;

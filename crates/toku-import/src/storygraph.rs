@@ -442,7 +442,7 @@ fn import_rows(
             let sessions = parse_dates_read(&dates_str);
             for (start, end) in &sessions {
                 let mut session = ReadingSession::new(book.id);
-                session.started_at = start.and_utc();
+                session.started_at = Some(start.and_utc());
                 if let Some(e) = end {
                     session.finished_at = Some(e.and_utc());
                 }

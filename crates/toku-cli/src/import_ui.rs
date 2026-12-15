@@ -440,7 +440,7 @@ fn print_summary_table(report: &ImportReport, dry_run: bool) {
     if report.updated > 0 {
         let update_label = if dry_run { "Would update" } else { "Updated" };
         eprintln!(
-            "    {:<14} {:>4} (tags added to existing books)",
+            "    {:<14} {:>4} (missing details added to books already in the library)",
             update_label, report.updated
         );
     }

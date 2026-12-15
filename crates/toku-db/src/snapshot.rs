@@ -29,7 +29,8 @@ impl<'a> SnapshotRepository<'a> {
         let books = self.export_table(
             "SELECT id, title, subtitle, description, page_count, pub_date,
              language, format, duration_minutes, work_id, status,
-             rating, created_at, updated_at, deleted_at, deleted_by_device
+             rating, created_at, updated_at, deleted_at, deleted_by_device,
+             publisher, read_count
              FROM books ORDER BY id",
             &[
                 "id",
@@ -48,6 +49,8 @@ impl<'a> SnapshotRepository<'a> {
                 "updated_at",
                 "deleted_at",
                 "deleted_by_device",
+                "publisher",
+                "read_count",
             ],
         )?;
 
@@ -67,9 +70,11 @@ impl<'a> SnapshotRepository<'a> {
             ],
         )?;
 
-        let sessions = self.export_table(
-            "SELECT id, book_id, started_at, finished_at, start_page, end_page,
-             rating, notes, created_at
+        // An unknown start is written as the finish plus `start_unknown: true` (ADR-018), so
+        // builds that require a start can still import the snapshot.
+        let mut sessions = self.export_table(
+            "SELECT id, book_id, COALESCE(started_at, finished_at, created_at), finished_at,
+             start_page, end_page, rating, notes, created_at, started_at IS NULL
              FROM reading_sessions ORDER BY id",
             &[
                 "id",
@@ -81,8 +86,21 @@ impl<'a> SnapshotRepository<'a> {
                 "rating",
                 "notes",
                 "created_at",
+                "start_unknown",
             ],
         )?;
+        for session in &mut sessions {
+            if let Some(obj) = session.as_object_mut() {
+                match obj.get("start_unknown").and_then(|v| v.as_i64()) {
+                    Some(1) => {
+                        obj.insert("start_unknown".into(), serde_json::Value::Bool(true));
+                    }
+                    _ => {
+                        obj.remove("start_unknown");
+                    }
+                }
+            }
+        }
 
         let progress = self.export_table(
             "SELECT id, book_id, session_id, progress_type, value, note,
@@ -185,8 +203,9 @@ impl<'a> SnapshotRepository<'a> {
                 "INSERT OR IGNORE INTO books
                  (id, title, subtitle, description, page_count, pub_date,
                   language, format, duration_minutes, cover_hash, work_id, status,
-                  rating, created_at, updated_at, deleted_at, deleted_by_device)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+                  rating, created_at, updated_at, deleted_at, deleted_by_device,
+                  publisher, read_count)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
                 params![
                     json_str(obj, "id"),
                     json_str(obj, "title"),
@@ -205,6 +224,8 @@ impl<'a> SnapshotRepository<'a> {
                     json_str(obj, "updated_at"),
                     json_str_opt(obj, "deleted_at"),
                     json_str_opt(obj, "deleted_by_device"),
+                    json_str_opt(obj, "publisher"),
+                    json_i64_opt(obj, "read_count"),
                 ],
             )?;
             result.books += 1;
@@ -252,7 +273,9 @@ impl<'a> SnapshotRepository<'a> {
                 params![
                     json_str(obj, "id"),
                     json_str(obj, "book_id"),
-                    json_str(obj, "started_at"),
+                    json_str(obj, "started_at").filter(|_| {
+                        obj.get("start_unknown").and_then(|v| v.as_bool()) != Some(true)
+                    }),
                     json_str_opt(obj, "finished_at"),
                     json_i64_opt(obj, "start_page"),
                     json_i64_opt(obj, "end_page"),

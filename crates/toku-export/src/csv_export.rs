@@ -13,8 +13,19 @@ pub fn export_csv(db: &Database, writer: impl Write) -> Result<(), ExportError> 
     let mut wtr = csv::Writer::from_writer(writer);
 
     wtr.write_record([
-        "title", "authors", "status", "format", "rating", "pages", "pub_date", "shelves", "tags",
+        "title",
+        "authors",
+        "status",
+        "format",
+        "rating",
+        "pages",
+        "pub_date",
+        "shelves",
+        "tags",
         "isbn",
+        "publisher",
+        "read_count",
+        "date_added",
     ])?;
 
     for book in &export.books {
@@ -45,6 +56,9 @@ pub fn export_csv(db: &Database, writer: impl Write) -> Result<(), ExportError> 
             &shelves,
             &tags,
             isbn,
+            book.publisher.as_deref().unwrap_or(""),
+            &book.read_count.map_or(String::new(), |n| n.to_string()),
+            &book.created_at,
         ])?;
     }
 
@@ -100,8 +114,19 @@ mod tests {
         assert_eq!(
             headers,
             &csv::StringRecord::from(vec![
-                "title", "authors", "status", "format", "rating", "pages", "pub_date", "shelves",
-                "tags", "isbn"
+                "title",
+                "authors",
+                "status",
+                "format",
+                "rating",
+                "pages",
+                "pub_date",
+                "shelves",
+                "tags",
+                "isbn",
+                "publisher",
+                "read_count",
+                "date_added"
             ])
         );
     }

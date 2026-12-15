@@ -60,8 +60,9 @@ impl<'a> BookRepository<'a> {
             self.db.conn.execute(
                 "INSERT INTO books (id, title, subtitle, description, page_count, pub_date,
                  language, format, duration_minutes, cover_hash, work_id, status, rating,
-                 created_at, updated_at, search_text)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                 created_at, updated_at, search_text, publisher, read_count)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                         ?17, ?18)",
                 params![
                     book.id.to_string(),
                     book.title,
@@ -79,6 +80,8 @@ impl<'a> BookRepository<'a> {
                     book.created_at.to_rfc3339(),
                     book.updated_at.to_rfc3339(),
                     search_text,
+                    book.publisher,
+                    book.read_count,
                 ],
             )?;
             sync.emit_local_op(
@@ -97,7 +100,7 @@ impl<'a> BookRepository<'a> {
             .query_row(
                 "SELECT id, title, subtitle, description, page_count, pub_date,
                  language, format, duration_minutes, cover_hash, work_id, status,
-                 rating, created_at, updated_at
+                 rating, created_at, updated_at, publisher, read_count
                  FROM books WHERE id = ?1 AND deleted_at IS NULL",
                 params![id.to_string()],
                 |row| Ok(row_to_book(row)),
@@ -110,7 +113,7 @@ impl<'a> BookRepository<'a> {
         let mut stmt = self.db.conn.prepare(
             "SELECT id, title, subtitle, description, page_count, pub_date,
              language, format, duration_minutes, cover_hash, work_id, status,
-             rating, created_at, updated_at
+             rating, created_at, updated_at, publisher, read_count
              FROM books WHERE deleted_at IS NULL ORDER BY title COLLATE NOCASE",
         )?;
 
@@ -139,7 +142,7 @@ impl<'a> BookRepository<'a> {
         let mut sql = String::from(
             "SELECT b.id, b.title, b.subtitle, b.description, b.page_count, b.pub_date,
              b.language, b.format, b.duration_minutes, b.cover_hash, b.work_id, b.status,
-             b.rating, b.created_at, b.updated_at
+             b.rating, b.created_at, b.updated_at, b.publisher, b.read_count
              FROM books_fts f
              JOIN books b ON b.rowid = f.rowid
              WHERE books_fts MATCH ?1 AND b.deleted_at IS NULL",
@@ -219,7 +222,7 @@ impl<'a> BookRepository<'a> {
             .query_row(
                 "SELECT id, title, subtitle, description, page_count, pub_date,
                  language, format, duration_minutes, cover_hash, work_id, status,
-                 rating, created_at, updated_at
+                 rating, created_at, updated_at, publisher, read_count
                  FROM books WHERE id = ?1",
                 params![id.to_string()],
                 |row| Ok(row_to_book(row)),
@@ -460,7 +463,7 @@ impl<'a> BookRepository<'a> {
         let mut stmt = self.db.conn.prepare(
             "SELECT b.id, b.title, b.subtitle, b.description, b.page_count, b.pub_date,
                     b.language, b.format, b.duration_minutes, b.cover_hash, b.work_id,
-                    b.status, b.rating, b.created_at, b.updated_at
+                    b.status, b.rating, b.created_at, b.updated_at, b.publisher, b.read_count
              FROM books b
              JOIN book_series bs ON bs.book_id = b.id
              JOIN series s ON s.id = bs.series_id
@@ -511,7 +514,7 @@ impl<'a> BookRepository<'a> {
         let result = self.db.conn.query_row(
             "SELECT b.id, b.title, b.subtitle, b.description, b.page_count, b.pub_date,
              b.language, b.format, b.duration_minutes, b.cover_hash, b.work_id, b.status,
-             b.rating, b.created_at, b.updated_at
+             b.rating, b.created_at, b.updated_at, b.publisher, b.read_count
              FROM isbns i
              JOIN books b ON b.id = i.book_id
              WHERE i.isbn = ?1 AND b.deleted_at IS NULL",
@@ -532,7 +535,7 @@ impl<'a> BookRepository<'a> {
         let result = self.db.conn.query_row(
             "SELECT id, title, subtitle, description, page_count, pub_date,
              language, format, duration_minutes, cover_hash, work_id, status,
-             rating, created_at, updated_at
+             rating, created_at, updated_at, publisher, read_count
              FROM books WHERE title = ?1 COLLATE NOCASE AND deleted_at IS NULL",
             params![title],
             |row| Ok(row_to_book(row)),
@@ -598,7 +601,7 @@ impl<'a> BookRepository<'a> {
                 params![
                     session.id.to_string(),
                     session.book_id.to_string(),
-                    session.started_at.to_rfc3339(),
+                    session.started_at.map(|d| d.to_rfc3339()),
                     session.finished_at.map(|d| d.to_rfc3339()),
                     session.start_page,
                     session.end_page,
@@ -911,7 +914,7 @@ impl<'a> BookRepository<'a> {
                 let mut stmt = self.db.conn.prepare(
                     "SELECT b.id, b.title, b.subtitle, b.description, b.page_count, b.pub_date,
                      b.language, b.format, b.duration_minutes, b.cover_hash, b.work_id, b.status,
-                     b.rating, b.created_at, b.updated_at
+                     b.rating, b.created_at, b.updated_at, b.publisher, b.read_count
                      FROM books b
                      JOIN book_shelves bs ON bs.book_id = b.id
                      JOIN shelves s ON s.id = bs.shelf_id
@@ -1022,7 +1025,7 @@ impl<'a> BookRepository<'a> {
         let sql = format!(
             "SELECT b.id, b.title, b.subtitle, b.description, b.page_count, b.pub_date,
              b.language, b.format, b.duration_minutes, b.cover_hash, b.work_id, b.status,
-             b.rating, b.created_at, b.updated_at
+             b.rating, b.created_at, b.updated_at, b.publisher, b.read_count
              FROM books b WHERE b.deleted_at IS NULL AND ({where_clause})
              ORDER BY b.title COLLATE NOCASE"
         );
@@ -1294,7 +1297,7 @@ impl<'a> BookRepository<'a> {
         let mut stmt = self.db.conn.prepare(
             "SELECT b.id, b.title, b.subtitle, b.description, b.page_count, b.pub_date,
              b.language, b.format, b.duration_minutes, b.cover_hash, b.work_id, b.status,
-             b.rating, b.created_at, b.updated_at
+             b.rating, b.created_at, b.updated_at, b.publisher, b.read_count
              FROM books b
              JOIN book_tags bt ON bt.book_id = b.id
              JOIN tags t ON t.id = bt.tag_id
@@ -1469,7 +1472,7 @@ impl<'a> BookRepository<'a> {
         let mut stmt = self.db.conn.prepare(
             "SELECT id, title, subtitle, description, page_count, pub_date,
              language, format, duration_minutes, cover_hash, work_id, status,
-             rating, created_at, updated_at
+             rating, created_at, updated_at, publisher, read_count
              FROM books WHERE status = 'reading' AND deleted_at IS NULL
              ORDER BY updated_at DESC",
         )?;
@@ -1770,7 +1773,7 @@ impl<'a> BookRepository<'a> {
         let mut stmt = self.db.conn.prepare(
             "SELECT DISTINCT b.id, b.title, b.subtitle, b.description, b.page_count,
                     b.pub_date, b.language, b.format, b.duration_minutes, b.cover_hash,
-                    b.work_id, b.status, b.rating, b.created_at, b.updated_at
+                    b.work_id, b.status, b.rating, b.created_at, b.updated_at, b.publisher, b.read_count
              FROM books b
              JOIN book_authors ba ON ba.book_id = b.id
              JOIN authors a ON a.id = ba.author_id
@@ -1962,7 +1965,7 @@ impl<'a> BookRepository<'a> {
         let mut stmt = self.db.conn.prepare(
             "SELECT id, title, subtitle, description, page_count, pub_date,
                     language, format, duration_minutes, cover_hash, work_id,
-                    status, rating, created_at, updated_at
+                    status, rating, created_at, updated_at, publisher, read_count
              FROM books WHERE work_id = ?1 AND deleted_at IS NULL",
         )?;
         let books = stmt
@@ -1983,7 +1986,7 @@ impl<'a> BookRepository<'a> {
             let mut stmt = self.db.conn.prepare(
                 "SELECT id, title, subtitle, description, page_count, pub_date,
                         language, format, duration_minutes, cover_hash, work_id,
-                        status, rating, created_at, updated_at
+                        status, rating, created_at, updated_at, publisher, read_count
                  FROM books WHERE work_id IS NULL AND deleted_at IS NULL",
             )?;
             let books: Vec<Book> = stmt
@@ -2204,8 +2207,12 @@ impl<'a> BookRepository<'a> {
 ///
 /// Exposed so importers (which insert books via raw SQL to also persist source
 /// IDs) can emit the exact same Book Create op as [`BookRepository::create_book`].
+///
+/// `publisher` and `read_count` are sent only when set: a key in a create is recorded as a
+/// field write (with provenance), and a fill-only re-import (#293) treats a recorded write,
+/// even an empty one, as the reader's.
 pub fn book_op_fields(book: &Book) -> serde_json::Value {
-    serde_json::json!({
+    let mut fields = serde_json::json!({
         "title": book.title,
         "subtitle": book.subtitle,
         "description": book.description,
@@ -2217,7 +2224,14 @@ pub fn book_op_fields(book: &Book) -> serde_json::Value {
         "status": book.status.as_str(),
         "rating": book.rating,
         "created_at": book.created_at.to_rfc3339(),
-    })
+    });
+    if let Some(publisher) = &book.publisher {
+        fields["publisher"] = serde_json::json!(publisher);
+    }
+    if let Some(read_count) = book.read_count {
+        fields["read_count"] = serde_json::json!(read_count);
+    }
+    fields
 }
 
 /// Builds the sync-op field payload for a reading-session Create op.
@@ -2225,17 +2239,37 @@ pub fn book_op_fields(book: &Book) -> serde_json::Value {
 /// Mirrors the schema consumed by [`crate::merge`] (`merge_session`). Exposed so
 /// the first-opt-in backfill (#199) can synthesize the exact same Session Create
 /// op as [`BookRepository::create_reading_session`].
+///
+/// A session whose start isn't known (ADR-018) carries the finish instant as `started_at`
+/// plus `start_unknown: true`: builds that know the flag store no start, and builds that
+/// predate it (which require a start) keep a one-day read instead of rejecting the op.
 pub fn session_op_fields(session: &ReadingSession) -> serde_json::Value {
-    serde_json::json!({
+    let (started_at, start_unknown) = wire_start(session);
+    let mut fields = serde_json::json!({
         "book_id": session.book_id.to_string(),
-        "started_at": session.started_at.to_rfc3339(),
+        "started_at": started_at,
         "finished_at": session.finished_at.map(|d| d.to_rfc3339()),
         "start_page": session.start_page,
         "end_page": session.end_page,
         "rating": session.rating,
         "notes": session.notes,
         "created_at": session.created_at.to_rfc3339(),
-    })
+    });
+    if start_unknown {
+        fields["start_unknown"] = serde_json::Value::Bool(true);
+    }
+    fields
+}
+
+/// The `started_at` a session carries on the wire and in backups, and whether it stands in
+/// for an unknown start (ADR-018). A session with neither a start nor a finish can't be
+/// encoded compatibly, so it falls back to its creation time.
+pub fn wire_start(session: &ReadingSession) -> (String, bool) {
+    match (session.started_at, session.finished_at) {
+        (Some(start), _) => (start.to_rfc3339(), false),
+        (None, Some(fin)) => (fin.to_rfc3339(), true),
+        (None, None) => (session.created_at.to_rfc3339(), true),
+    }
 }
 
 /// Builds the sync-op field payload for a reading-progress Create op.
@@ -2417,6 +2451,8 @@ pub(crate) fn row_to_book(row: &rusqlite::Row<'_>) -> Result<Book, String> {
             .parse()
             .map_err(|e: toku_core::TokuError| e.to_string())?,
         rating: row.get(12).map_err(|e| e.to_string())?,
+        publisher: row.get(15).map_err(|e| e.to_string())?,
+        read_count: row.get(16).map_err(|e| e.to_string())?,
         created_at: chrono::DateTime::parse_from_rfc3339(&created_str)
             .map_err(|e| e.to_string())?
             .with_timezone(&chrono::Utc),
@@ -2458,16 +2494,19 @@ pub(crate) fn row_to_reading_progress(row: &rusqlite::Row<'_>) -> Result<Reading
 pub(crate) fn row_to_reading_session(row: &rusqlite::Row<'_>) -> Result<ReadingSession, String> {
     let id_str: String = row.get(0).map_err(|e| e.to_string())?;
     let book_id_str: String = row.get(1).map_err(|e| e.to_string())?;
-    let started_str: String = row.get(2).map_err(|e| e.to_string())?;
+    let started_str: Option<String> = row.get(2).map_err(|e| e.to_string())?;
     let finished_str: Option<String> = row.get(3).map_err(|e| e.to_string())?;
     let created_str: String = row.get(8).map_err(|e| e.to_string())?;
 
     Ok(ReadingSession {
         id: Uuid::parse_str(&id_str).map_err(|e| e.to_string())?,
         book_id: Uuid::parse_str(&book_id_str).map_err(|e| e.to_string())?,
-        started_at: chrono::DateTime::parse_from_rfc3339(&started_str)
-            .map_err(|e| e.to_string())?
-            .with_timezone(&chrono::Utc),
+        started_at: started_str
+            .map(|s| {
+                chrono::DateTime::parse_from_rfc3339(&s).map(|d| d.with_timezone(&chrono::Utc))
+            })
+            .transpose()
+            .map_err(|e| e.to_string())?,
         finished_at: finished_str
             .map(|s| {
                 chrono::DateTime::parse_from_rfc3339(&s).map(|d| d.with_timezone(&chrono::Utc))

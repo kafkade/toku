@@ -170,6 +170,10 @@ public struct GoodreadsImportView: View {
             Text(finishedTitle(report))
                 .font(.title2.weight(.semibold))
                 .accessibilityIdentifier("import.finished")
+            if report.updated > 0 {
+                Text("\(report.updated) already in your library got missing details.")
+                    .foregroundStyle(Color.readableSecondary)
+            }
             if report.skipped > 0 {
                 Text("\(report.skipped) already in your library were left unchanged.")
                     .foregroundStyle(Color.readableSecondary)
@@ -258,6 +262,13 @@ struct ImportPreviewCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 countRow("New books", report.imported, systemImage: "plus.circle")
                     .accessibilityIdentifier("import.preview.new")
+                if report.updated > 0 {
+                    // Fill-only: read dates and other details these books don't have yet;
+                    // nothing they have is changed.
+                    countRow("Already in your library, getting missing details", report.updated,
+                             systemImage: "arrow.down.circle")
+                        .accessibilityIdentifier("import.preview.updated")
+                }
                 countRow("Already in your library (left unchanged)", report.skipped,
                          systemImage: "checkmark.circle")
                     .accessibilityIdentifier("import.preview.skipped")

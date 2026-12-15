@@ -21,6 +21,13 @@ pub struct Book {
     pub work_id: Option<Uuid>,
     pub status: ReadingStatus,
     pub rating: Option<i32>,
+    /// Publisher of this edition (for example from a Goodreads import).
+    #[serde(default)]
+    pub publisher: Option<String>,
+    /// How many times the reader has read the book, as recorded by another app (Goodreads'
+    /// Read Count). At least 1 when set; dated reads are the reading sessions.
+    #[serde(default)]
+    pub read_count: Option<i32>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -42,6 +49,8 @@ impl Book {
             work_id: None,
             status: ReadingStatus::WantToRead,
             rating: None,
+            publisher: None,
+            read_count: None,
             created_at: now,
             updated_at: now,
         }
@@ -90,7 +99,8 @@ impl std::str::FromStr for BookFormat {
 pub struct ReadingSession {
     pub id: Uuid,
     pub book_id: Uuid,
-    pub started_at: DateTime<Utc>,
+    /// When the reading started; `None` when it isn't known (an imported finish date, ADR-018).
+    pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
     pub start_page: Option<i32>,
     pub end_page: Option<i32>,
@@ -105,7 +115,7 @@ impl ReadingSession {
         Self {
             id: Uuid::now_v7(),
             book_id,
-            started_at: now,
+            started_at: Some(now),
             finished_at: None,
             start_page: None,
             end_page: None,

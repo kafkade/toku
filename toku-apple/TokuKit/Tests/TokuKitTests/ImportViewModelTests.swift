@@ -58,7 +58,7 @@ final class ImportViewModelTests: XCTestCase {
         XCTAssertTrue(preview.dryRun)
         XCTAssertEqual(preview.imported, 8)
         XCTAssertTrue(preview.hasChanges)
-        XCTAssertFalse(preview.warnings.isEmpty, "fixture has read dates and reviews")
+        XCTAssertFalse(preview.warnings.isEmpty, "the fixture has an unreadable Date Added")
         XCTAssertEqual(try ffi.listBooks().count, 0, "preview must not write")
         XCTAssertEqual(refreshes, 0)
 

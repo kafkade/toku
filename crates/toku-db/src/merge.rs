@@ -50,13 +50,19 @@ pub(crate) const BOOK_FIELDS: &[&str] = &[
     "work_id",
     "status",
     "rating",
+    "publisher",
+    "read_count",
+    // Only in updates: a fill-only Goodreads re-import sets the date added of a book it created
+    // (#293). Creates carry `created_at` as the row's own column, not as a field write.
+    "created_at",
 ];
 
 /// Book fields stored as integers (typed when a value is written back from text).
 /// Book fields that feed `search_text`.
 const SEARCHABLE_FIELDS: &[&str] = &["title", "subtitle", "description"];
 
-pub(crate) const BOOK_INTEGER_FIELDS: &[&str] = &["page_count", "duration_minutes", "rating"];
+pub(crate) const BOOK_INTEGER_FIELDS: &[&str] =
+    &["page_count", "duration_minutes", "rating", "read_count"];
 
 /// Session fields that later ops can change.
 const SESSION_FIELDS: &[&str] = &["finished_at", "rating", "notes"];
@@ -162,8 +168,8 @@ impl<'a> MergeEngine<'a> {
         self.db.conn.execute(
             "INSERT INTO books (id, title, subtitle, description, page_count, pub_date,
              language, format, duration_minutes, cover_hash, work_id, status, rating,
-             created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+             created_at, updated_at, publisher, read_count)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             params![
                 book_id,
                 text("title").unwrap_or("Untitled"),
@@ -180,9 +186,11 @@ impl<'a> MergeEngine<'a> {
                 int("rating"),
                 created_at,
                 op.created_at.to_rfc3339(),
+                text("publisher"),
+                int("read_count").filter(|n| *n >= 1),
             ],
         )?;
-        for field in BOOK_FIELDS {
+        for field in BOOK_FIELDS.iter().filter(|f| **f != "created_at") {
             if let Some(value) = obj.get(*field) {
                 self.add_revision(&book_id, field, op, value_to_sql(value), &[])?;
                 self.upsert_provenance(&book_id, field, &op.hlc.to_canonical())?;
@@ -224,6 +232,10 @@ impl<'a> MergeEngine<'a> {
         for (field, value) in obj {
             let field = field.as_str();
             if !BOOK_FIELDS.contains(&field) {
+                continue;
+            }
+            // A create's `created_at` is the row's own column, not a field write.
+            if field == "created_at" && op.op_type == OpType::Create {
                 continue;
             }
             let field_bases: Vec<String> = bases
@@ -520,6 +532,12 @@ impl<'a> MergeEngine<'a> {
             .get("started_at")
             .and_then(|v| v.as_str())
             .ok_or_else(|| DbError::InvalidOperation("session missing started_at".to_string()))?;
+        // An unknown start travels as the finish instant plus this flag (ADR-018).
+        let start_unknown = obj
+            .get("start_unknown")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let started_at = (!start_unknown).then_some(started_at);
         let created_at = obj
             .get("created_at")
             .and_then(|v| v.as_str())
@@ -1527,6 +1545,118 @@ mod tests {
             )
             .unwrap();
         assert_eq!(title, "Dune");
+    }
+
+    /// The ops a lossless Goodreads import emits (#293, ADR-018) apply here, and also satisfy what
+    /// the previous build requires: it skips book fields outside its whitelist, and it rejects a
+    /// session create without a string `started_at` (which would retry on every sync).
+    #[test]
+    fn previous_build_applies_new_ops() {
+        const PREVIOUS_BOOK_FIELDS: &[&str] = &[
+            "title",
+            "subtitle",
+            "description",
+            "page_count",
+            "pub_date",
+            "language",
+            "format",
+            "duration_minutes",
+            "cover_hash",
+            "work_id",
+            "status",
+            "rating",
+        ];
+        let db = setup_db();
+        let engine = MergeEngine::new(&db);
+        let dev_a = Uuid::now_v7();
+        let mut clock = make_clock(&dev_a);
+
+        let mut book = toku_core::Book::new("Dune");
+        book.publisher = Some("Ace".to_string());
+        book.read_count = Some(2);
+        let create = crate::repo::book_op_fields(&book);
+        assert!(
+            create["title"].is_string(),
+            "the previous build needs the known fields"
+        );
+        let op = SyncOp::new(
+            dev_a,
+            clock.now(),
+            EntityType::Book,
+            book.id,
+            OpType::Create,
+            Some(create),
+        );
+        assert!(engine.apply_op(&op).unwrap().was_applied());
+
+        let update = serde_json::json!({
+            "publisher": "Ace Books",
+            "read_count": 3,
+            "created_at": "2022-06-15T12:00:00+00:00",
+        });
+        let unknown_to_previous: Vec<&str> = update
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .filter(|k| !PREVIOUS_BOOK_FIELDS.contains(k))
+            .collect();
+        assert_eq!(
+            unknown_to_previous,
+            ["created_at", "publisher", "read_count"]
+        );
+        let op = make_book_update(dev_a, clock.now(), book.id, update);
+        assert!(engine.apply_op(&op).unwrap().was_applied());
+        let (publisher, read_count, created_at): (String, i64, String) = db
+            .conn
+            .query_row(
+                "SELECT publisher, read_count, created_at FROM books WHERE id = ?1",
+                params![book.id.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((publisher.as_str(), read_count), ("Ace Books", 3));
+        assert_eq!(created_at, "2022-06-15T12:00:00+00:00");
+
+        let finished = chrono::DateTime::parse_from_rfc3339("2024-03-15T12:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let mut session = toku_core::ReadingSession::new(book.id);
+        session.started_at = None;
+        session.finished_at = Some(finished);
+        session.created_at = finished;
+        let fields = crate::repo::session_op_fields(&session);
+        assert_eq!(
+            fields["started_at"].as_str(),
+            Some(finished.to_rfc3339().as_str())
+        );
+        assert_eq!(fields["start_unknown"], serde_json::Value::Bool(true));
+        let op = SyncOp::new(
+            dev_a,
+            clock.now(),
+            EntityType::Session,
+            session.id,
+            OpType::Create,
+            Some(fields),
+        );
+        assert!(engine.apply_op(&op).unwrap().was_applied());
+        let (started, fin): (Option<String>, String) = db
+            .conn
+            .query_row(
+                "SELECT started_at, finished_at FROM reading_sessions WHERE id = ?1",
+                params![session.id.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            started, None,
+            "this build stores the unknown start as unknown"
+        );
+        assert_eq!(fin, finished.to_rfc3339());
+
+        // A session whose start is known carries no flag.
+        let known = crate::repo::session_op_fields(&toku_core::ReadingSession::new(book.id));
+        assert!(known.get("start_unknown").is_none());
     }
 
     /// Devices no longer send `cover_hash` (ADR-017 D-08), but an op from an older device that

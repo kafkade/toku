@@ -11,6 +11,7 @@ mod library_check;
 mod library_io;
 mod library_query;
 mod merge;
+mod notes_reviews;
 pub mod reading;
 mod repo;
 mod snapshot;
@@ -40,6 +41,7 @@ pub use library_query::{
     ShelfSummary, book_detail, fts_expression, list_shelves_with_counts, now_reading, query_books,
 };
 pub use merge::MergeEngine;
+pub use notes_reviews::{book_has_review, insert_note, insert_review, note_exists};
 mod sync_state;
 pub use reading::{FinishInput, ReadingTracker, available_transitions};
 pub use repo::{

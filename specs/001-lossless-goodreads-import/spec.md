@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-13
 
-**Status**: Accepted 2026-12-14 (decisions D1 to D10 recorded below).
+**Status**: Accepted 2026-12-14 (decisions D1 to D10 recorded below). Implemented 2026-12-15 (merged in #331); the owner check on a real export (T044) is pending.
 
 **Input**: User description: "Spec issue #293 "Lossless Goodreads import": import Date Read, Date Added, My Review, Private Notes, Read Count, and Publisher from the Goodreads CSV, emit sync ops for everything written, and remove the matching "isn't imported yet" preview warnings from #272. Trace to R-03, R-08, R-10, R-11, R-12 and R-13 (plus N-02 and N-03), ADR-005 and ADR-012; related #272 and #286. Current behavior: crates/toku-import/src/goodreads.rs reads these columns but drops them. It creates no reading sessions. books has no publisher column anywhere in core, db, or export. reading_sessions.started_at is NOT NULL. Re-import skips books whose goodreads_id exists. Keep preview identical to a rolled-back import, re-import idempotent, and user edits never overwritten. List these as decisions with a recommendation: (D1) backfill on re-import for already-imported books; (D2) unknown start date; (D3) Read Count > 1; (D4) Date Added storage; (D5) publisher field and sync/version safety; (D6) review HTML and the Spoiler column; (D7) where Private Notes go; (D8) date-only timezone handling; (D9) whether the app shows the new fields; (D10) whether this is in the Alpha milestone."
 

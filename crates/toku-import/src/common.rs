@@ -65,10 +65,12 @@ pub struct ImportReport {
     pub total_rows: usize,
     pub imported: usize,
     pub skipped: usize,
-    /// Skipped rows recognized by ISBN as a book already in the library that had no Goodreads
-    /// id: the import records the row's id on that book (and changes nothing else), so later
-    /// imports recognize it by id. Part of `skipped`.
+    /// Rows recognized by ISBN as a book already in the library that had no Goodreads id: the
+    /// import records the row's id on that book, so later imports recognize it by id. Counted in
+    /// `skipped`, or in `updated` when the row also filled in details the book was missing.
     pub linked: usize,
+    /// Rows for books already in the library that gained details they were missing (a
+    /// Goodreads re-import fills in read dates and the like without changing existing values).
     pub updated: usize,
     pub errors: usize,
     pub error_details: Vec<String>,
@@ -77,7 +79,7 @@ pub struct ImportReport {
     pub imported_samples: Vec<RowSummary>,
     /// Bounded sample of skipped (duplicate) books (capped at 20).
     pub skipped_samples: Vec<RowSummary>,
-    /// Bounded sample of books updated with new tags (capped at 20).
+    /// Bounded sample of updated books (capped at 20).
     pub updated_samples: Vec<RowSummary>,
     /// Counts of imported books by reading status.
     pub status_counts: HashMap<String, usize>,
@@ -86,6 +88,30 @@ pub struct ImportReport {
 }
 
 impl ImportReport {
+    /// Count a row for a book already in the library: updated when it gained something,
+    /// skipped otherwise.
+    pub(crate) fn matched(
+        &mut self,
+        gained: bool,
+        title: &str,
+        author: &str,
+        status: &str,
+    ) -> RowOutcome {
+        if !gained {
+            self.skip(title, author, status);
+            return RowOutcome::Skipped;
+        }
+        self.updated += 1;
+        if self.updated_samples.len() < MAX_REPORT_SAMPLES {
+            self.updated_samples.push(RowSummary {
+                title: title.to_string(),
+                author: author.to_string(),
+                status: status.to_string(),
+            });
+        }
+        RowOutcome::Updated
+    }
+
     /// Count a row for a book already in the library (and sample it).
     pub(crate) fn skip(&mut self, title: &str, author: &str, status: &str) {
         self.skipped += 1;
@@ -106,7 +132,7 @@ impl std::fmt::Display for ImportReport {
         writeln!(f, "  Imported:    {}", self.imported)?;
         writeln!(
             f,
-            "  Updated:     {} (tags added to existing books)",
+            "  Updated:     {} (missing details added to books already in the library)",
             self.updated
         )?;
         writeln!(f, "  Skipped:     {} (already in library)", self.skipped)?;
@@ -185,4 +211,46 @@ pub fn set_provenance(
         params![book_id.to_string(), field, source, Utc::now().to_rfc3339()],
     )?;
     Ok(())
+}
+
+/// A stable id for a row an import adds to a book (a read, review, or note), derived from the
+/// book's id, the kind of row, and an optional discriminator such as a date (research R4 in
+/// `specs/001-lossless-goodreads-import`). A re-import computes the same id, so it recognizes
+/// the row even after the reader edits or deletes it. Version-8 (custom) UUID over SHA-256.
+pub fn goodreads_child_id(book_id: &Uuid, kind: &str, discriminator: Option<&str>) -> Uuid {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"toku-goodreads:");
+    hasher.update(book_id.as_bytes());
+    hasher.update(b":");
+    hasher.update(kind.as_bytes());
+    if let Some(d) = discriminator {
+        hasher.update(b":");
+        hasher.update(d.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    uuid::Builder::from_custom_bytes(bytes).into_uuid()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn goodreads_child_ids_are_stable_and_distinct() {
+        let book = Uuid::now_v7();
+        let other = Uuid::now_v7();
+        let read = goodreads_child_id(&book, "read", Some("2024-03-15"));
+        assert_eq!(read, goodreads_child_id(&book, "read", Some("2024-03-15")));
+        assert_ne!(read, goodreads_child_id(&book, "read", Some("2024-03-16")));
+        assert_ne!(read, goodreads_child_id(&other, "read", Some("2024-03-15")));
+        assert_ne!(
+            goodreads_child_id(&book, "note", None),
+            goodreads_child_id(&book, "review", None)
+        );
+        assert_eq!(read.get_version_num(), 8);
+        assert_eq!(read.get_variant(), uuid::Variant::RFC4122);
+    }
 }

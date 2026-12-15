@@ -21,10 +21,14 @@ public struct StatCard: View {
                 .font(.title2)
                 .foregroundStyle(.tint)
                 .accessibilityHidden(true)
+            // A number is one word: it never breaks across lines (the card is full width at
+            // accessibility sizes, so it fits without shrinking).
             Text(value)
                 .font(.title3)
                 .fontWeight(.bold)
                 .monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(1)
                 .accessibilityLabel(spokenValue ?? value)
             Text(title)
                 .font(.subheadline)

@@ -65,7 +65,7 @@ impl<'a> LibraryIo<'a> {
                 "SELECT id, title, subtitle, description, page_count, pub_date, language,
                         format, duration_minutes, cover_hash, work_id, status, rating,
                         goodreads_id, calibre_id, created_at, updated_at,
-                        deleted_at, deleted_by_device
+                        deleted_at, deleted_by_device, publisher, read_count
                  FROM books ORDER BY id",
                 row_to_book,
             )?,
@@ -187,16 +187,25 @@ impl<'a> LibraryIo<'a> {
                         rating, notes, created_at
                  FROM reading_sessions ORDER BY id",
                 |r| {
+                    let started_at: Option<String> = r.get(2)?;
+                    let finished_at: Option<String> = r.get(3)?;
+                    let created_at: String = r.get(8)?;
+                    // An unknown start is written as the finish (ADR-018) so builds that
+                    // require a start can still restore the backup.
+                    let start_unknown = started_at.is_none();
                     Ok(ReadingSessionRow {
                         id: r.get(0)?,
                         book_id: r.get(1)?,
-                        started_at: r.get(2)?,
-                        finished_at: r.get(3)?,
+                        started_at: started_at
+                            .or_else(|| finished_at.clone())
+                            .unwrap_or_else(|| created_at.clone()),
+                        start_unknown,
+                        finished_at,
                         start_page: r.get(4)?,
                         end_page: r.get(5)?,
                         rating: r.get(6)?,
                         notes: r.get(7)?,
-                        created_at: r.get(8)?,
+                        created_at,
                     })
                 },
             )?,
@@ -513,7 +522,7 @@ impl<'a> LibraryIo<'a> {
                 params![
                     s.id,
                     book_id,
-                    s.started_at,
+                    (!s.start_unknown).then_some(&s.started_at),
                     s.finished_at,
                     s.start_page,
                     s.end_page,
@@ -664,9 +673,9 @@ fn insert_book(tx: &rusqlite::Transaction<'_>, b: &BookRow) -> Result<(), DbErro
             (id, title, subtitle, description, page_count, pub_date, language,
              format, duration_minutes, cover_hash, work_id, status, rating,
              goodreads_id, calibre_id, created_at, updated_at,
-             deleted_at, deleted_by_device, search_text)
+             deleted_at, deleted_by_device, search_text, publisher, read_count)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
-                 ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+                 ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
         params![
             b.id,
             b.title,
@@ -687,7 +696,9 @@ fn insert_book(tx: &rusqlite::Transaction<'_>, b: &BookRow) -> Result<(), DbErro
             b.updated_at,
             b.deleted_at,
             b.deleted_by_device,
-            b.title
+            b.title,
+            b.publisher,
+            b.read_count
         ],
     )?;
     Ok(())
@@ -836,6 +847,18 @@ fn apply_book_field(
         "rating" => tx.execute(
             "UPDATE books SET rating = ?1 WHERE id = ?2",
             params![b.rating, local_id],
+        )?,
+        "publisher" => tx.execute(
+            "UPDATE books SET publisher = ?1 WHERE id = ?2",
+            params![b.publisher, local_id],
+        )?,
+        "read_count" => tx.execute(
+            "UPDATE books SET read_count = ?1 WHERE id = ?2",
+            params![b.read_count, local_id],
+        )?,
+        "created_at" => tx.execute(
+            "UPDATE books SET created_at = ?1 WHERE id = ?2",
+            params![b.created_at, local_id],
         )?,
         // Unknown/unmapped provenance field: nothing to update on the row.
         _ => 0,
@@ -1246,6 +1269,8 @@ fn row_to_book(r: &Row<'_>) -> rusqlite::Result<BookRow> {
         updated_at: r.get(16)?,
         deleted_at: r.get(17)?,
         deleted_by_device: r.get(18)?,
+        publisher: r.get(19)?,
+        read_count: r.get(20)?,
     })
 }
 

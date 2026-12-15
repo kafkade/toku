@@ -547,7 +547,8 @@ pub struct BookTag {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SessionEntry {
     pub id: String,
-    pub started_at: String,
+    /// `None` when the start isn't known (an imported finish date, ADR-018).
+    pub started_at: Option<String>,
     pub finished_at: Option<String>,
     pub rating: Option<i32>,
     pub notes: Option<String>,
@@ -694,7 +695,7 @@ pub fn book_detail(db: &Database, id: &Uuid) -> Result<BookDetail, DbError> {
             .filter_map(Result::ok)
             .map(|s| SessionEntry {
                 id: s.id.to_string(),
-                started_at: s.started_at.to_rfc3339(),
+                started_at: s.started_at.map(|d| d.to_rfc3339()),
                 finished_at: s.finished_at.map(|f| f.to_rfc3339()),
                 rating: s.rating,
                 notes: s.notes,
@@ -951,6 +952,37 @@ mod tests {
         assert_eq!(
             sorted(BookSort::Title, false),
             sorted(BookSort::Title, false)
+        );
+    }
+
+    /// Date Added follows the date a book was added, including one an import carried over
+    /// from Goodreads (#293), not the order rows were written.
+    #[test]
+    fn date_added_sort_follows_imported_dates() {
+        let db = Database::open_in_memory().unwrap();
+        let repo = crate::BookRepository::new(&db);
+        for (title, added) in [
+            ("Added in 2024", "2024-02-20T12:00:00Z"),
+            ("Added in 2022", "2022-06-15T12:00:00Z"),
+            ("Added in 2023", "2023-01-10T12:00:00Z"),
+        ] {
+            let mut book = toku_core::Book::new(title);
+            book.created_at = chrono::DateTime::parse_from_rfc3339(added)
+                .unwrap()
+                .with_timezone(&chrono::Utc);
+            repo.create_book(&book).unwrap();
+        }
+        let page = query_books(
+            &db,
+            &q(|q| {
+                q.sort = BookSort::DateAdded;
+                q.descending = true;
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            titles(&page),
+            ["Added in 2024", "Added in 2023", "Added in 2022"]
         );
     }
 

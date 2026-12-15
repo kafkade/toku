@@ -337,15 +337,21 @@ The app uses `GoodreadsImportView` (TokuKitUI) driven by `ImportViewModel` (Toku
 1. **Choose** a CSV (file picker, or drop it on the Mac window). The file is copied
    into a private staging folder right away, with a coordinated read (iCloud Drive
    files download first), so no sandbox access has to outlive the picker.
-2. **Preview** — a full import that is rolled back, so the counts, warnings (data
-   that isn't imported yet, such as read dates), and unimportable rows match exactly
-   what the import will do.
-3. **Import** — commits the same work. Books already in the library are skipped
-   untouched, so re-importing never overwrites edits: by Goodreads `Book Id`, or by ISBN
-   for a book added by scan, ISBN, search, or hand. Such a book gets the row's Goodreads id
-   (if it has none) so later imports recognize it by id; that is the only change, and a file
-   with nothing else to do can still be imported ("Finish Import"). A row whose ISBNs point
-   to two different books can't be imported (listed with the reason).
+2. **Preview** — a full import that is rolled back, so the counts, warnings (values that
+   can't be read, such as a malformed date), and unimportable rows match exactly what the
+   import will do.
+3. **Import** — commits the same work. Every column is kept (#293): Date Read becomes a
+   finished reading on that day with no start date, Date Added becomes the book's date added,
+   and the publisher, read count, review (as plain text), and private notes are stored; the
+   Spoiler flag isn't. Books already in the library are recognized by Goodreads `Book Id`, or
+   by ISBN for a book added by scan, ISBN, search, or hand (such a book gets the row's
+   Goodreads id so later imports recognize it by id). They only gain what they're missing —
+   a read on a day they have none, an empty publisher, a review or note they never had — and
+   nothing they have is changed, including what the reader edited or deleted; the preview
+   counts them as "getting missing details". Importing the same file again changes nothing.
+   A file whose only change is recording Goodreads ids can still be imported ("Finish
+   Import"). A row whose ISBNs point to two different books can't be imported (listed with
+   the reason).
 
 Preview and import show progress and can be cancelled; a cancelled import writes
 nothing. App state (not the view) refreshes the library once after an import.

@@ -92,6 +92,66 @@ final class ImportUITests: TokuUITestCase {
         try waitFor(element("book.A New Arrival"))
     }
 
+    /// A Goodreads read date becomes a finished reading with no start (#293, ADR-018): the
+    /// book's history shows only its finish day.
+    @MainActor
+    func testImportedReadShowsWithoutStartDate() throws {
+        let csv = """
+            Book Id,Title,Author,ISBN,ISBN13,My Rating,Date Read,Exclusive Shelf
+            600,Imported History,Some Author,,,4,2024/03/15,read
+
+            """
+        launch(csv: Data(csv.utf8), fixture: nil)
+        try openLibrary()
+        let start = inWindow("library.firstRun.import")
+        try waitForHittable(start)
+        open(start)
+        try choose()
+        try waitFor(preview("import.preview.new", 1))
+        try commit()
+        try waitFor(allInWindow("import.finished").matching(showing("Imported 1 book")).firstMatch)
+        open(inWindow("import.done"))
+
+        try openLibrary()
+        let book = element("book.Imported History")
+        try waitFor(book)
+        open(book)
+        #if os(macOS)
+        if !element("detail.title").waitForExistence(timeout: 5) { open(book) }
+        #endif
+        try waitFor(
+            app.descendants(matching: .any).matching(identifier: "history.session").matching(
+                NSPredicate(
+                    format: "label CONTAINS %@ OR value CONTAINS %@", "Read – Mar 15, 2024",
+                    "Read – Mar 15, 2024")
+            ).firstMatch)
+    }
+
+    /// A re-import fills in what a book in the library is missing (#293): the preview counts it
+    /// separately from new and unchanged books. One file does both here: its second row is the
+    /// same Goodreads book, now with a read date.
+    @MainActor
+    func testGoodreadsPreviewShowsUpdatedBooks() throws {
+        let csv = """
+            Book Id,Title,Author,ISBN,ISBN13,My Rating,Date Read,Exclusive Shelf
+            700,Filled In Later,Some Author,,,4,,read
+            700,Filled In Later,Some Author,,,4,2024/03/15,read
+
+            """
+        launch(csv: Data(csv.utf8), fixture: nil)
+        try openLibrary()
+        let start = inWindow("library.firstRun.import")
+        try waitForHittable(start)
+        open(start)
+        try choose()
+        try waitFor(preview("import.preview.new", 1))
+        try waitFor(preview("import.preview.updated", 1))
+        try waitFor(preview("import.preview.skipped", 0))
+        try commit()
+        try waitFor(
+            allInWindow("import.finished").matching(showing("Imported 1 book")).firstMatch)
+    }
+
     // MARK: - Helpers
 
     /// The import screen from anywhere: More (iPhone) or the sidebar (Mac).

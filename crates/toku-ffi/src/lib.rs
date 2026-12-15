@@ -2754,6 +2754,34 @@ mod tests {
         unsafe { toku_close(db) };
     }
 
+    /// A read imported without a start date (Goodreads' Date Read, ADR-018) reaches the app with
+    /// `started_at: null` and its finish date.
+    #[test]
+    fn book_detail_session_without_start_has_null_started_at() {
+        let db = open_memory_db();
+        let id = add_test_book(db, "Imported", None);
+        with_test_db(db, |d| {
+            d.conn
+                .execute(
+                    "INSERT INTO reading_sessions (id, book_id, started_at, finished_at, created_at)
+                     VALUES ('01972123-abcd-7000-8000-0000000000a1', ?1, NULL, '2024-03-15T12:00:00+00:00',
+                             '2024-03-15T12:00:00+00:00')",
+                    [&id],
+                )
+                .unwrap();
+        });
+        let id_c = CString::new(id).unwrap();
+        let mut out: *mut c_char = std::ptr::null_mut();
+        let detail = json_of(
+            unsafe { toku_get_book_detail(db, id_c.as_ptr(), &mut out) },
+            out,
+        );
+        let session = &detail["sessions"][0];
+        assert!(session["started_at"].is_null(), "{session}");
+        assert_eq!(session["finished_at"], "2024-03-15T12:00:00+00:00");
+        unsafe { toku_close(db) };
+    }
+
     #[test]
     fn reading_rejections_are_invalid_arguments_with_messages() {
         let db = open_memory_db();
@@ -3046,6 +3074,43 @@ mod tests {
         assert!(stats.get("total_books").is_some());
 
         unsafe { toku_free_string(out) };
+        unsafe { toku_close(db) };
+    }
+
+    /// R-10 with imported history (#293, SC-002): the Goodreads fixture's read dates become
+    /// finishes in their UTC year and month, one per valid Date Read.
+    #[test]
+    fn goodreads_import_feeds_year_and_month_stats() {
+        let db = open_memory_db();
+        let fixture = CString::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../toku-import/tests/fixtures/goodreads/export.csv"
+        ))
+        .unwrap();
+        let (status, report) = import_with(db, &fixture, false, std::ptr::null());
+        assert!(matches!(status, TokuStatus::Ok), "{report}");
+        assert_eq!(report["imported"], 8);
+
+        let stats_for = |year: i32| {
+            let mut out: *mut c_char = std::ptr::null_mut();
+            json_of(unsafe { toku_get_stats(db, year, &mut out) }, out)
+        };
+        let months = |stats: &serde_json::Value| -> Vec<(i64, i64)> {
+            stats["monthly_finished"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|m| m["count"].as_i64().unwrap() > 0)
+                .map(|m| (m["month"].as_i64().unwrap(), m["count"].as_i64().unwrap()))
+                .collect()
+        };
+
+        let y2024 = stats_for(2024);
+        assert_eq!(y2024["period_finishes"], 5, "{y2024}");
+        assert_eq!(months(&y2024), [(1, 1), (3, 1), (4, 1), (6, 1), (8, 1)]);
+        let y2023 = stats_for(2023);
+        assert_eq!(y2023["period_finishes"], 1, "{y2023}");
+        assert_eq!(months(&y2023), [(12, 1)]);
         unsafe { toku_close(db) };
     }
 
@@ -3569,7 +3634,7 @@ mod tests {
             &path,
             "Book Id,Title,Author,My Rating,Exclusive Shelf,Bookshelves,Date Read\n\
              1,Dune,Frank Herbert,5,read,sci-fi,2024/03/15\n\
-             2,Neuromancer,William Gibson,4,to-read,,\n\
+             2,Neuromancer,William Gibson,4,to-read,,2024/02/30\n\
              ,No Id,Nobody,0,to-read,,\n",
         )
         .unwrap();
@@ -3612,11 +3677,9 @@ mod tests {
                 .unwrap()
                 .contains("Book Id")
         );
-        assert!(
-            preview["warnings"][0]
-                .as_str()
-                .unwrap()
-                .contains("Date Read")
+        assert_eq!(
+            preview["warnings"][0],
+            "Date Read on 1 book couldn't be read"
         );
         assert_eq!(preview["imported_samples"][0]["title"], "Dune");
         assert_eq!(preview["status_counts"]["read"], 1);

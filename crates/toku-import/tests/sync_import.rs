@@ -112,3 +112,113 @@ fn importing_the_file_again_on_another_device_keeps_a_removed_tag_removed() {
     assert!(tags.iter().all(|t| !t.ends_with("classics")), "{tags:?}");
     assert_eq!(library(&a), library(&b));
 }
+
+fn write_history_csv(dir: &Path, name: &str, with_dates: bool) -> PathBuf {
+    let path = dir.join(name);
+    let mut f = std::fs::File::create(&path).unwrap();
+    writeln!(
+        f,
+        "Book Id,Title,Author,ISBN13,My Rating,Date Read,Exclusive Shelf"
+    )
+    .unwrap();
+    let (dune, omens) = if with_dates {
+        ("2024/03/15", "2023/12/25")
+    } else {
+        ("", "")
+    };
+    writeln!(f, r#"3,Dune,Frank Herbert,="9780441172719",5,{dune},read"#).unwrap();
+    writeln!(f, "42,Good Omens,Neil Gaiman,,5,{omens},read").unwrap();
+    path
+}
+
+/// Reading sessions as the user sees them, with the start as stored (NULL when unknown).
+fn reads(db: &Database) -> Vec<String> {
+    rows(
+        db,
+        "SELECT id || ' ' || book_id || ' ' || COALESCE(finished_at, '-'), started_at
+         FROM reading_sessions ORDER BY id",
+    )
+}
+
+/// A re-import that fills in read dates for books already in the library (#293) reaches the
+/// other device, which stores the unknown starts as unknown, whatever order the ops arrive in.
+#[test]
+fn backfilled_history_reaches_second_device() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let earlier = write_history_csv(tmp.path(), "earlier.csv", false);
+    let now = write_history_csv(tmp.path(), "now.csv", true);
+    let a = device("a");
+    let b = device("b");
+    import(&a, &earlier);
+    send(&a, &b);
+
+    let report = import(&a, &now);
+    assert_eq!((report.imported, report.updated), (0, 2));
+    send(&a, &b);
+
+    let on_a = reads(&a);
+    assert_eq!(on_a.len(), 2);
+    assert!(
+        on_a.iter().all(|r| r.ends_with(" | ")),
+        "unknown starts: {on_a:?}"
+    );
+    assert_eq!(reads(&b), on_a);
+    assert_eq!(library(&a), library(&b));
+
+    // B importing the same file finds nothing missing.
+    let again = import(&b, &now);
+    assert_eq!((again.imported, again.updated, again.skipped), (0, 0, 2));
+    assert!(
+        SyncRepository::new(&b)
+            .get_unpushed_ops()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// Everything the fixture's history adds, as stored (starts NULL when unknown).
+fn history(db: &Database) -> Vec<String> {
+    [
+        "SELECT id || ' ' || COALESCE(publisher, '-') || ' ' || COALESCE(read_count, '-'),
+                created_at FROM books ORDER BY id",
+        "SELECT id || ' ' || book_id || ' ' || COALESCE(finished_at, '-'), started_at
+         FROM reading_sessions ORDER BY id",
+        "SELECT id || ' ' || book_id, content FROM reviews ORDER BY id",
+        "SELECT id || ' ' || book_id, content FROM notes ORDER BY id",
+    ]
+    .iter()
+    .flat_map(|sql| rows(db, sql))
+    .collect()
+}
+
+/// The fixture's whole history — reads without starts, reviews, notes, publishers, read counts,
+/// and dates added — reaches another device whatever order its ops arrive in, and arriving
+/// twice changes nothing (#293, FR-014, SC-005).
+#[test]
+fn import_history_reaches_second_device() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/goodreads/export.csv");
+    let a = device("a");
+    let b = device("b");
+    assert_eq!(import(&a, &fixture).imported, 8);
+    let ops = send(&a, &b);
+    for op in &ops {
+        SyncRepository::new(&b).apply_remote_op(op).unwrap();
+    }
+
+    let on_a = history(&a);
+    assert!(
+        on_a.iter().any(|r| r.ends_with("Reread before the film.")),
+        "{on_a:?}"
+    );
+    assert!(
+        on_a.iter()
+            .any(|r| r.contains("Gödel's incompleteness theorems.\n\nShort & clear."))
+    );
+    assert!(
+        on_a.iter()
+            .any(|r| r.contains(" Ace 1 | 2023-01-10T12:00:00+00:00")),
+        "{on_a:?}"
+    );
+    assert_eq!(history(&b), on_a);
+    assert_eq!(library(&a), library(&b));
+}

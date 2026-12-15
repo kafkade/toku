@@ -91,7 +91,7 @@ impl<'a> ReadingTracker<'a> {
                 .filter(|s| s.finished_at.is_none());
             if !(resume && open.is_some()) {
                 let mut session = ReadingSession::new(*book_id);
-                session.started_at = at;
+                session.started_at = Some(at);
                 self.repo().create_reading_session(&session)?;
             }
             self.set_status_row(book_id, ReadingStatus::Reading)
@@ -136,7 +136,10 @@ impl<'a> ReadingTracker<'a> {
                 Some(mut session) => {
                     // Dates are UTC days: a finish on the start's day ends no earlier than
                     // the start.
-                    if at.date_naive() < session.started_at.date_naive() {
+                    if session
+                        .started_at
+                        .is_some_and(|start| at.date_naive() < start.date_naive())
+                    {
                         return Err(DbError::InvalidInput(
                             "The finish date can't be before the start date.".to_string(),
                         ));
@@ -156,7 +159,10 @@ impl<'a> ReadingTracker<'a> {
                             last.format("%Y-%m-%d")
                         )));
                     }
-                    let at = at.max(session.started_at).max(last_logged.unwrap_or(at));
+                    let at = session
+                        .started_at
+                        .map_or(at, |start| at.max(start))
+                        .max(last_logged.unwrap_or(at));
                     session.finished_at = Some(at);
                     session.rating = input.rating;
                     // A note given earlier on this reading (when it was abandoned) stays unless a
@@ -189,7 +195,7 @@ impl<'a> ReadingTracker<'a> {
                     // No open session (for example a book marked Reading before sessions
                     // existed): record the reading as starting and ending on the finish date.
                     let mut session = ReadingSession::new(*book_id);
-                    session.started_at = at;
+                    session.started_at = Some(at);
                     session.finished_at = Some(at);
                     session.rating = input.rating;
                     session.notes = notes;
@@ -330,7 +336,7 @@ impl<'a> ReadingTracker<'a> {
             .query_row(
                 "SELECT id, title, subtitle, description, page_count, pub_date,
                  language, format, duration_minutes, cover_hash, work_id, status,
-                 rating, created_at, updated_at
+                 rating, created_at, updated_at, publisher, read_count
                  FROM books WHERE id = ?1 AND deleted_at IS NULL",
                 [id.to_string()],
                 |row| Ok(row_to_book(row)),
@@ -340,7 +346,9 @@ impl<'a> ReadingTracker<'a> {
             .map_err(DbError::InvalidOperation)
     }
 
-    /// The book's current attempt: its most recently created session.
+    /// The book's current attempt: its most recently created open session, or else its most
+    /// recently created session. For readings logged in the app an open session is always the
+    /// newest; a read imported later (a past Goodreads finish) must not hide one (#293).
     pub fn current_attempt(&self, book_id: &Uuid) -> Result<Option<ReadingSession>, DbError> {
         let row = self
             .db
@@ -349,7 +357,7 @@ impl<'a> ReadingTracker<'a> {
                 "SELECT id, book_id, started_at, finished_at, start_page, end_page,
                  rating, notes, created_at
                  FROM reading_sessions WHERE book_id = ?1
-                 ORDER BY created_at DESC, id DESC LIMIT 1",
+                 ORDER BY finished_at IS NULL DESC, created_at DESC, id DESC LIMIT 1",
                 [book_id.to_string()],
                 |row| Ok(row_to_reading_session(row)),
             )
@@ -382,10 +390,10 @@ impl<'a> ReadingTracker<'a> {
         )?;
         let mut session = ReadingSession::new(*book_id);
         if let Some(d) = earliest.as_deref().and_then(|d| parse_date(d).ok()) {
-            session.started_at = session.started_at.min(d);
+            session.started_at = session.started_at.map(|s| s.min(d));
         }
         if let Some(d) = start_by {
-            session.started_at = session.started_at.min(d);
+            session.started_at = session.started_at.map(|s| s.min(d));
         }
         self.repo().create_reading_session(&session)?;
         let linked: Vec<String> = {
@@ -468,11 +476,11 @@ impl<'a> ReadingTracker<'a> {
 /// SQL (with `?1` = book id) selecting the progress of the book's open attempt: the entries
 /// linked to it (migration V21 linked older entries to their sessions). A book with no sessions
 /// at all (marked Reading before sessions existed) shows its unlinked entries. Empty when the
-/// current attempt is finished.
+/// current attempt is finished. The attempt is chosen like [`ReadingTracker::current_attempt`].
 pub(crate) const OPEN_ATTEMPT_PROGRESS_SQL: &str = "
     WITH attempt AS (
         SELECT id, started_at, finished_at FROM reading_sessions WHERE book_id = ?1
-        ORDER BY created_at DESC, id DESC LIMIT 1
+        ORDER BY finished_at IS NULL DESC, created_at DESC, id DESC LIMIT 1
     )
     SELECT p.id, p.book_id, p.session_id, p.progress_type, p.value, p.note, p.logged_at,
            p.created_at
@@ -588,6 +596,59 @@ mod tests {
         Utc.with_ymd_and_hms(y, m, d, 20, 0, 0).unwrap()
     }
 
+    /// A Goodreads re-import (#293) can add a past finished read to a book that is being read
+    /// in toku. It's created after the open attempt, but the open attempt stays current: progress
+    /// links to it, the open-attempt progress shows it, and finishing closes it.
+    #[test]
+    fn backfilled_read_does_not_hide_open_attempt() {
+        let db = db_with_device();
+        let id = add(&db, "Dune", ReadingStatus::WantToRead, Some(896));
+        let t = ReadingTracker::new(&db);
+        t.start(&id, Some(day(2026, 1, 2))).unwrap();
+        let open = t.current_attempt(&id).unwrap().unwrap();
+
+        let mut imported = ReadingSession::new(id);
+        imported.started_at = None;
+        imported.finished_at = Some(Utc.with_ymd_and_hms(2025, 3, 15, 12, 0, 0).unwrap());
+        imported.created_at = Utc::now() + chrono::Duration::seconds(5);
+        BookRepository::new(&db)
+            .create_reading_session(&imported)
+            .unwrap();
+
+        assert_eq!(t.current_attempt(&id).unwrap().unwrap().id, open.id);
+        let entry = t.log_progress(&id, ProgressType::Page, 120, None).unwrap();
+        let linked: Option<String> = db
+            .conn
+            .query_row(
+                "SELECT session_id FROM reading_progress WHERE id = ?1",
+                [entry.to_string()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(linked, Some(open.id.to_string()));
+        let shown: Vec<String> = db
+            .conn
+            .prepare(OPEN_ATTEMPT_PROGRESS_SQL)
+            .unwrap()
+            .query_map([id.to_string()], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(shown, [entry.to_string()]);
+
+        t.finish(&id, FinishInput::default()).unwrap();
+        let all = sessions(&db, &id);
+        assert_eq!(
+            all.len(),
+            2,
+            "finishing closes the open attempt, not a new one"
+        );
+        assert!(all.iter().all(|s| s.finished_at.is_some()));
+        let closed = all.iter().find(|s| s.id == open.id).unwrap();
+        assert_eq!(closed.started_at, Some(day(2026, 1, 2)));
+        assert_eq!(status(&db, &id), ReadingStatus::Read);
+    }
+
     #[test]
     fn transitions_follow_the_state_machine() {
         let db = db_with_device();
@@ -644,7 +705,7 @@ mod tests {
         .unwrap();
         let s = sessions(&db, &id);
         assert_eq!(s.len(), 1);
-        assert_eq!(s[0].started_at, day(2026, 1, 2));
+        assert_eq!(s[0].started_at, Some(day(2026, 1, 2)));
         assert_eq!(s[0].finished_at, Some(day(2026, 1, 20)));
         assert_eq!(s[0].rating, Some(9));
         assert_eq!(s[0].notes.as_deref(), Some("Loved it."));
@@ -807,7 +868,7 @@ mod tests {
         .unwrap();
         let s = sessions(&db, &id);
         assert_eq!(s.len(), 1);
-        assert_eq!(s[0].started_at, day(2026, 4, 2));
+        assert_eq!(s[0].started_at, Some(day(2026, 4, 2)));
         assert_eq!(s[0].finished_at, Some(day(2026, 4, 2)));
         let session_ops: Vec<_> = ops(&db)
             .into_iter()
@@ -973,7 +1034,7 @@ mod tests {
         t.log_progress(&id, ProgressType::Page, 100, None).unwrap();
         let open = t.current_attempt(&id).unwrap().unwrap();
         assert!(open.finished_at.is_none());
-        assert_eq!(open.started_at, day(2026, 3, 5));
+        assert_eq!(open.started_at, Some(day(2026, 3, 5)));
         let logged = BookRepository::new(&db).get_reading_log(&id).unwrap();
         assert_eq!(logged[0].session_id, Some(open.id));
         t.finish(&id, FinishInput::default()).unwrap();
@@ -1054,7 +1115,7 @@ mod tests {
         t.log_progress(&id, ProgressType::Page, 60, None).unwrap();
         let s = sessions(&db, &id);
         assert_eq!(s.len(), 1);
-        assert_eq!(s[0].started_at, day(2026, 1, 5));
+        assert_eq!(s[0].started_at, Some(day(2026, 1, 5)));
         assert!(
             repo.get_reading_log(&id)
                 .unwrap()
@@ -1100,7 +1161,7 @@ mod tests {
         )
         .unwrap();
         let s = sessions(&db, &mixed);
-        assert_eq!((s.len(), s[0].started_at), (1, day(2026, 1, 5)));
+        assert_eq!((s.len(), s[0].started_at), (1, Some(day(2026, 1, 5))));
         assert_eq!(
             s[0].finished_at,
             Some(Utc.with_ymd_and_hms(2026, 1, 20, 18, 0, 0).unwrap()),
@@ -1143,7 +1204,7 @@ mod tests {
         )
         .unwrap();
         let s = sessions(&db, &later);
-        assert_eq!(s[0].started_at, day(2026, 2, 1));
+        assert_eq!(s[0].started_at, Some(day(2026, 2, 1)));
         assert_eq!(repo.get_reading_log(&later).unwrap()[0].session_id, None);
     }
 
@@ -1209,7 +1270,7 @@ mod tests {
             .unwrap();
         let session = t.current_attempt(&id).unwrap().unwrap();
         let entry = &BookRepository::new(&db).get_reading_log(&id).unwrap()[0];
-        assert!(session.started_at <= entry.logged_at);
+        assert!(session.started_at.is_some_and(|s| s <= entry.logged_at));
         assert_eq!(entry.session_id, Some(session.id));
     }
 

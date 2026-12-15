@@ -415,15 +415,14 @@ fn compute_streaks(activity_dates: &[NaiveDate], today: NaiveDate) -> ReadingStr
     }
 }
 
-/// Average days to finish a book, based on completed sessions.
+/// Average days to finish a book, based on completed sessions whose start is known.
 fn compute_avg_days_to_finish(finished_sessions: &[&ReadingSession]) -> Option<f64> {
     let durations: Vec<f64> = finished_sessions
         .iter()
         .filter_map(|s| {
-            s.finished_at.map(|fin| {
-                let days = fin.signed_duration_since(s.started_at).num_hours() as f64 / 24.0;
-                days.max(0.0)
-            })
+            let (start, fin) = (s.started_at?, s.finished_at?);
+            let days = fin.signed_duration_since(start).num_hours() as f64 / 24.0;
+            Some(days.max(0.0))
         })
         .collect();
 
@@ -435,18 +434,19 @@ fn compute_avg_days_to_finish(finished_sessions: &[&ReadingSession]) -> Option<f
 }
 
 /// Weighted reading speed: total pages / total hours across all valid sessions.
-/// Only includes sessions with valid page range and non-zero duration.
+/// Only includes sessions with a known start, a valid page range, and non-zero duration.
 fn compute_reading_speed(sessions: &[ReadingSession]) -> Option<f64> {
     let mut total_pages: f64 = 0.0;
     let mut total_hours: f64 = 0.0;
 
     for s in sessions {
-        let (start_p, end_p, finished) = match (s.start_page, s.end_page, s.finished_at) {
-            (Some(sp), Some(ep), Some(fin)) if ep > sp => (sp, ep, fin),
-            _ => continue,
-        };
+        let (start_p, end_p, started, finished) =
+            match (s.start_page, s.end_page, s.started_at, s.finished_at) {
+                (Some(sp), Some(ep), Some(start), Some(fin)) if ep > sp => (sp, ep, start, fin),
+                _ => continue,
+            };
 
-        let hours = finished.signed_duration_since(s.started_at).num_minutes() as f64 / 60.0;
+        let hours = finished.signed_duration_since(started).num_minutes() as f64 / 60.0;
         if hours > 0.0 {
             total_pages += (end_p - start_p) as f64;
             total_hours += hours;
@@ -603,7 +603,7 @@ mod tests {
         finished: Option<DateTime<Utc>>,
     ) -> ReadingSession {
         let mut session = ReadingSession::new(book_id);
-        session.started_at = started;
+        session.started_at = Some(started);
         session.finished_at = finished;
         session
     }
@@ -1077,6 +1077,37 @@ mod tests {
     }
 
     #[test]
+    fn unknown_start_is_skipped_by_duration_stats() {
+        let now = Utc::now();
+        let known = make_session(
+            Uuid::now_v7(),
+            now - chrono::Duration::days(10),
+            Some(now - chrono::Duration::days(5)),
+        );
+        // An imported finish date with no start (ADR-018), with pages that would otherwise
+        // count towards reading speed.
+        let mut imported = ReadingSession::new(Uuid::now_v7());
+        imported.started_at = None;
+        imported.finished_at = Some(now - chrono::Duration::days(1));
+        imported.start_page = Some(0);
+        imported.end_page = Some(300);
+
+        let refs: Vec<&ReadingSession> = vec![&known, &imported];
+        let avg = compute_avg_days_to_finish(&refs).expect("the known session counts");
+        assert!(
+            (avg - 5.0).abs() < 0.1,
+            "unknown start must not pull the average to 0"
+        );
+        assert!(compute_avg_days_to_finish(&[&imported]).is_none());
+        assert!(compute_reading_speed(std::slice::from_ref(&imported)).is_none());
+        assert_eq!(
+            compute_monthly_finished(&[&imported]).len(),
+            1,
+            "finishes still count"
+        );
+    }
+
+    #[test]
     fn reading_speed_weighted() {
         let now = Utc::now();
 
@@ -1118,7 +1149,7 @@ mod tests {
     fn monthly_finished_fills_gaps() {
         let base = Utc::now();
         let mut s1 = ReadingSession::new(Uuid::now_v7());
-        s1.started_at = base - chrono::Duration::days(90);
+        s1.started_at = Some(base - chrono::Duration::days(90));
         s1.finished_at = Some(
             chrono::NaiveDate::from_ymd_opt(2024, 1, 15)
                 .unwrap()
@@ -1128,7 +1159,7 @@ mod tests {
         );
 
         let mut s2 = ReadingSession::new(Uuid::now_v7());
-        s2.started_at = base - chrono::Duration::days(60);
+        s2.started_at = Some(base - chrono::Duration::days(60));
         s2.finished_at = Some(
             chrono::NaiveDate::from_ymd_opt(2024, 3, 10)
                 .unwrap()

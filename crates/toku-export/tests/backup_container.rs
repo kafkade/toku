@@ -373,3 +373,150 @@ fn a_manifest_with_altered_counts_is_rejected() {
         0
     );
 }
+
+/// A library with what a Goodreads import keeps (#293): publisher, read count, date added, a
+/// read without a start, a review, and a note.
+fn seed_imported_history(db: &Database) -> (uuid::Uuid, uuid::Uuid) {
+    let at = |s: &str| {
+        chrono::DateTime::parse_from_rfc3339(s)
+            .unwrap()
+            .with_timezone(&chrono::Utc)
+    };
+    let mut book = toku_core::Book::new("Dune");
+    book.publisher = Some("Ace".into());
+    book.read_count = Some(2);
+    book.created_at = at("2022-06-15T12:00:00Z");
+    let repo = toku_db::BookRepository::new(db);
+    repo.create_book(&book).unwrap();
+    let mut read = toku_core::ReadingSession::new(book.id);
+    read.started_at = None;
+    read.finished_at = Some(at("2024-03-15T12:00:00Z"));
+    read.created_at = at("2024-03-15T12:00:00Z");
+    repo.create_reading_session(&read).unwrap();
+    toku_db::insert_review(db, &uuid::Uuid::now_v7(), &book.id, "Amazing.").unwrap();
+    toku_db::insert_note(db, &uuid::Uuid::now_v7(), &book.id, "Reread soon.").unwrap();
+    (book.id, read.id)
+}
+
+#[test]
+fn backup_round_trips_imported_history() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = Database::open_in_memory().unwrap();
+    let (book, read) = seed_imported_history(&src);
+    let exported = LibraryIo::new(&src).export_library().unwrap();
+    let zip_path = tmp.path().join("backup.zip");
+    export_backup(&src, tmp.path(), &zip_path, None).unwrap();
+    assert_eq!(read_backup_manifest(&zip_path).unwrap().format_version, 2);
+
+    let dst = Database::open_in_memory().unwrap();
+    import_backup(&zip_path, &dst, tmp.path(), RestoreMode::Replace, None).unwrap();
+    assert_eq!(LibraryIo::new(&dst).export_library().unwrap(), exported);
+
+    let restored = toku_db::BookRepository::new(&dst).get_book(&book).unwrap();
+    assert_eq!(restored.publisher.as_deref(), Some("Ace"));
+    assert_eq!(restored.read_count, Some(2));
+    assert_eq!(
+        restored.created_at.to_rfc3339(),
+        "2022-06-15T12:00:00+00:00"
+    );
+    let started: Option<String> = dst
+        .conn
+        .query_row(
+            "SELECT started_at FROM reading_sessions WHERE id = ?1",
+            [read.to_string()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(started, None, "the unknown start stays unknown");
+    for table in ["reviews", "notes"] {
+        let n: i64 = dst
+            .conn
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1, "{table}");
+    }
+}
+
+/// The previous build reads format 2 with these row types (copied from before #293): a backup
+/// with imported history still deserializes for it, and an unknown start reads as the finish
+/// (ADR-018), so the previous build restores a one-day read instead of failing.
+#[test]
+fn format_2_reader_accepts_new_rows() {
+    #[allow(dead_code)]
+    #[derive(serde::Deserialize)]
+    struct PreviousBookRow {
+        id: String,
+        title: String,
+        #[serde(default)]
+        subtitle: Option<String>,
+        #[serde(default)]
+        description: Option<String>,
+        #[serde(default)]
+        page_count: Option<i64>,
+        #[serde(default)]
+        pub_date: Option<String>,
+        #[serde(default)]
+        language: Option<String>,
+        format: String,
+        #[serde(default)]
+        duration_minutes: Option<i64>,
+        #[serde(default)]
+        cover_hash: Option<String>,
+        #[serde(default)]
+        work_id: Option<String>,
+        status: String,
+        #[serde(default)]
+        rating: Option<i64>,
+        #[serde(default)]
+        goodreads_id: Option<String>,
+        #[serde(default)]
+        calibre_id: Option<i64>,
+        created_at: String,
+        updated_at: String,
+        #[serde(default)]
+        deleted_at: Option<String>,
+        #[serde(default)]
+        deleted_by_device: Option<String>,
+    }
+    #[allow(dead_code)]
+    #[derive(serde::Deserialize)]
+    struct PreviousReadingSessionRow {
+        id: String,
+        book_id: String,
+        started_at: String,
+        #[serde(default)]
+        finished_at: Option<String>,
+        #[serde(default)]
+        start_page: Option<i64>,
+        #[serde(default)]
+        end_page: Option<i64>,
+        #[serde(default)]
+        rating: Option<i64>,
+        #[serde(default)]
+        notes: Option<String>,
+        created_at: String,
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let src = Database::open_in_memory().unwrap();
+    seed_imported_history(&src);
+    let zip_path = tmp.path().join("backup.zip");
+    export_backup(&src, tmp.path(), &zip_path, None).unwrap();
+
+    let mut archive = zip::ZipArchive::new(fs::File::open(&zip_path).unwrap()).unwrap();
+    let mut json = String::new();
+    std::io::Read::read_to_string(&mut archive.by_name("library.json").unwrap(), &mut json)
+        .unwrap();
+    let library: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let books: Vec<PreviousBookRow> =
+        serde_json::from_value(library["books"].clone()).expect("previous BookRow reads it");
+    assert_eq!(books.len(), 1);
+    let sessions: Vec<PreviousReadingSessionRow> =
+        serde_json::from_value(library["reading_sessions"].clone())
+            .expect("previous ReadingSessionRow reads it");
+    assert_eq!(
+        sessions[0].finished_at.as_deref(),
+        Some(sessions[0].started_at.as_str())
+    );
+    assert_eq!(library["reading_sessions"][0]["start_unknown"], true);
+}

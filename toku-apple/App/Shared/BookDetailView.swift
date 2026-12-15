@@ -567,9 +567,10 @@ struct BookDetailView: View {
         return "\(summary.text) · \(Int((fraction * 100).rounded()))%"
     }
 
-    /// Whole UTC days a reading took (or has taken so far), at least 1.
+    /// Whole UTC days a reading took (or has taken so far), at least 1; `nil` when the start
+    /// isn't known.
     static func days(_ session: ReadingSessionEntry) -> Int? {
-        guard let start = ReadingDates.parse(session.startedAt) else { return nil }
+        guard let start = session.startedAt.flatMap(ReadingDates.parse) else { return nil }
         let end = session.finishedAt.flatMap(ReadingDates.parse) ?? Date()
         let days = ReadingDates.calendar.dateComponents(
             [.day], from: ReadingDates.startOfDay(start), to: ReadingDates.startOfDay(end)
@@ -578,8 +579,13 @@ struct BookDetailView: View {
     }
 
     private func sessionTitle(_ session: ReadingSessionEntry, open: Bool) -> String {
-        let start = ReadingDates.dayText(session.startedAt) ?? "?"
-        if let finished = session.finishedAt.flatMap(ReadingDates.dayText) {
+        let finished = session.finishedAt.flatMap(ReadingDates.dayText)
+        guard let startedAt = session.startedAt else {
+            // An imported read: only its finish date is known.
+            return finished.map { "Read – \($0)" } ?? "Read"
+        }
+        let start = ReadingDates.dayText(startedAt) ?? "?"
+        if let finished {
             return "Read \(start) – \(finished)"
         }
         return open ? "Reading since \(start)" : "Started \(start), not finished"

@@ -148,7 +148,7 @@ pub fn add_book_full(db: &Database, new: &NewBook) -> Result<AddOutcome, DbError
     }
     if book.status == ReadingStatus::Reading {
         let mut session = ReadingSession::new(book.id);
-        session.started_at = book.created_at;
+        session.started_at = Some(book.created_at);
         repo.create_reading_session(&session)?;
     }
     for alias in &aliases {

@@ -231,7 +231,7 @@ struct FinishReadingSheet: View {
 
     /// The UTC day the reading started (the earliest finish day), never after today.
     private var startDay: Date {
-        let start = detail.openSession.flatMap { ReadingDates.parse($0.startedAt) }
+        let start = detail.openSession.flatMap { $0.startedAt.flatMap(ReadingDates.parse) }
             .map(ReadingDates.startOfDay) ?? .distantPast
         return min(start, ReadingDates.startOfDay(Date()))
     }

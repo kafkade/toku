@@ -131,7 +131,8 @@ public struct Contributor: Codable, Equatable, Hashable, Sendable {
 
 public struct ReadingSessionEntry: Codable, Equatable, Identifiable, Sendable {
     public let id: String
-    public let startedAt: String
+    /// `nil` when the start isn't known (a finish date imported from Goodreads, ADR-018).
+    public let startedAt: String?
     public let finishedAt: String?
     public let rating: Int?
     public let notes: String?

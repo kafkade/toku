@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Goodreads import keeps your whole history: each book's read date becomes a finished reading
+  (so this year's and past years' statistics count it), its date added becomes the book's
+  date added, and its publisher, read count, review, and private notes come along. Importing
+  again fills in only what books already in your library are missing (for example read dates
+  an earlier import left behind) and never changes what you edited or deleted; it all syncs
+  and is in your backups (#293)
+- JSON and CSV exports include each book's publisher and read count, and the CSV export
+  also its date added (#293)
 - A new look for the iPhone and Mac apps: deep teal for the frame (the iPhone's Reading header,
   the Mac sidebar), warm neutrals everywhere else, and book covers as the only colour. Status is
   always a symbol and a word, and every book shows its number in your library (№ 0412, in the
@@ -257,6 +265,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Apple Watch app is no longer built; its sources are kept for a later release (#262)
 
 ### Fixed
+
+- At the largest text sizes, the statistics cards stack one per row on iPhone, so a number
+  like 1,792 no longer breaks across lines and card titles no longer split mid-word
 
 - Adding an author a book already lists (same name and role) updates that entry instead of
   listing the author twice (#286)

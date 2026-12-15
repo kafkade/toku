@@ -70,4 +70,4 @@ Change this file only when the list of principle sections or the product
 truth documents change, and bump its version: MINOR when a section is added
 or removed, PATCH for wording.
 
-**Version**: 1.1.0 | **Ratified**: Pending maintainer review | **Last Amended**: 2026-12-13
+**Version**: 1.1.0 | **Ratified**: 2026-12-15 | **Last Amended**: 2026-12-13

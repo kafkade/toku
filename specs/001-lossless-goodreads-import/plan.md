@@ -4,7 +4,7 @@
 
 **Input**: Feature specification from `specs/001-lossless-goodreads-import/spec.md` (accepted 2026-12-14, decisions D1 to D10)
 
-**Status**: Accepted 2026-12-14
+**Status**: Accepted 2026-12-14. Implemented 2026-12-15 (merged in #331)
 
 ## Summary
 
@@ -175,7 +175,7 @@ Covering checks before review are the commands in [quickstart.md](quickstart.md)
 
 - 2026-12-14 (analysis remediation, requested by the maintainer): `data-model.md` gains a Field rules table naming each importer-written field as `Entity.field`; the CSV export also gains `date_added` (FR-016); tasks T020, T030, T034 to T037 cite the field rules; the Phase 2 dependencies add T004 → T008. No design change.
 - 2026-12-14 (analysis remediation, requested by the maintainer): T004 states how V26 meets the migration convention; T018, T027, and T033 add the Read Count 0, whitespace-only and long-text, and `library_query` sort tests; T043 adds the FR-008 and FR-018 diff review; TV01 to TV03 name their files. No design change.
-- 2026-12-14 (implementation; **proposed, awaiting the maintainer's approval**). Differences from the plan found while implementing; none changes a decision or a contract:
+- 2026-12-14 (implementation; approved by the maintainer 2026-12-15). Differences from the plan found while implementing; none changes a decision or a contract:
   1. **Provenance from creates (bug found by T036's test).** Applying a Book Create locally recorded a `sync` provenance row for every key it carried, including a `null` `publisher` or `read_count` and, once whitelisted, `created_at`. With a device set up, the fill-only rule (no provenance row) would then never fill anything. `book_op_fields` now sends `publisher` and `read_count` only when set, and merge skips `created_at` as a field write in creates.
   2. **Fixture.** It stays at 8 rows, enriched in place: the Swift `ImportViewModelTests` and `import_fixture_file_all_edge_cases` assert 8. Future and odd-shaped dates are covered by inline test CSVs.
   3. **Code layout.** The fill and history logic is in a submodule, `crates/toku-import/src/goodreads/history.rs`, with its tests in `goodreads/history_tests.rs` (`goodreads::history_tests::…`), not in `goodreads.rs`.
@@ -193,3 +193,4 @@ Covering checks before review are the commands in [quickstart.md](quickstart.md)
 | --- | --- | --- |
 | 2026-12-14 | Plan | Accepted, with ADR-018 and the two Swift touch points (optional session start display, preview `updated` line). Implementation not yet authorized. |
 | 2026-12-14 | Implementation | Authorized by the maintainer (`/speckit-implement`). |
+| 2026-12-15 | Plan revision | Implementation revision approved. |

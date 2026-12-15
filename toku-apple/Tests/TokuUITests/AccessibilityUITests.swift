@@ -43,7 +43,7 @@ final class AccessibilityUITests: TokuUITestCase {
                 "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
             ]
             app.launch()
-            try auditScreens()
+            try auditScreens(accessibilityTextSize: true)
             app.terminate()
         }
     }
@@ -52,7 +52,7 @@ final class AccessibilityUITests: TokuUITestCase {
     // MARK: - Screens
 
     @MainActor
-    private func auditScreens() throws {
+    private func auditScreens(accessibilityTextSize: Bool = false) throws {
         // Reading (the iPhone's first tab; Now Reading in the Mac sidebar), then a book from it.
         #if os(macOS)
         let reading = app.descendants(matching: .any)["sidebar.reading"].firstMatch
@@ -120,6 +120,13 @@ final class AccessibilityUITests: TokuUITestCase {
         app.descendants(matching: .any)["sidebar.stats"].firstMatch.click()
         #endif
         try waitFor(element("stats.periodFinishes"))
+        if accessibilityTextSize {
+            // At accessibility sizes the cards stack, one per row: side by side, a card is too
+            // narrow and breaks its number ("1,79" / "2") and its title mid-word.
+            let finishes = element("stats.periodFinishes").frame
+            let pages = element("stats.periodPages").frame
+            XCTAssertGreaterThanOrEqual(pages.minY, finishes.maxY, "statistics cards side by side")
+        }
         try audit("statistics")
 
         #if os(iOS)

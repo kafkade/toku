@@ -266,6 +266,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- At the largest text sizes, the statistics cards stack one per row on iPhone, so a number
+  like 1,792 no longer breaks across lines and card titles no longer split mid-word
+
 - Adding an author a book already lists (same name and role) updates that entry instead of
   listing the author twice (#286)
 

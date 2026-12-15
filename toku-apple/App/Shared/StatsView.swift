@@ -6,6 +6,7 @@ import TokuKitUI
 /// Reading statistics for this year and all time (R-10), on iPhone and Mac. Every number comes
 /// from the core stats engine, the same as `toku stats` for the same library.
 struct StatsView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject var viewModel: StatsViewModel
 
     private var year: Int? {
@@ -129,8 +130,13 @@ struct StatsView: View {
 
     // MARK: - Helpers
 
+    /// Two or more cards a row; one a row at accessibility text sizes, where a half-width card
+    /// would break its number across lines ("1,79" / "2") and its title mid-word.
     private func cards<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+        let column = dynamicTypeSize.isAccessibilitySize
+            ? GridItem(.flexible(), spacing: 12)
+            : GridItem(.adaptive(minimum: 150), spacing: 12)
+        return LazyVGrid(columns: [column], spacing: 12) {
             content()
         }
     }

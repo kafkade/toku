@@ -2,5 +2,7 @@
   "config": {
     "extends": ".github/.markdownlint.json"
   },
-  "ignores": ["target/", "node_modules/", "pkg/"]
+  // `.claude/` holds Spec Kit's generated skills (see AGENTS.md, Spec-Driven Workflow):
+  // they are refreshed from the preset, not edited here, and don't follow this style.
+  "ignores": ["target/", "node_modules/", "pkg/", ".claude/"]
 }

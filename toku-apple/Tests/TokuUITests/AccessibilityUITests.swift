@@ -49,7 +49,7 @@ final class AccessibilityUITests: TokuUITestCase {
     }
 
     @MainActor
-    func testStatisticsTextScalesToAccessibilitySize() throws {
+    func testStatisticsAndPrivacyTextScaleToAccessibilitySize() throws {
         var standardHeights: [String: CGFloat] = [:]
         for accessibilitySize in [false, true] {
             makeApp("a11y-stats-scaling")
@@ -59,23 +59,34 @@ final class AccessibilityUITests: TokuUITestCase {
                     ? "UICTContentSizeCategoryAccessibilityXXXL" : "UICTContentSizeCategoryL",
             ]
             app.launch()
-            try waitFor(app.tabBars.buttons["Stats"])
-            app.tabBars.buttons["Stats"].tap()
-            try waitFor(element("stats.periodFinishes"))
-
-            for label in statisticsScalingLabels {
-                let text = app.staticTexts.matching(showing(label)).firstMatch
-                for _ in 0..<12 where !text.exists || !text.isHittable {
-                    app.scrollViews.firstMatch.swipeUp()
-                }
-                try waitForHittable(text)
-                let height = text.frame.height
-                if accessibilitySize {
-                    let standard = try XCTUnwrap(standardHeights[label])
-                    XCTAssertGreaterThan(
-                        height, standard * 2, "\(label) must grow at accessibility text sizes")
+            for tab in ["Stats", "More"] {
+                try waitFor(app.tabBars.buttons[tab])
+                app.tabBars.buttons[tab].tap()
+                let texts: [XCUIElement]
+                if tab == "Stats" {
+                    try waitFor(element("stats.periodFinishes"))
+                    texts = statisticsScalingLabels.map {
+                        app.staticTexts.matching(showing($0)).firstMatch
+                    }
                 } else {
-                    standardHeights[label] = height
+                    let privacy = element("about.privacy")
+                    for _ in 0..<12 where !privacy.exists { app.swipeUp() }
+                    try waitFor(privacy)
+                    texts = privacy.staticTexts.allElementsBoundByIndex
+                    XCTAssertEqual(texts.count, 2, "Both the privacy title and body must scale")
+                }
+                for text in texts {
+                    for _ in 0..<12 where !text.exists || !text.isHittable { app.swipeUp() }
+                    try waitForHittable(text)
+                    let label = text.label
+                    let height = text.frame.height
+                    if accessibilitySize {
+                        let standard = try XCTUnwrap(standardHeights[label])
+                        XCTAssertGreaterThan(
+                            height, standard * 2, "\(label) must grow at accessibility text sizes")
+                    } else {
+                        standardHeights[label] = height
+                    }
                 }
             }
             app.terminate()
@@ -175,7 +186,7 @@ final class AccessibilityUITests: TokuUITestCase {
         #if os(iOS)
         // Run 49609462860 flags these semantic-font labels as partly unscalable, but the
         // unchanged code passes locally on iOS 26.5. Measure their actual growth in
-        // testStatisticsTextScalesToAccessibilitySize instead; all other audit checks remain.
+        // testStatisticsAndPrivacyTextScaleToAccessibilitySize instead; other checks remain.
         let scalingLabels = statisticsScalingLabels
         try audit("statistics") { issue in
             issue.auditType == .dynamicType
@@ -200,10 +211,17 @@ final class AccessibilityUITests: TokuUITestCase {
         // that size. The same code passed in the run before, and locally the audit reported no
         // Dynamic Type issue on this screen in six audits: its verdict varies from run to run.
         let moreHeaders = ["Settings", "About"]
+        // Run 49638196998 reports the same false Dynamic Type issue for the privacy text's
+        // semantic fonts. The scaling test measures both its title and body at both sizes.
+        let privacyLabels = element("about.privacy").staticTexts.allElementsBoundByIndex
+            .map(\.label)
         try audit("more") { issue in
             guard [.textClipped, .dynamicType].contains(issue.auditType) else { return false }
             guard let element = issue.element else { return issue.auditType == .dynamicType }
             if issue.auditType == .dynamicType, moreHeaders.contains(element.label) { return true }
+            if issue.auditType == .dynamicType, privacyLabels.contains(element.label) {
+                return true
+            }
             // The version row reads "Version, 0.4.0 (1)".
             return moreRows.contains { element.label.hasPrefix($0) }
         }

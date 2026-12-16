@@ -260,6 +260,32 @@ final class AccessibilityUITests: TokuUITestCase {
 
     // MARK: - Audit
 
+    #if os(iOS)
+    /// Wait until the app's accessibility tree answers promptly. In run 49711310237, right after
+    /// a relaunch on the CI runner, one tree query took 12 s (0.45 s before the relaunch), and
+    /// the audit that followed hit XCTest's own deadline ("Audit failed to complete in time").
+    /// A full-tree search for the keyboard, the query that stalled, must answer within 2 s
+    /// twice in a row.
+    @MainActor
+    private func waitForResponsiveTree(
+        before screen: String, file: StaticString, line: UInt
+    ) throws {
+        var prompt = 0
+        let responsive = poll(timeout: 60) {
+            let start = Date()
+            _ = app.keyboards.firstMatch.exists
+            prompt = Date().timeIntervalSince(start) < 2 ? prompt + 1 : 0
+            return prompt >= 2
+        }
+        if responsive { return }
+        attachTree()
+        XCTFail(
+            "\(screen): the accessibility tree still answers slowly after 60 s",
+            file: file, line: line)
+        throw NSError(domain: "TokuUITests", code: 3)
+    }
+    #endif
+
     @MainActor
     private func audit(
         _ screen: String, file: StaticString = #filePath, line: UInt = #line,
@@ -267,6 +293,9 @@ final class AccessibilityUITests: TokuUITestCase {
     ) throws {
         // Let lazy rows and the (offline) cover pipeline settle, so the audit sees still cells.
         Thread.sleep(forTimeInterval: 2)
+        #if os(iOS)
+        try waitForResponsiveTree(before: screen, file: file, line: line)
+        #endif
         var found: [String] = []
         var skipped: [String] = []
         #if os(iOS)

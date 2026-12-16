@@ -47,6 +47,62 @@ final class AccessibilityUITests: TokuUITestCase {
             app.terminate()
         }
     }
+
+    @MainActor
+    func testStatisticsAndPrivacyTextScaleToAccessibilitySize() throws {
+        var standardHeights: [String: CGFloat] = [:]
+        for accessibilitySize in [false, true] {
+            makeApp("a11y-stats-scaling")
+            app.launchArguments += [
+                "-UIPreferredContentSizeCategoryName",
+                accessibilitySize
+                    ? "UICTContentSizeCategoryAccessibilityXXXL" : "UICTContentSizeCategoryL",
+            ]
+            app.launch()
+            for tab in ["Stats", "More"] {
+                try waitFor(app.tabBars.buttons[tab])
+                app.tabBars.buttons[tab].tap()
+                let texts: [XCUIElement]
+                if tab == "Stats" {
+                    try waitFor(element("stats.periodFinishes"))
+                    texts = statisticsScalingLabels.map {
+                        app.staticTexts.matching(showing($0)).firstMatch
+                    }
+                } else {
+                    let privacy = element("about.privacy")
+                    for _ in 0..<12 where !privacy.exists { app.swipeUp() }
+                    try waitFor(privacy)
+                    texts = privacy.staticTexts.allElementsBoundByIndex
+                    XCTAssertEqual(texts.count, 2, "Both the privacy title and body must scale")
+                }
+                for text in texts {
+                    for _ in 0..<12 where !text.exists || !text.isHittable { app.swipeUp() }
+                    try waitForHittable(text)
+                    let label = text.label
+                    let height = text.frame.height
+                    if accessibilitySize {
+                        let standard = try XCTUnwrap(standardHeights[label])
+                        XCTAssertGreaterThan(
+                            height, standard * 2, "\(label) must grow at accessibility text sizes")
+                    } else {
+                        standardHeights[label] = height
+                    }
+                }
+            }
+            app.terminate()
+        }
+    }
+
+    private var statisticsScalingLabels: [String] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        return [
+            "Finished in \(calendar.component(.year, from: Date()))", "Pages Finished",
+            "Books per Month",
+            "Counts finishes with a date (UTC); a reread counts each time. Books marked read without a finish date, such as imported history, count in All Time.",
+            "Library",
+        ]
+    }
     #endif
 
     // MARK: - Screens
@@ -93,16 +149,16 @@ final class AccessibilityUITests: TokuUITestCase {
         }
         try waitFor(element("progress.log"))
         try audit("log progress, keyboard down")
-        try cancelSheet()
+        try cancelSheet(containing: "progress.value")
         #endif
         open(element("action.abandon"))
         try waitFor(element("abandon.note"))
         try audit("abandon")
-        try cancelSheet()
+        try cancelSheet(containing: "abandon.note")
         open(element("action.finish"))
         try waitFor(element("finish.save"))
         try audit("finish")
-        try cancelSheet()
+        try cancelSheet(containing: "finish.save")
 
         try openLibrary()
         try waitFor(element("library.count"))
@@ -127,7 +183,18 @@ final class AccessibilityUITests: TokuUITestCase {
             let pages = element("stats.periodPages").frame
             XCTAssertGreaterThanOrEqual(pages.minY, finishes.maxY, "statistics cards side by side")
         }
+        #if os(iOS)
+        // Run 49609462860 flags these semantic-font labels as partly unscalable, but the
+        // unchanged code passes locally on iOS 26.5. Measure their actual growth in
+        // testStatisticsAndPrivacyTextScaleToAccessibilitySize instead; other checks remain.
+        let scalingLabels = statisticsScalingLabels
+        try audit("statistics") { issue in
+            issue.auditType == .dynamicType
+                && issue.element.map { scalingLabels.contains($0.label) } == true
+        }
+        #else
         try audit("statistics")
+        #endif
 
         #if os(iOS)
         app.tabBars.buttons["More"].tap()
@@ -144,10 +211,17 @@ final class AccessibilityUITests: TokuUITestCase {
         // that size. The same code passed in the run before, and locally the audit reported no
         // Dynamic Type issue on this screen in six audits: its verdict varies from run to run.
         let moreHeaders = ["Settings", "About"]
+        // Run 49638196998 reports the same false Dynamic Type issue for the privacy text's
+        // semantic fonts. The scaling test measures both its title and body at both sizes.
+        let privacyLabels = element("about.privacy").staticTexts.allElementsBoundByIndex
+            .map(\.label)
         try audit("more") { issue in
             guard [.textClipped, .dynamicType].contains(issue.auditType) else { return false }
             guard let element = issue.element else { return issue.auditType == .dynamicType }
             if issue.auditType == .dynamicType, moreHeaders.contains(element.label) { return true }
+            if issue.auditType == .dynamicType, privacyLabels.contains(element.label) {
+                return true
+            }
             // The version row reads "Version, 0.4.0 (1)".
             return moreRows.contains { element.label.hasPrefix($0) }
         }
@@ -164,7 +238,7 @@ final class AccessibilityUITests: TokuUITestCase {
     /// Close the sheet on screen with its Cancel button (on the Mac, the window's own copy: a
     /// Touch Bar mirrors it and that copy can't be clicked).
     @MainActor
-    private func cancelSheet() throws {
+    private func cancelSheet(containing identifier: String) throws {
         #if os(macOS)
         let cancel = app.windows.firstMatch.buttons["Cancel"].firstMatch
         #else
@@ -172,10 +246,45 @@ final class AccessibilityUITests: TokuUITestCase {
         #endif
         try waitFor(cancel)
         open(cancel)
+        #if os(macOS)
         try waitForGone(cancel)
+        #else
+        // The audit can leave the Cancel expectation bound to a stale snapshot: CI's tree
+        // and screenshot already show the detail screen. Query the sheet's content afresh
+        // and require the underlying toolbar to be usable before continuing.
+        try waitFor(element("detail.more"), toBe: "hittable with \(identifier) dismissed") {
+            $0.isHittable && !self.element(identifier).exists
+        }
+        #endif
     }
 
     // MARK: - Audit
+
+    #if os(iOS)
+    /// Wait until the app's accessibility tree answers promptly. In run 49711310237, right after
+    /// a relaunch on the CI runner, one tree query took 12 s (0.45 s before the relaunch), and
+    /// the audit that followed hit XCTest's own deadline ("Audit failed to complete in time").
+    /// A full-tree search for the keyboard, the query that stalled, must answer within 2 s
+    /// twice in a row.
+    @MainActor
+    private func waitForResponsiveTree(
+        before screen: String, file: StaticString, line: UInt
+    ) throws {
+        var prompt = 0
+        let responsive = poll(timeout: 60) {
+            let start = Date()
+            _ = app.keyboards.firstMatch.exists
+            prompt = Date().timeIntervalSince(start) < 2 ? prompt + 1 : 0
+            return prompt >= 2
+        }
+        if responsive { return }
+        attachTree()
+        XCTFail(
+            "\(screen): the accessibility tree still answers slowly after 60 s",
+            file: file, line: line)
+        throw NSError(domain: "TokuUITests", code: 3)
+    }
+    #endif
 
     @MainActor
     private func audit(
@@ -184,6 +293,9 @@ final class AccessibilityUITests: TokuUITestCase {
     ) throws {
         // Let lazy rows and the (offline) cover pipeline settle, so the audit sees still cells.
         Thread.sleep(forTimeInterval: 2)
+        #if os(iOS)
+        try waitForResponsiveTree(before: screen, file: file, line: line)
+        #endif
         var found: [String] = []
         var skipped: [String] = []
         #if os(iOS)

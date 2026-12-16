@@ -223,6 +223,25 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+      # Booting the simulator took 5–16 min of the job's hour inside the test step (runs
+      # 49711310237, 49728442833). Boot it in the background while the Rust framework builds.
+      - name: Boot iOS Simulator (background)
+        run: |
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          runtimes = json.load(sys.stdin)["devices"]
+          sdk = [int(p) for p in sys.argv[1].split(".")]
+          version = lambda r: [int(p) for p in r.rsplit("iOS-", 1)[1].split("-")]
+          ios = [r for r in runtimes if ".SimRuntime.iOS-" in r and version(r) <= sdk]
+          for runtime in sorted(ios, key=version, reverse=True):
+              for device in runtimes[runtime]:
+                  if device["name"] == "iPhone 17 Pro":
+                      print(device["udid"]); sys.exit()
+          sys.exit(f"No iPhone 17 Pro simulator for iOS SDK {sys.argv[1]}; runtimes: {sorted(runtimes)}")' "$sdk")
+          echo "Booting iPhone 17 Pro $udid (iOS SDK $sdk)"
+          echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
+          nohup xcrun simctl bootstatus "$udid" -b > "$RUNNER_TEMP/simulator-boot.log" 2>&1 &
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
@@ -239,12 +258,13 @@ jobs:
       - name: Test on iOS Simulator
         working-directory: toku-apple
         run: |
+          time xcrun simctl bootstatus "$SIMULATOR_UDID" -b
           xcodebuild -project Toku.xcodeproj -scheme Toku \
-            -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
             -configuration Debug test -resultBundlePath "$RUNNER_TEMP/toku-ios.xcresult" \
             CODE_SIGNING_ALLOWED=NO
       - name: Upload iOS test results
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: toku-ios-xcresult

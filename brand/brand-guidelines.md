@@ -4,7 +4,7 @@ toku is a kafkade app. It shares the kafkade app system with its sibling
 [brega](https://github.com/kafkade/brega/blob/main/brand/brand-guidelines.md):
 the Flexoki palette, Space Grotesk and IBM Plex, a flat mark on the rounded
 tile, and the ember dot as the family signature. Each app owns one colour;
-toku's is deep teal.
+toku's is havana, a dark chocolate leather.
 
 Open [preview.html](preview.html) in a browser to see every variation side by
 side.
@@ -34,19 +34,20 @@ its bowl. The pilcrow is reading itself: the next passage, where you left off.
 
 | Name | Hex | Role |
 | --- | --- | --- |
-| Deep teal | `#1C6C66` | Light tile. toku's own colour (Flexoki cyan-700). |
-| Light teal | `#3AA99F` | Pilcrow on the dark tile. |
+| Havana | `#40200D` | Light tile. toku's own colour (Flexoki orange-900). |
+| Light saddle | `#E0B98A` | Pilcrow on the dark tile (custom: a light tint of the leather). |
 | Ember | `#AF3029` | The dot (light). kafkade's accent. |
 | Ember, dark | `#D14D41` | The dot (dark). |
 | Night | `#1C1B1A` | Dark tile; wordmark on light backgrounds. |
-| Paper | `#FFFCF0` | Pilcrow on teal; light background; wordmark on dark. |
+| Paper | `#FFFCF0` | Pilcrow on havana; light background; wordmark on dark. |
 
-Paper on deep teal is 6.0 : 1, matching brega's ink arrow on yellow (6.3 : 1),
-so the two icons carry the same weight side by side.
+Paper on havana is 14.3 : 1 and the light saddle pilcrow on night is 9.4 : 1. The app's
+own interface colours (saddle accent, antique gilt titles) are in `DESIGN.md`; antique
+gilt is not brega's signal yellow, which toku never uses.
 
-**Never put the ember dot directly on teal.** Ember and teal are almost equally
-light (about 1 : 1), so the dot only reads because the paper ring sits between
-them. Keep the ring at every size.
+**Never put the ember dot directly on havana.** Ember holds only 2.3 : 1 on it,
+so the dot only reads because the paper ring sits between them. Keep the ring at
+every size.
 
 Every kafkade app's tile colour and measured contrast are in the
 [colour registry](https://github.com/kafkade/brand/blob/main/docs/colour-registry.md).
@@ -72,7 +73,7 @@ Every kafkade app's tile colour and measured contrast are in the
 | Wordmark only | `assets/toku-wordmark.svg` |
 | Horizontal lockup, light backgrounds | `assets/toku-lockup-horizontal-paper.svg` |
 | Horizontal lockup, dark backgrounds | `assets/toku-lockup-horizontal-night.svg` |
-| Horizontal lockup, on deep teal | `assets/toku-lockup-horizontal-teal.svg` |
+| Horizontal lockup, on havana | `assets/toku-lockup-horizontal-havana.svg` |
 | Stacked lockup, light / dark | `assets/toku-lockup-stacked-paper.svg`, `assets/toku-lockup-stacked-night.svg` |
 | GitHub social preview | `social/banner-github-1280x640.png` (upload in repository settings) |
 
@@ -87,7 +88,7 @@ transparency; iOS, macOS, and watchOS apply the mask:
 - `toku-appicon-{light,dark,tinted}-1024.svg` and `.png`: one 1024×1024 image
   per iOS 26 appearance. Use the light PNG for Windows and web icons too.
 - `layers/pilcrow.svg` and `layers/dot.svg`: separate foreground layers for
-  Icon Composer (`.icon`), with deep teal `#1C6C66` as the background fill. The
+  Icon Composer (`.icon`), with havana `#40200D` as the background fill. The
   inset ring is already cut out of the pilcrow layer. Let the system add the
   Liquid Glass highlights; don't bake shadows or gradients into the layers.
 
@@ -99,8 +100,8 @@ transparency; iOS, macOS, and watchOS apply the mask:
 ## Don't
 
 - Recolour the dot, fill the inset ring, or remove the paper ring.
-- Put the light icon on a deep-teal background (use the dark icon, as in the
-  teal lockup).
+- Put the light icon on a havana background (use the dark icon, as in the
+  havana lockup).
 - Redraw the pilcrow from a font, round its terminals, or mirror it.
 - Use brega's signal yellow, or another kafkade app's colour, as toku's tile.
 - Set the wordmark in another typeface, in capitals, or with a capital T.

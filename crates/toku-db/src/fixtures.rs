@@ -10,6 +10,8 @@
 //! - Tags: "dark" as a general tag (Neuromancer) and as a mood tag (Dune); "sci-fi" (Dune).
 //! - Shelves: regular "Favorites" (Dune, Neuromancer); smart "Long reads" (`pages:>400`:
 //!   Dune, Project Hail Mary).
+//! - Imported Classic has a publisher ("Penguin Classics"), a read count of 3, a two-line
+//!   review, and two notes (the newer of them two lines); no other book has any of these.
 
 use std::path::Path;
 
@@ -41,11 +43,21 @@ struct Seed<'a> {
 }
 
 fn add(repo: &BookRepository<'_>, seed: Seed<'_>) -> Result<Book, DbError> {
+    add_with(repo, seed, |_| {})
+}
+
+/// `add`, with `fill` setting fields `Seed` doesn't carry before the book is created.
+fn add_with(
+    repo: &BookRepository<'_>,
+    seed: Seed<'_>,
+    fill: impl FnOnce(&mut Book),
+) -> Result<Book, DbError> {
     let mut book = Book::new(seed.title);
     book.page_count = seed.pages;
     book.status = seed.status;
     book.rating = seed.rating;
     book.format = seed.format;
+    fill(&mut book);
     repo.create_book(&book)?;
     for (i, name) in seed.authors.iter().enumerate() {
         repo.add_book_author(
@@ -192,8 +204,9 @@ pub fn seed_demo_library(db: &Database, today: NaiveDate) -> Result<(), DbError>
             format: BookFormat::Physical,
         },
     )?;
-    // Marked read with no finish date, like a Goodreads import.
-    add(
+    // Marked read with no finish date, like a Goodreads import, with what Goodreads also
+    // brings: a publisher, a read count, a review, and private notes (#330).
+    let classic = add_with(
         &repo,
         Seed {
             title: "Imported Classic",
@@ -203,6 +216,23 @@ pub fn seed_demo_library(db: &Database, today: NaiveDate) -> Result<(), DbError>
             rating: Some(7),
             format: BookFormat::Physical,
         },
+        |book| {
+            book.publisher = Some("Penguin Classics".to_string());
+            book.read_count = Some(3);
+        },
+    )?;
+    crate::insert_review(
+        db,
+        &Uuid::now_v7(),
+        &classic.id,
+        "A slow start, then impossible to put down.\nThe ending still surprises me.",
+    )?;
+    crate::insert_note(db, &Uuid::now_v7(), &classic.id, "Lent to Sam in 2019.")?;
+    crate::insert_note(
+        db,
+        &Uuid::now_v7(),
+        &classic.id,
+        "Reread for the book club.\nChapter 12 is the best part.",
     )?;
     let deleted = add(
         &repo,

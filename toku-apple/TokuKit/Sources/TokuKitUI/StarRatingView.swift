@@ -16,7 +16,7 @@ public struct StarRatingView: View {
                 let filled = Double(star) <= rating
                 let half = Double(star) - 0.5 == rating
                 Image(systemName: filled ? "star.fill" : (half ? "star.leadinghalf.filled" : "star"))
-                    .foregroundStyle(Color.accentColor)
+                    .inkOnSelection(Color.accentColor)
                     .font(.caption2)
             }
         }

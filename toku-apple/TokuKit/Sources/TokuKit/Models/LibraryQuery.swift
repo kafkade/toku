@@ -67,6 +67,13 @@ public struct BookDetail: Decodable, Equatable, Sendable {
     public let isbns: [String]
     public let goodreadsId: String?
     public let calibreId: Int?
+    public let publisher: String?
+    /// How many times Goodreads says the book was read; it can exceed the dated readings.
+    public let readCount: Int?
+    /// The book's review text.
+    public let review: String?
+    /// The book's notes, newest first.
+    public let notes: [BookNote]
     public let tags: [Tag]
     /// Regular shelves the book is on.
     public let shelves: [String]
@@ -82,9 +89,9 @@ public struct BookDetail: Decodable, Equatable, Sendable {
     public let openSessionId: String?
 
     enum CodingKeys: String, CodingKey {
-        case description, durationMinutes, contributors, isbns, goodreadsId, calibreId, tags,
-            shelves, sessions, recentProgress, availableTransitions, currentProgress,
-            openSessionId
+        case description, durationMinutes, contributors, isbns, goodreadsId, calibreId,
+            publisher, readCount, review, notes, tags, shelves, sessions, recentProgress,
+            availableTransitions, currentProgress, openSessionId
     }
 
     public init(from decoder: Decoder) throws {
@@ -96,6 +103,10 @@ public struct BookDetail: Decodable, Equatable, Sendable {
         isbns = try c.decode([String].self, forKey: .isbns)
         goodreadsId = try c.decodeIfPresent(String.self, forKey: .goodreadsId)
         calibreId = try c.decodeIfPresent(Int.self, forKey: .calibreId)
+        publisher = try c.decodeIfPresent(String.self, forKey: .publisher)
+        readCount = try c.decodeIfPresent(Int.self, forKey: .readCount)
+        review = try c.decodeIfPresent(String.self, forKey: .review)
+        notes = try c.decodeIfPresent([BookNote].self, forKey: .notes) ?? []
         tags = try c.decode([Tag].self, forKey: .tags)
         shelves = try c.decode([String].self, forKey: .shelves)
         sessions = try c.decode([ReadingSessionEntry].self, forKey: .sessions)
@@ -116,6 +127,13 @@ public struct BookDetail: Decodable, Equatable, Sendable {
     public var openSession: ReadingSessionEntry? {
         sessions.first { $0.id == openSessionId }
     }
+}
+
+/// A private note on a book.
+public struct BookNote: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let content: String
+    public let createdAt: String
 }
 
 public struct Contributor: Codable, Equatable, Hashable, Sendable {

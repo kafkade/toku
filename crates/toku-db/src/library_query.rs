@@ -567,6 +567,14 @@ pub struct ProgressEntry {
     pub logged_at: String,
 }
 
+/// A private note on the book (for example a Goodreads export's Private Notes).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BookNote {
+    pub id: String,
+    pub content: String,
+    pub created_at: String,
+}
+
 /// Everything the book screen shows.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BookDetail {
@@ -578,6 +586,14 @@ pub struct BookDetail {
     pub isbns: Vec<String>,
     pub goodreads_id: Option<String>,
     pub calibre_id: Option<i64>,
+    pub publisher: Option<String>,
+    /// How many times Goodreads says the book was read; it can exceed the finished readings,
+    /// which have dates (D3 in `specs/001-lossless-goodreads-import`).
+    pub read_count: Option<i32>,
+    /// The book's review text (the newest live one; a book has at most one).
+    pub review: Option<String>,
+    /// The book's live notes, newest first.
+    pub notes: Vec<BookNote>,
     pub tags: Vec<BookTag>,
     /// Regular shelves the book is on.
     pub shelves: Vec<String>,
@@ -601,7 +617,7 @@ pub fn book_detail(db: &Database, id: &Uuid) -> Result<BookDetail, DbError> {
         .query_row(
             "SELECT b.id, b.title, b.subtitle, b.status, b.rating, b.page_count, b.format,
                     b.pub_date, b.language, b.created_at, b.description, b.duration_minutes,
-                    b.goodreads_id, b.calibre_id
+                    b.goodreads_id, b.calibre_id, b.publisher, b.read_count
              FROM books b WHERE b.id = ?1 AND b.deleted_at IS NULL",
             [&id_str],
             |r| {
@@ -624,11 +640,22 @@ pub fn book_detail(db: &Database, id: &Uuid) -> Result<BookDetail, DbError> {
                     r.get::<_, Option<i32>>(11)?,
                     r.get::<_, Option<String>>(12)?,
                     r.get::<_, Option<i64>>(13)?,
+                    r.get::<_, Option<String>>(14)?,
+                    r.get::<_, Option<i32>>(15)?,
                 ))
             },
         )
         .optional()?;
-    let Some((mut book, description, duration_minutes, goodreads_id, calibre_id)) = row else {
+    let Some((
+        mut book,
+        description,
+        duration_minutes,
+        goodreads_id,
+        calibre_id,
+        publisher,
+        read_count,
+    )) = row
+    else {
         return Err(DbError::NotFound(format!("book {id_str}")));
     };
     book.catalog_number = catalog_numbers(&tx, &[id_str.as_str()])?
@@ -667,6 +694,33 @@ pub fn book_detail(db: &Database, id: &Uuid) -> Result<BookDetail, DbError> {
         "SELECT s.name FROM book_shelves bs JOIN shelves s ON s.id = bs.shelf_id
          WHERE bs.book_id = ?1 ORDER BY s.name COLLATE NOCASE",
     )?;
+
+    // Blank text (spaces, tabs, line breaks) shows as nothing, so it's left out like a
+    // missing value. Ties on the timestamp fall back to insertion order (rowid).
+    let review: Option<String> = tx
+        .query_row(
+            "SELECT content FROM reviews
+             WHERE book_id = ?1 AND deleted_at IS NULL AND TRIM(COALESCE(content, ''), ' ' || char(9, 10, 13)) <> ''
+             ORDER BY updated_at DESC, rowid DESC LIMIT 1",
+            [&id_str],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let notes: Vec<BookNote> = {
+        let mut stmt = tx.prepare(
+            "SELECT id, content, created_at FROM notes
+             WHERE book_id = ?1 AND deleted_at IS NULL AND TRIM(content, ' ' || char(9, 10, 13)) <> ''
+             ORDER BY created_at DESC, rowid DESC",
+        )?;
+        stmt.query_map([&id_str], |r| {
+            Ok(BookNote {
+                id: r.get(0)?,
+                content: r.get(1)?,
+                created_at: r.get(2)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?
+    };
 
     let tags: Vec<BookTag> = {
         let mut stmt = tx.prepare(
@@ -769,6 +823,10 @@ pub fn book_detail(db: &Database, id: &Uuid) -> Result<BookDetail, DbError> {
         isbns,
         goodreads_id,
         calibre_id,
+        publisher: publisher.filter(|p| !p.trim().is_empty()),
+        read_count,
+        review,
+        notes,
         tags,
         shelves,
         sessions,
@@ -1051,6 +1109,76 @@ mod tests {
             book_detail(&db, &Uuid::now_v7()),
             Err(DbError::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn detail_shows_publisher_read_count_review_and_notes() {
+        let db = demo();
+        let id = |title: &str| {
+            let page = query_books(&db, &q(|q| q.text = Some(title.into()))).unwrap();
+            Uuid::parse_str(&page.books[0].id).unwrap()
+        };
+        let classic_id = id("imported classic");
+        let classic = book_detail(&db, &classic_id).unwrap();
+        assert_eq!(classic.publisher.as_deref(), Some("Penguin Classics"));
+        assert_eq!(classic.read_count, Some(3));
+        assert_eq!(
+            classic.review.as_deref(),
+            Some("A slow start, then impossible to put down.\nThe ending still surprises me.")
+        );
+        let notes: Vec<&str> = classic.notes.iter().map(|n| n.content.as_str()).collect();
+        assert_eq!(
+            notes,
+            [
+                "Reread for the book club.\nChapter 12 is the best part.",
+                "Lent to Sam in 2019."
+            ],
+            "newest first, line breaks kept"
+        );
+
+        let dune = book_detail(&db, &id("dune")).unwrap();
+        assert_eq!(dune.publisher, None);
+        assert_eq!(dune.read_count, None);
+        assert_eq!(dune.review, None);
+        assert!(dune.notes.is_empty());
+
+        // Deleted and blank entries show as nothing; the newest live review wins.
+        db.conn
+            .execute(
+                "UPDATE notes SET deleted_at = '2026-06-01T00:00:00+00:00'
+                 WHERE content = 'Lent to Sam in 2019.'",
+                [],
+            )
+            .unwrap();
+        crate::insert_note(&db, &Uuid::now_v7(), &classic_id, "  \n ").unwrap();
+        db.conn
+            .execute(
+                "UPDATE reviews SET deleted_at = '2026-06-01T00:00:00+00:00' WHERE book_id = ?1",
+                [classic_id.to_string()],
+            )
+            .unwrap();
+        let classic = book_detail(&db, &classic_id).unwrap();
+        assert_eq!(classic.review, None);
+        assert_eq!(classic.notes.len(), 1);
+        crate::insert_review(&db, &Uuid::now_v7(), &classic_id, "Second thoughts.").unwrap();
+        assert_eq!(
+            book_detail(&db, &classic_id).unwrap().review.as_deref(),
+            Some("Second thoughts.")
+        );
+        db.conn
+            .execute(
+                "UPDATE books SET publisher = '  ' WHERE id = ?1",
+                [classic_id.to_string()],
+            )
+            .unwrap();
+        assert_eq!(book_detail(&db, &classic_id).unwrap().publisher, None);
+
+        let json = serde_json::to_value(book_detail(&db, &classic_id).unwrap()).unwrap();
+        assert_eq!(json["read_count"], 3);
+        assert_eq!(
+            json["notes"][0]["content"],
+            "Reread for the book club.\nChapter 12 is the best part."
+        );
     }
 
     #[test]

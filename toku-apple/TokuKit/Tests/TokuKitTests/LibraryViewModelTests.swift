@@ -193,6 +193,22 @@ final class LibraryViewModelTests: XCTestCase {
         let progress = try ffi.getBookDetail(id: hailMary.id).recentProgress
         XCTAssertEqual(progress.map(\.value), [250, 120])
         XCTAssertEqual(progress.first?.progressType, .page)
+        XCTAssertNil(detail.publisher)
+        XCTAssertNil(detail.readCount)
+        XCTAssertNil(detail.review)
+        XCTAssertEqual(detail.notes, [])
+
+        // What a Goodreads import brings beyond reads (#330).
+        let classic = try XCTUnwrap(
+            try ffi.queryBooks(BookQuery(text: "imported classic")).books.first)
+        let imported = try ffi.getBookDetail(id: classic.id)
+        XCTAssertEqual(imported.publisher, "Penguin Classics")
+        XCTAssertEqual(imported.readCount, 3)
+        XCTAssertEqual(
+            imported.review, "A slow start, then impossible to put down.\nThe ending still surprises me.")
+        XCTAssertEqual(
+            imported.notes.map(\.content),
+            ["Reread for the book club.\nChapter 12 is the best part.", "Lent to Sam in 2019."])
     }
 
     func testStatsMatchTheEngineForThisYearAndAllTime() async throws {

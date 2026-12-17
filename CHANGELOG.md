@@ -17,12 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and is in your backups (#293)
 - JSON and CSV exports include each book's publisher and read count, and the CSV export
   also its date added (#293)
-- A new look for the iPhone and Mac apps: deep teal for the frame (the iPhone's Reading header,
-  the Mac sidebar), warm neutrals everywhere else, and book covers as the only colour. Status is
-  always a symbol and a word, and every book shows its number in your library (№ 0412, in the
-  order you added it) (#279)
+- The book screen on iPhone and Mac shows what a Goodreads import brings beyond your reads:
+  the publisher, your review and private notes (with their line breaks), and how many times
+  Goodreads says you read the book, when it's more than once. They're read-only for now
+  (#330)
+- A new look for the iPhone and Mac apps, in the colours of a leather-bound book: dark havana
+  leather for the frame (the iPhone's Reading header, the Mac sidebar) with titles in gilt,
+  saddle brown for buttons and marks, warm neutrals everywhere else, and book covers as the
+  only other colour. Status is always a symbol and a word, and every book shows its number in
+  your library (№ 0412, in the order you added it) (#279, #340)
 - **Reading** is the iPhone's first tab (and **Now Reading** in the Mac sidebar and above the
-  Mac library): the books you're reading, each filled with a teal wash as far as you've read,
+  Mac library): the books you're reading, each filled with a tan wash as far as you've read,
   with **Log** one tap away, and your newest Want to Read books below (#279)
 - The Mac sidebar lists Want to Read, Read, On Hold, and Abandoned with how many books each
   holds; choosing one filters the library to it (#279)
@@ -315,6 +320,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rating is ignored and reported in the preview (#272)
 - Updating reading progress from a book's detail screen now saves it; it was silently
   discarded before (#262)
+- The Mac sidebar's icons are clearly visible again; they had taken the sidebar's own colour
+  and almost disappeared (#338)
+- On a selected row of the Mac library, the number, status, date, subtitle, and rating stars
+  are readable; they kept their usual colours on the selection and were hard to see
 
 ### Security
 

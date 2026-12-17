@@ -49,7 +49,7 @@ enum SidebarItem: String, Identifiable, CaseIterable {
     }
 }
 
-/// Sidebar view with section-grouped navigation, on toku's deep-teal shell.
+/// Sidebar view with section-grouped navigation, on toku's havana shell.
 struct SidebarView: View {
     @Binding var selection: SidebarItem?
     @EnvironmentObject var appState: AppState
@@ -63,6 +63,7 @@ struct SidebarView: View {
             } header: {
                 header("Reading")
             }
+            .listItemTint(Self.iconTint)
 
             Section {
                 StatusCountRow(
@@ -85,6 +86,7 @@ struct SidebarView: View {
             } header: {
                 header("Library")
             }
+            .listItemTint(Self.iconTint)
 
             Section {
                 Label("Statistics", systemImage: SidebarItem.stats.systemImage)
@@ -93,6 +95,7 @@ struct SidebarView: View {
             } header: {
                 header("Insights")
             }
+            .listItemTint(Self.iconTint)
 
             Section {
                 Label("Import", systemImage: SidebarItem.importBooks.systemImage)
@@ -104,13 +107,14 @@ struct SidebarView: View {
             } header: {
                 header("Manage")
             }
+            .listItemTint(Self.iconTint)
         }
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
         .background(Theme.sidebar)
         .foregroundStyle(Theme.onShell)
         // AppKit draws the selected row in the accent colour of the scheme: in the light scheme
-        // that is deep teal (paper text 6:1); the dark scheme's lighter teal would fail.
+        // that is saddle brown (paper text 9.4:1); the dark scheme's lighter orange would fail.
         .environment(\.colorScheme, .light)
         .accessibilityLabel("Sidebar")
         .navigationTitle("toku")
@@ -126,9 +130,12 @@ struct SidebarView: View {
         }
     }
 
+    /// Sidebar icons otherwise take the accent, which almost vanishes on the sidebar (#338).
+    private static let iconTint = ListItemTint.fixed(Theme.onShell)
+
     private func header(_ title: String) -> some View {
         Text(title)
-            .foregroundStyle(Theme.onShell.opacity(0.85))
+            .foregroundStyle(Theme.gilt)
             .accessibilityAddTraits(.isHeader)
     }
 }

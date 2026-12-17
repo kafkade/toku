@@ -3,7 +3,7 @@ import TokuKit
 import TokuKitUI
 
 /// The Reading screen (iPhone's first tab, the Mac's Now Reading): the books being read, each
-/// card filled with a teal wash as far as the reading has come, a one-tap Log button, and the
+/// card filled with a tan wash as far as the reading has come, a one-tap Log button, and the
 /// newest Want to Read books below.
 struct ReadingNowView: View {
     @ObservedObject var viewModel: ReadingNowViewModel
@@ -99,11 +99,12 @@ struct ReadingNowView: View {
     }
 
     #if os(iOS)
-    /// The deep-teal header band: the screen's title and this year's count, in paper.
+    /// The havana header band: the screen's title in gilt and this year's count in paper.
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Reading")
                 .font(.largeTitle.bold())
+                .foregroundStyle(Theme.gilt)
                 .accessibilityAddTraits(.isHeader)
             Text(subtitle)
                 .font(.headline.weight(.regular))
@@ -159,7 +160,7 @@ struct ReadingNowView: View {
 }
 
 /// A book being read: cover, title, author, and progress on a card whose ground fills with a
-/// teal wash as far as the reading has come; Log is one tap away.
+/// tan wash as far as the reading has come; Log is one tap away.
 struct ReadingCard: View {
     let item: NowReadingItem
     let open: () -> Void
@@ -206,7 +207,7 @@ struct ReadingCard: View {
                     .fontWeight(.semibold)
             }
             .buttonStyle(.borderedProminent)
-            .tint(Theme.shell)
+            .tint(Theme.action)
             .accessibilityLabel("Log progress for \(item.book.title)")
             .accessibilityIdentifier("reading.log.\(item.book.title)")
         }
@@ -234,7 +235,7 @@ struct ReadingCard: View {
     }
 }
 
-/// The card's ground: the card colour, washed with pale teal up to `fraction`, with a teal rule
+/// The card's ground: the card colour, washed with pale tan up to `fraction`, with an accent rule
 /// along the bottom of the washed part. At accessibility text sizes and with Increase Contrast,
 /// only the rule is drawn, so text always sits on one plain ground. Decorative: the progress
 /// is also in the card's text.

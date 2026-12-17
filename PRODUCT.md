@@ -44,7 +44,7 @@ See `README.md`, `ROADMAP.md`, and `docs/release-alpha.md` (current scope). iPho
 ## Brand Commitments
 
 - The wordmark and app display name are lowercase: **toku** (prose in existing docs uses "Toku").
-- Mark: a typeset pilcrow (¶) with the ember dot inset in its bowl, on deep teal `#1C6C66`; see `brand/brand-guidelines.md`.
+- Mark: a typeset pilcrow (¶) with the ember dot inset in its bowl, on havana `#40200D`; see `brand/brand-guidelines.md`.
 - The name comes from 読 ("to read") and nods to 積ん読 (tsundoku), letting
   unread books pile up, without judgment.
 - toku is a kafkade app (kafkade.com) and shares the kafkade app system used by

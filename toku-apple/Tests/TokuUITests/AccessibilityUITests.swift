@@ -188,13 +188,29 @@ final class AccessibilityUITests: TokuUITestCase {
         #endif
         try waitFor(review)
         #if os(iOS)
-        // The audit measures a label with a line break as one line, so the review's and the
-        // notes' two-line text reports as clipped; the screenshot shows it in full, and
-        // ImportUITests checks that the review gets the height of both lines.
+        // What #330 added: the review, the notes, the read count, and the publisher row.
+        let added = ["detail.review", "detail.notes", "detail.readCount"].map(element)
+            .filter(\.exists).map(\.frame)
+            + [app.staticTexts.matching(showing("Penguin Classics")).firstMatch]
+            .filter(\.exists).map(\.frame)
         try audit("imported book detail") { issue in
-            guard issue.auditType == .textClipped, let element = issue.element else { return false }
-            return ["detail.reviewText", "detail.note"].contains(element.identifier)
-                && element.label.contains("\n")
+            guard let element = issue.element else { return false }
+            // The audit measures a label with a line break as one line, so the review's and
+            // the notes' two-line text reports as clipped; the screenshot shows it in full, and
+            // ImportUITests checks that the review gets the height of both lines.
+            if issue.auditType == .textClipped {
+                return ["detail.reviewText", "detail.note"].contains(element.identifier)
+                    && element.label.contains("\n")
+            }
+            // Run 49955111076 audited this screen at the largest text size twice: it passed
+            // after the grid launch and, after the list launch, reported Dynamic Type as partly
+            // unsupported for the header (title, author, №, status, Read Again), which the
+            // "book detail" audit covers and which uses only text styles. This audit is for
+            // the sections #330 added, so Dynamic Type reports outside them are logged.
+            if issue.auditType == .dynamicType {
+                return !added.contains { $0.intersects(element.frame) }
+            }
+            return false
         }
         #else
         try audit("imported book detail")

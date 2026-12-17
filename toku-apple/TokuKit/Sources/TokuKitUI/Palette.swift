@@ -23,6 +23,28 @@ extension Color {
     public static let readableError = Color(light: 0xAF3029, dark: 0xE8705F)
 }
 
+extension View {
+    /// `color`, except on a selected, emphasized row (`backgroundProminence` increased, such as
+    /// the Mac table's selection), where it becomes the primary style the system draws there:
+    /// a fixed ink on the selection's accent would fall far short of 4.5:1.
+    public func inkOnSelection(_ color: Color) -> some View {
+        modifier(InkOnSelection(color: color))
+    }
+}
+
+private struct InkOnSelection: ViewModifier {
+    let color: Color
+    @Environment(\.backgroundProminence) private var prominence
+
+    func body(content: Content) -> some View {
+        if prominence == .increased {
+            content.foregroundStyle(.primary)
+        } else {
+            content.foregroundStyle(color)
+        }
+    }
+}
+
 #if os(macOS)
 extension NSColor {
     fileprivate convenience init(rgb: UInt32) {

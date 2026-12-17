@@ -1393,8 +1393,10 @@ pub unsafe extern "C" fn toku_now_reading(
 
 /// Everything the book screen shows, as JSON: the book's list fields plus `description`,
 /// `duration_minutes`, `contributors` (name, role), `isbns`, `goodreads_id`, `calibre_id`,
-/// `tags` (name, tag_type), `shelves`, `sessions` (newest first), and `recent_progress`
-/// (newest first, at most 200). `ErrorNotFound` for an unknown or deleted book.
+/// `publisher`, `read_count`, `review` (text), `notes` (id, content, created_at; newest
+/// first), `tags` (name, tag_type), `shelves`, `sessions` (newest first), and
+/// `recent_progress` (newest first, at most 200). `ErrorNotFound` for an unknown or deleted
+/// book.
 ///
 /// # Safety
 /// - `db` must be a valid handle from `toku_open`.

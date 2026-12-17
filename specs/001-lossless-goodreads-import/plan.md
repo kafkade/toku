@@ -169,7 +169,7 @@ Covering checks before review are the commands in [quickstart.md](quickstart.md)
 | Current attempt | `toku-db` `reading::tests::backfilled_read_does_not_hide_open_attempt` | Passed | Fails with the old ordering; passes with it |
 | Undo | `toku-import` `goodreads::tests::import_goodreads_undo` (with a review and a note) | Passed | Failed with a foreign-key error before T032; passes after |
 | CI parity | `cargo fmt --all -- --check`; `cargo clippy` (gating set, `--all-targets`, `-D warnings`); `cargo test -p toku-db --features sqlcipher-vendored-openssl`; `cargo +1.92 check` (gating set); `cargo build -p toku-cli`; `cargo check -p toku-sync` | Passed | 2026-12-14; SQLCipher feature: 271 passed |
-| Owner check | Quickstart section 8 on the owner's Mac | Blocked: needs the owner's export and device | |
+| Owner check | Quickstart section 8 on the owner's Mac | Passed | 2026-12-16, Debug Mac build of `main` (`7a1c871`, ad-hoc entitlements: no iCloud) on a throwaway `TOKU_DATA_DIR` library; the live library was not modified. The owner's full Goodreads export imported every row; finishes in the library matched the export's Date Read values for every year and month, and read-shelf rows without a date added none. Statistics in the app showed the current year's finishes and month; the Mac app shows only This Year and All Time, so 2024 and the other earlier years were checked with the same Rust stats engine (`toku stats --year`, on a scratch copy of the test library): finishes, finished pages, and books per month equal the export's. Second import: the preview reported every book already in the library; a committed re-import (CLI, scratch copy) imported 0, updated 0, skipped all, 0 errors, and left every table identical |
 
 ## Revisions
 

@@ -69,9 +69,10 @@ existing library.
   (regular or smart), and sort by title, author, rating, status, pages, or date added. The
   query runs in Rust (`toku_query_books`) one page of 100 at a time; more load as you scroll.
   An empty library offers Goodreads import (and ISBN scanning on iPhone).
-- **Book detail**: metadata, description, identifiers (ISBN, Goodreads, Calibre), tags,
-  shelves, reading sessions, and recent progress (`toku_get_book_detail`). Covers are a
-  generated placeholder until #267.
+- **Book detail**: metadata (with the publisher), description, identifiers (ISBN, Goodreads,
+  Calibre), tags, shelves, the book's review and notes (read-only, line breaks kept), reading
+  sessions with Goodreads' read count when it's over one, and recent progress
+  (`toku_get_book_detail`). Covers are a generated placeholder until #267.
 - **Statistics**: *This year* shows dated finishes (UTC; a reread counts each time), their
   pages, and books per month; *All time* shows books marked Read and their pages, plus all
   dated finishes. These are the same numbers `toku stats` prints for the same library. Books

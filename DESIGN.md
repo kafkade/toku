@@ -1,25 +1,27 @@
 ---
 name: toku
-description: A pocket-edition programme for a personal library. Uniform rows, everything numbered, one restrained colour.
+description: A pocket-edition programme for a personal library. Uniform rows, everything numbered, havana leather with gilt titles.
 colors:
-  deep-teal: "#1C6C66"
-  deep-teal-dark: "#164F4A"
-  sidebar-teal: "#145458"
-  accent-teal-dark: "#3AA99F"
+  havana: "#40200D"
+  havana-deep: "#2E1A0F"
+  gilt: "#C8A465"
+  saddle: "#71320D"
+  saddle-dark: "#DA702C"
+  saddle-fill-dark: "#BC5215"
   paper: "#FFFCF0"
   paper-dark: "#100F0F"
   card: "#F2F0E5"
   card-dark: "#1C1B1A"
   rule: "#E6E4D9"
   rule-dark: "#282726"
-  wash: "#D9E7E0"
-  wash-dark: "#1E3533"
+  wash: "#EEE2D0"
+  wash-dark: "#2F2218"
   ink-secondary: "#575653"
   ink-secondary-dark: "#9F9D96"
   placeholder-ink: "#403E3C"
   placeholder-ink-dark: "#CECDC3"
-  status-on-hold: "#9D4310"
-  status-on-hold-dark: "#DA702C"
+  status-on-hold: "#205EA6"
+  status-on-hold-dark: "#66A0C8"
   status-abandoned: "#AF3029"
   status-abandoned-dark: "#E8705F"
   error-ink: "#AF3029"
@@ -97,13 +99,18 @@ spacing:
   xl: "20px"
 components:
   header-band:
-    backgroundColor: "{colors.deep-teal}"
+    backgroundColor: "{colors.havana}"
     textColor: "{colors.paper}"
     typography: "{typography.display}"
     padding: "12px 16px 20px"
+  header-band-title:
+    textColor: "{colors.gilt}"
+    typography: "{typography.display}"
   mac-sidebar:
-    backgroundColor: "{colors.sidebar-teal}"
+    backgroundColor: "{colors.havana-deep}"
     textColor: "{colors.paper}"
+  mac-sidebar-section-head:
+    textColor: "{colors.gilt}"
   reading-card:
     backgroundColor: "{colors.card}"
     rounded: "{rounded.lg}"
@@ -111,10 +118,10 @@ components:
   reading-card-wash:
     backgroundColor: "{colors.wash}"
   reading-card-wash-edge:
-    backgroundColor: "{colors.deep-teal}"
+    backgroundColor: "{colors.saddle}"
     height: "3px"
   log-button:
-    backgroundColor: "{colors.deep-teal}"
+    backgroundColor: "{colors.saddle}"
     textColor: "{colors.paper}"
     typography: "{typography.headline}"
   now-reading-strip-card:
@@ -123,7 +130,7 @@ components:
     padding: "8px"
     width: "270px"
   progress-bar:
-    backgroundColor: "{colors.deep-teal}"
+    backgroundColor: "{colors.saddle}"
     rounded: "{rounded.capsule}"
     height: "5px"
     width: "160px"
@@ -137,7 +144,7 @@ components:
     textColor: "{colors.ink-secondary}"
     typography: "{typography.label}"
   status-reading:
-    textColor: "{colors.deep-teal}"
+    textColor: "{colors.saddle}"
     typography: "{typography.label}"
   status-read:
     textColor: "{colors.ink-secondary}"
@@ -153,7 +160,7 @@ components:
     textColor: "{colors.placeholder-ink}"
     rounded: "{rounded.md}"
   reading-length-bar:
-    backgroundColor: "{colors.deep-teal}"
+    backgroundColor: "{colors.saddle}"
     rounded: "{rounded.capsule}"
     height: "6px"
   filter-chip:
@@ -162,7 +169,7 @@ components:
     rounded: "{rounded.capsule}"
     padding: "7px 14px"
   filter-chip-active:
-    backgroundColor: "{colors.deep-teal}"
+    backgroundColor: "{colors.havana}"
     textColor: "{colors.paper}"
     typography: "{typography.subheadline}"
     rounded: "{rounded.capsule}"
@@ -185,15 +192,15 @@ components:
 
 **Creative North Star: "The Pocket-Edition Programme".**
 
-toku looks like the printed programme of a small, well-kept library: uniform rows, every book numbered, one restrained colour. Deep teal owns the shell (the iPhone header band and the Mac sidebar) and the one primary action. Everything else sits on warm Flexoki paper and card neutrals. Book covers are the only multicolour element. The app does not use the category default of a cover wall with stars. A cover is a small, fixed-size object in a row, never a tile that fills the screen.
+toku looks like the printed programme of a small, well-kept library: uniform rows, every book numbered, and the colours of a leather-bound book. Havana, a dark chocolate leather, owns the shell (the iPhone header band and the Mac sidebar), with titles and section heads tooled in gilt. Saddle brown marks the one primary action and every control. Everything else sits on warm Flexoki paper and card neutrals. Book covers are the only multicolour element. The app does not use the category default of a cover wall with stars. A cover is a small, fixed-size object in a row, never a tile that fills the screen.
 
-The interface is native first. It uses San Francisco text styles at Dynamic Type sizes, the iPhone tab bar, and the Mac sidebar, table, and inspector, with no custom chrome where the platform already provides it. Density follows the job. The Mac library is a dense, sortable table for thousands of books (№, Title, Author, Status, Rating by default; Pages and Added on request). The iPhone Reading screen shows one card per book in progress. Progress appears in two places: as text on the card, and as a pale teal wash that fills the card's ground as far as the reading has come, ending in a thin teal edge.
+The interface is native first. It uses San Francisco text styles at Dynamic Type sizes, the iPhone tab bar, and the Mac sidebar, table, and inspector, with no custom chrome where the platform already provides it. Density follows the job. The Mac library is a dense, sortable table for thousands of books (№, Title, Author, Status, Rating by default; Pages and Added on request). The iPhone Reading screen shows one card per book in progress. Progress appears in two places: as text on the card, and as a pale tan wash that fills the card's ground as far as the reading has come, with a thin saddle-brown edge.
 
 Every count in the app is neutral. "3 books · 23 finished in 2026" is a tally, not a goal. Status always appears as a symbol and a word in ink tones, never as hue alone.
 
 **Key Characteristics:**
 
-- One hue (deep teal #1C6C66) on warm Flexoki neutrals; covers are the only multicolour.
+- One leather hue (havana #40200D, with saddle brown #71320D for controls) plus antique gilt (#C8A465) on the shell only, on warm Flexoki neutrals; covers are the only multicolour.
 - A catalogue № for every book (order added, at least four digits, tabular).
 - Tabular digits on every count, page, date, and duration.
 - Progress drawn as a wash that fills the card's ground, always repeated in text.
@@ -206,15 +213,18 @@ Each colour is a light and dark pair defined with `Color(light:dark:)`. The ligh
 
 ### Primary
 
-- **Deep Teal** (`deep-teal` / `deep-teal-dark`): toku's own colour (Flexoki cyan-700). It fills the iPhone Reading header band and the Log button. It is the "Reading" status ink, the reading-length bars, and the wash's edge. The app's AccentColor asset carries the same teal, so star ratings, tints, and system controls inherit it. On paper in dark appearance, controls and marks switch to **Accent Teal, Dark** (`accent-teal-dark`) so they stay readable; the shell itself darkens to `deep-teal-dark`.
-- **Sidebar Teal** (`sidebar-teal`): a fixed teal, deeper than the shell, used only for the Mac sidebar. It does not change between light and dark. The sidebar always renders in the light colour scheme, so AppKit draws the selected row in the accent deep teal (#1C6C66). The deeper sidebar keeps that row distinct, and paper text holds about 6:1 or better on both (8.4:1 on the sidebar). The token is the base colour: macOS 26's sidebar material tints what is rendered slightly (about #356A66 was sampled), and the system adds that material.
+- **Havana** (`havana`): toku's own colour, a dark chocolate leather (Flexoki orange-900). It fills the iPhone Reading header band and the active filter chip, with paper text at 14.3:1.
+- **Havana, Deep** (`havana-deep`): the header band in dark appearance, and the Mac sidebar, fixed in light and dark. Paper text holds 16.1:1 on it. The sidebar always renders in the light colour scheme, so AppKit draws the selected row in Saddle (#71320D), where paper text holds 9.4:1. The token is the base colour: macOS 26's sidebar material tints what is rendered slightly, and the system adds that material.
+- **Gilt** (`gilt`): gold tooling on the shell only: the iPhone header band's title and the Mac sidebar's section heads. It holds 6.3:1 on havana and 7.1:1 on havana-deep, but only 2.3:1 on paper, so it never sits on paper or card, and it never carries meaning.
+- **Saddle** (`saddle` / `saddle-dark`): the accent for controls and marks (Flexoki orange-800, orange-400 in dark): links, stars, icons, the "Reading" status ink, the progress and reading-length bars, and the wash's edge. It holds 9.4:1 on paper and 8.5:1 on card; Saddle, Dark holds 5.8:1 on dark paper and 5.2:1 on dark card.
+- **Saddle Fill, Dark** (`saddle-fill-dark`): what fills behind paper text in dark appearance (Flexoki orange-600): the Log button (`Theme.action`), and the AccentColor asset's dark value, which colours the system's prominent buttons and selected rows. White text holds 4.8:1 on it, and as a mark it holds 4.0:1 on dark paper. In light appearance these fills are Saddle (paper text 9.4:1). Saddle, Dark is too light for paper text, so it is used only as a mark on dark grounds.
 
 ### Neutral
 
-- **Paper** (`paper` / `paper-dark`): the page background on every screen, and the text and symbol colour on the teal shell (6:1 on deep teal).
+- **Paper** (`paper` / `paper-dark`): the page background on every screen, and the text and symbol colour on the havana shell (14.3:1 on havana).
 - **Card** (`card` / `card-dark`): reading cards, Now Reading strip cards, stat cards, and grouped rows on the page.
 - **Rule** (`rule` / `rule-dark`): hairline dividers between rows, the resting border of a strip card, and the cover placeholder's fill.
-- **Wash** (`wash` / `wash-dark`): pale teal fill that shows how far a reading has come. It is only ever drawn over a card.
+- **Wash** (`wash` / `wash-dark`): pale tan fill that shows how far a reading has come. It is only ever drawn over a card.
 - **Secondary Ink** (`ink-secondary` / `ink-secondary-dark`): authors, subtitles, the catalogue №, dates, counts, and the "Read" status. The system secondary grey falls just short of 4.5:1 on warm paper, so toku uses this colour instead.
 - **Placeholder Ink** (`placeholder-ink` / `placeholder-ink-dark`, at 60% opacity): the quiet book glyph on a cover placeholder.
 - Primary text uses the system primary label colour.
@@ -224,9 +234,9 @@ Each colour is a light and dark pair defined with `Color(light:dark:)`. The ligh
 Status inks colour a status's symbol and word, never a fill. The active states are Flexoki 600s in light appearance and 400s in dark; the settled states (Want to Read, Read) use Secondary Ink.
 
 - **Want to Read**: secondary ink (`ink-secondary`). Most of a library is Want to Read, so it stays quiet; its symbol and word set it apart from Read.
-- **Reading**: deep teal (`deep-teal` / `accent-teal-dark`).
+- **Reading**: saddle (`saddle` / `saddle-dark`).
 - **Read**: secondary ink (`ink-secondary`).
-- **On Hold**: orange (`status-on-hold`).
+- **On Hold**: blue (`status-on-hold`, Flexoki blue-600, blue-300 in dark). It moved off orange so that it never shares the leather's orange family; 6.4:1 on paper, 6.1:1 on dark card.
 - **Abandoned**: red (`status-abandoned`).
 
 ### Error Ink
@@ -235,9 +245,9 @@ Status inks colour a status's symbol and word, never a fill. The active states a
 
 ### Named Rules
 
-**The One Hue Rule.** Teal is the only interface hue. Covers are the only multicolour element. Placeholders, chips, and grounds stay neutral, never a random or per-book colour. toku never uses brega's signal yellow.
+**The Leather and Gilt Rule.** Havana and its saddle-brown accent are the only interface hue; gilt is their one companion, set only on the shell (the header band's title and the sidebar's section heads), never on paper or card and never for meaning. Covers are the only multicolour element. Placeholders, chips, and grounds stay neutral, never a random or per-book colour. Status inks (On Hold blue, Abandoned red) appear only as a symbol and a word. toku never uses brega's signal yellow.
 
-**The Readable Ground Rule.** Every text colour holds 4.5:1 or better on every ground it sits on (paper, card, and wash), in light and dark. Secondary Ink is 5.75:1 on the light wash and 4.8:1 on the dark wash. Status inks appear on paper and card only, never on the wash: the dark On Hold and Abandoned inks drop below 4.5:1 on it.
+**The Readable Ground Rule.** Every text colour holds 4.5:1 or better on every ground it sits on (paper, card, and wash), in light and dark. Secondary Ink is 5.7:1 on the light wash and 5.5:1 on the dark wash. Status inks appear on paper and card only, never on the wash: the dark On Hold and Abandoned inks drop below 4.5:1 on it.
 
 **The Readable Error Rule.** Error text is Error Ink, never the system red. It holds 4.5:1 or better on paper and card in light and dark. An error is always worded, never signalled by colour alone.
 
@@ -255,7 +265,7 @@ Status inks colour a status's symbol and word, never a fill. The active states a
 
 Sizes are the system defaults at the standard Dynamic Type size; every role scales with the user's setting.
 
-- **Display** (Large Title, bold): the iPhone Reading header band title only, in paper on deep teal.
+- **Display** (Large Title, bold): the iPhone Reading header band title only, in gilt on havana.
 - **Title** (Title 2, bold): the book title on the book detail screen.
 - **Section** (Title 3, semibold): section heads on the page, such as "Want to Read".
 - **Headline** (Headline): reading-card titles, the Now Reading strip head, and the detail screen's contributor line.
@@ -277,21 +287,21 @@ Sizes are the system defaults at the standard Dynamic Type size; every role scal
 
 ## Layout
 
-- **iPhone.** The tab bar holds Reading, Library, Stats, and More, and Reading is the first tab. The Reading screen hides the navigation bar and opens with the teal header band. The band extends under the status bar and stretches on overscroll (padding 12 top, 16 sides, 20 bottom). The cards follow it in a single column with 12 spacing and 16 page padding.
-- **Mac.** A `NavigationSplitView` with the teal sidebar, a content column, and the book inspector. The sidebar sections are Reading (Now Reading), Library (All Books, Want to Read, Read, On Hold, Abandoned, then Grid View), Insights, and Manage, and every library row carries a count badge. The library is a native `Table` on paper with no alternating row colours. A Now Reading strip of compact washed cards (270 wide, spaced 10) sits above it on paper whenever no search or filter is active. The active-filters and count bar sits below the strip, on solid paper.
+- **iPhone.** The tab bar holds Reading, Library, Stats, and More, and Reading is the first tab. The Reading screen hides the navigation bar and opens with the havana header band. The band extends under the status bar and stretches on overscroll (padding 12 top, 16 sides, 20 bottom). The cards follow it in a single column with 12 spacing and 16 page padding.
+- **Mac.** A `NavigationSplitView` with the havana sidebar, a content column, and the book inspector. The sidebar sections are Reading (Now Reading), Library (All Books, Want to Read, Read, On Hold, Abandoned, then Grid View), Insights, and Manage, and every library row carries a count badge. The library is a native `Table` on paper with no alternating row colours. A Now Reading strip of compact washed cards (270 wide, spaced 10) sits above it on paper whenever no search or filter is active. The active-filters and count bar sits below the strip, on solid paper.
 - **Reading column.** The Reading content is capped at 760 wide and centred, so cards do not stretch across wide windows.
 - **Rhythm.** Spacing uses 2, 4, 8, 12, 16, and 20 (`spacing` tokens). Rows use 12 between cover and text and 3 between text lines. Rows are 8 vertical with a rule divider.
 - **Accessibility sizes.** At accessibility Dynamic Type sizes, every horizontal row (reading card, book row, status line, grid card status) restacks vertically and line limits are lifted. Text is never truncated to keep a row on one line.
 
 ## Elevation & Depth
 
-The system is flat and tonal. Depth comes from three layers: paper (the page), card (a step darker, holding what you act on), and wash (pale teal, for progress only). Dividers are rule hairlines. Covers are the one exception. As physical objects they may carry a soft system shadow: a radius of 3 on the detail cover, and on grid cards a radius of 1 at rest and 4 when selected. No other surface casts a shadow.
+The system is flat and tonal. Depth comes from three layers: paper (the page), card (a step darker, holding what you act on), and wash (pale tan, for progress only). Dividers are rule hairlines. Covers are the one exception. As physical objects they may carry a soft system shadow: a radius of 3 on the detail cover, and on grid cards a radius of 1 at rest and 4 when selected. No other surface casts a shadow.
 
 ### Named Rules
 
 **The Flat Ground Rule.** Paper, cards, sidebar, and header band never cast or receive shadows. To separate surfaces, step from paper to card or add a rule hairline.
 
-**The Plain Ground Rule.** The progress wash is decorative and drawn only at standard Dynamic Type sizes with Increase Contrast off. At accessibility sizes or with Increase Contrast on, only the 3-point teal edge is drawn, so text always sits on one plain ground. Progress is always also written in the card's text, and the wash is hidden from VoiceOver.
+**The Plain Ground Rule.** The progress wash is decorative and drawn only at standard Dynamic Type sizes with Increase Contrast off. At accessibility sizes or with Increase Contrast on, only the 3-point saddle edge is drawn, so text always sits on one plain ground. Progress is always also written in the card's text, and the wash is hidden from VoiceOver.
 
 ## Shapes
 
@@ -301,7 +311,7 @@ Corners are gently rounded and grow with the object. Covers are 2 in table cells
 
 ### Buttons
 
-- **Primary (Log):** a bordered-prominent button tinted deep teal, with "Log" and a plus symbol in semibold. It sits at the trailing edge of each reading card and is the screen's one-tap action. Sheets and the detail screen use bordered-prominent buttons for their main action (Log Progress, Start Reading) and bordered buttons for secondary ones, at large control size.
+- **Primary (Log):** a bordered-prominent button tinted Saddle (Saddle Fill in dark appearance, `Theme.action`), with "Log" and a plus symbol in semibold. It sits at the trailing edge of each reading card and is the screen's one-tap action. Sheets and the detail screen use bordered-prominent buttons for their main action (Log Progress, Start Reading) and bordered buttons for secondary ones, at large control size.
 - **Text links:** borderless buttons with text in the accent (`Theme.accent`), such as "See All 12" and "Try Again".
 - **Logging leads while reading.** On the book screen of a book being read, logging comes first. On the Mac, an inline Log Progress form sits above the action buttons. On iPhone, "Log Progress" is the prominent action. Finish… is then a regular bordered button; it is prominent only when the book is not being read.
 - **Log sheet:** the toolbar's confirmation button is "Log", next to Cancel. On iPhone the value field starts empty, with the last logged value as its prompt.
@@ -309,14 +319,14 @@ Corners are gently rounded and grow with the object. Covers are 2 in table cells
 
 ### Chips
 
-- **Status filter chip (iPhone library):** a Subheadline capsule with 7×14 padding. At rest it is regular weight in primary text on Card. When active it is semibold paper text on deep teal, reported to VoiceOver as selected. The active state uses the shell's teal pair, which keeps paper text at 6:1 or more in both appearances; the dark-mode accent teal is never used here.
+- **Status filter chip (iPhone library):** a Subheadline capsule with 7×14 padding. At rest it is regular weight in primary text on Card. When active it is semibold paper text on havana, reported to VoiceOver as selected. The active state uses the shell's havana pair, which keeps paper text at 14:1 or more in both appearances; Saddle, Dark is never used here.
 - **Removable filter chip:** Footnote text and an xmark symbol on a capsule of the tint at 15% opacity, padding 4×10.
 - **Tag / shelf chip:** Caption text on a capsule of the system quaternary fill, padding 4×8, in a flowing layout.
 
 ### Cards / Containers
 
 - **Reading card:** a 12-radius card with 12 padding. It holds a cover (48×72), title (Headline), author (Subheadline, Secondary Ink), progress text ("p. 148 of 245 · 60%", tabular), and the Log button. The ground is the progress wash (see the Plain Ground Rule). A context menu offers Open, Log Progress…, and Abandon….
-- **Now Reading strip card (Mac):** an 8-radius card, 270 wide, with 8 padding. It holds a 36×54 cover, title (Callout semibold), author, and progress, all on the same wash. A small prominent deep-teal "Log" button sits at the trailing edge. Its border is a 1-point rule hairline, which becomes a 2-point accent border when the card is selected.
+- **Now Reading strip card (Mac):** an 8-radius card, 270 wide, with 8 padding. It holds a 36×54 cover, title (Callout semibold), author, and progress, all on the same wash. A small prominent saddle "Log" button sits at the trailing edge. Its border is a 1-point rule hairline, which becomes a 2-point accent border when the card is selected.
 - **Stat card:** an accent SF Symbol (Title 2), a bold tabular value (Title 3), and a Subheadline label, on a 12-radius card with 16 padding.
 
 ### Lists and Tables
@@ -327,7 +337,7 @@ Corners are gently rounded and grow with the object. Covers are 2 in table cells
 ### Navigation
 
 - **iPhone:** the native tab bar, tinted by the accent. The header band acts as the Reading screen's title, and pushed screens bring the navigation bar back.
-- **Mac sidebar:** a native sidebar list on Sidebar Teal, with its content background hidden, forced to the light colour scheme. It uses paper text and symbols, with section headers in paper at 85% opacity. The selected row is the accent deep teal, drawn by AppKit. Status rows (Want to Read, Read, On Hold, Abandoned) and All Books carry count badges. The window title is lowercase "toku".
+- **Mac sidebar:** a native sidebar list on Havana, Deep, with its content background hidden, forced to the light colour scheme. It uses paper text, and its icons are fixed to paper (`listItemTint`) because the system would otherwise tint them with the accent, which almost vanishes on the sidebar. Section heads are gilt. The selected row is Saddle, drawn by AppKit. Status rows (Want to Read, Read, On Hold, Abandoned) and All Books carry count badges. The window title is lowercase "toku".
 
 ### Cover Placeholder
 
@@ -335,17 +345,21 @@ Used until a cover image exists, or when there is none: a rule-coloured block wi
 
 ### Progress Bar
 
-On the book screen of a book being read, a progress line ("p. 250 of 496 · 50%", Subheadline, tabular) sits under the status, with a thin bar below it. The bar is a 5-high capsule, 160 wide (scaled with Caption), filled in accent teal to the fraction over a rule track. VoiceOver skips the bar, because the line states the progress.
+On the book screen of a book being read, a progress line ("p. 250 of 496 · 50%", Subheadline, tabular) sits under the status, with a thin bar below it. The bar is a 5-high capsule, 160 wide (scaled with Caption), filled in saddle to the fraction over a rule track. VoiceOver skips the bar, because the line states the progress.
 
 ### Reading-Length Bar
 
-A history row on the detail screen draws each past reading as a 6-high teal capsule. Its length is the reading's days relative to the book's longest reading, with a maximum of 160 scaled with Caption and a minimum of 6. The day count ("12 days", tabular Caption, Secondary Ink) is always written beside it.
+A history row on the detail screen draws each past reading as a 6-high saddle capsule. Its length is the reading's days relative to the book's longest reading, with a maximum of 160 scaled with Caption and a minimum of 6. The day count ("12 days", tabular Caption, Secondary Ink) is always written beside it.
+
+### Review and Notes
+
+The book screen shows the reader's review and private notes read-only, each as its own section (Headline title, Body text, selectable, line breaks kept), between Shelves and Reading History. Several notes are listed newest first with a rule hairline between them. A section appears only when it has text; there are no empty placeholders. The publisher is a Details row. When Goodreads' read count is more than one, Reading History opens with "Read 3 times (Goodreads)" in tabular Subheadline and Secondary Ink, since it can exceed the dated readings listed below it.
 
 ## Do's and Don'ts
 
 ### Do
 
-- **Do** use deep teal for the shell (the iPhone header band, and the Mac sidebar's selection on Sidebar Teal) and for the one primary action per card. Keep everything else on paper, card, and rule.
+- **Do** use havana for the shell (the iPhone header band and the Mac sidebar), gilt for the shell's titles and section heads, and saddle for the one primary action per card and every control. Keep everything else on paper, card, and rule.
 - **Do** render every status with `StatusLabel`: symbol plus word, in its ink.
 - **Do** give every book its catalogue № ("№ 0412") and set every number in tabular digits.
 - **Do** repeat any progress shown by wash or bar length in text beside it.
@@ -353,16 +367,17 @@ A history row on the detail screen draws each past reading as a 6-high teal caps
 - **Do** restack horizontal rows vertically and lift line limits at accessibility Dynamic Type sizes.
 - **Do** make Log the leading action for a book being read; keep Finish… secondary.
 - **Do** set error text in Error Ink (#AF3029 / #E8705F), not the system red.
-- **Do** mark an active filter chip with deep teal and paper text (the shell pair), and resting chips with Card.
-- **Do** drop the wash (keep its teal edge) at accessibility sizes and under Increase Contrast.
+- **Do** mark an active filter chip with havana and paper text (the shell pair), and resting chips with Card.
+- **Do** drop the wash (keep its saddle edge) at accessibility sizes and under Increase Contrast.
 
 ### Don't
 
 - **Don't** build a cover wall with stars as the library's primary view. Covers are fixed 2:3 objects in uniform rows.
-- **Don't** introduce a second interface hue, per-book colours, or random placeholder colours. Covers are the only multicolour element.
+- **Don't** introduce another interface hue beyond the leather and its gilt, per-book colours, or random placeholder colours. Covers are the only multicolour element.
 - **Don't** show status, completion, or rating by colour alone.
-- **Don't** set status inks on the teal wash or the teal shell.
-- **Don't** put the ember dot (#AF3029) directly on teal (brand rule). The app UI does not use the ember dot.
+- **Don't** set status inks on the wash or the havana shell.
+- **Don't** put the ember dot (#AF3029) directly on havana (brand rule: it keeps its paper ring). The app UI does not use the ember dot.
 - **Don't** use brand faces (Space Grotesk, IBM Plex) or fixed point sizes for interface text.
 - **Don't** add shadows to paper, cards, the sidebar, or the header band.
+- **Don't** set gilt on paper or card (2.3:1), or use it to mark state.
 - **Don't** frame counts as goals or streaks. Tallies are neutral ("23 finished in 2026").

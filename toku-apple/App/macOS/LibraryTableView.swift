@@ -40,7 +40,7 @@ struct LibraryTableView: View {
             TableColumn("№") { book in
                 Text(book.catalogNumber.map { String(format: "%04d", $0) } ?? "")
                     .monospacedDigit()
-                    .foregroundStyle(Theme.inkSecondary)
+                    .inkOnSelection(Theme.inkSecondary)
                     .accessibilityLabel(book.catalogLabel ?? "")
             }
             .width(min: 40, ideal: 44, max: 64)
@@ -82,7 +82,7 @@ struct LibraryTableView: View {
             TableColumn("Added", value: \.addedSortKey) { book in
                 Text(book.createdAt.map { String($0.prefix(10)) } ?? "—")
                     .monospacedDigit()
-                    .foregroundStyle(Color.readableSecondary)
+                    .inkOnSelection(Color.readableSecondary)
             }
             .width(min: 76, ideal: 80)
         }
@@ -205,7 +205,7 @@ private struct TitleCell: View {
                 if let subtitle = book.subtitle {
                     Text(subtitle)
                         .font(.caption)
-                        .foregroundStyle(Color.readableSecondary)
+                        .inkOnSelection(Color.readableSecondary)
                 }
             }
         }
@@ -215,7 +215,7 @@ private struct TitleCell: View {
     }
 }
 
-/// The books being read, above the Mac library: compact cards washed teal to their progress,
+/// The books being read, above the Mac library: compact cards washed tan to their progress,
 /// each with Log one click away. Selecting a card shows the book in the detail pane.
 private struct NowReadingStrip: View {
     @ObservedObject var viewModel: ReadingNowViewModel
@@ -277,7 +277,7 @@ private struct NowReadingStrip: View {
             .accessibilityIdentifier("nowReading.\(item.book.title)")
             Button("Log") { logging = item }
                 .buttonStyle(.borderedProminent)
-                .tint(Theme.shell)
+                .tint(Theme.action)
                 .controlSize(.small)
                 .accessibilityLabel("Log progress for \(item.book.title)")
                 .accessibilityIdentifier("nowReading.log.\(item.book.title)")

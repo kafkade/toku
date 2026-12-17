@@ -164,6 +164,42 @@ final class AccessibilityUITests: TokuUITestCase {
         try waitFor(element("library.count"))
         try audit("library")
 
+        // A book with what a Goodreads import brings (#330): publisher, review, notes, and a
+        // read count, audited where they show.
+        let classic = element("book.Imported Classic")
+        #if os(iOS)
+        // At the largest text sizes a grid card is wider than its column, so its frame overlaps
+        // the next card's (a tap there opened Gödel's Proof; #341); its cover stays in its column.
+        let cover = classic.images.firstMatch
+        try scrollIntoView(cover)
+        open(cover)
+        #else
+        try waitFor(classic)
+        open(classic)
+        #endif
+        // Only this book has a review, so it shows the click landed (on the Mac the pane
+        // already shows a book's title).
+        let review = element("detail.review")
+        #if os(macOS)
+        if !review.waitForExistence(timeout: 5) { open(classic) }
+        #else
+        try waitFor(element("detail.title"))
+        try scrollIntoView(review)
+        #endif
+        try waitFor(review)
+        #if os(iOS)
+        // The audit measures a label with a line break as one line, so the review's and the
+        // notes' two-line text reports as clipped; the screenshot shows it in full, and
+        // ImportUITests checks that the review gets the height of both lines.
+        try audit("imported book detail") { issue in
+            guard issue.auditType == .textClipped, let element = issue.element else { return false }
+            return ["detail.reviewText", "detail.note"].contains(element.identifier)
+                && element.label.contains("\n")
+        }
+        #else
+        try audit("imported book detail")
+        #endif
+
         #if os(macOS)
         app.descendants(matching: .any)["sidebar.grid"].firstMatch.click()
         try waitFor(element("book.Dune"))
@@ -257,6 +293,28 @@ final class AccessibilityUITests: TokuUITestCase {
         }
         #endif
     }
+
+    #if os(iOS)
+    /// Swipe until `element` can be tapped, then wait for the scroll to stop: a swipe keeps
+    /// coasting, and a tap computed mid-scroll lands on a neighbour (at the largest text size
+    /// a run opened Gödel's Proof, the card next to the one asked for).
+    @MainActor
+    private func scrollIntoView(_ element: XCUIElement) throws {
+        for _ in 0..<10 where !element.exists || !element.isHittable { app.swipeUp() }
+        var last = CGRect.null
+        let settled = poll(timeout: 10) {
+            guard element.exists else { return false }
+            let frame = element.frame
+            defer { last = frame }
+            return frame == last
+        }
+        guard settled, element.isHittable else {
+            attachTree()
+            XCTFail("\(element) isn't on screen after scrolling")
+            throw NSError(domain: "TokuUITests", code: 4)
+        }
+    }
+    #endif
 
     // MARK: - Audit
 

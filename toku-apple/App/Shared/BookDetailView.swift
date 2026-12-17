@@ -86,6 +86,20 @@ struct BookDetailView: View {
                             section("Shelves") { chips(detail.shelves) }
                                 .accessibilityIdentifier("detail.shelves")
                         }
+                        if let review = detail.review {
+                            section("Review") {
+                                Text(review)
+                                    .textSelection(.enabled)
+                                    .accessibilityIdentifier("detail.reviewText")
+                            }
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("detail.review")
+                        }
+                        if !detail.notes.isEmpty {
+                            section("Notes") { notes(detail.notes) }
+                                .accessibilityElement(children: .contain)
+                                .accessibilityIdentifier("detail.notes")
+                        }
                         section("Reading History") { history(detail) }
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("detail.history")
@@ -464,6 +478,9 @@ struct BookDetailView: View {
         if let minutes = detail.durationMinutes {
             MetadataRow(label: "Length", value: "\(minutes / 60) h \(minutes % 60) min")
         }
+        if let publisher = detail.publisher {
+            MetadataRow(label: "Publisher", value: publisher)
+        }
         if let pubDate = book.pubDate {
             MetadataRow(label: "Published", value: pubDate)
         }
@@ -495,9 +512,28 @@ struct BookDetailView: View {
         }
     }
 
+    /// The book's private notes, newest first, each keeping its line breaks.
+    private func notes(_ notes: [BookNote]) -> some View {
+        ForEach(Array(notes.enumerated()), id: \.element.id) { index, note in
+            if index > 0 { Divider() }
+            Text(note.content)
+                .textSelection(.enabled)
+                .accessibilityIdentifier("detail.note")
+        }
+    }
+
     @ViewBuilder
     private func history(_ detail: BookDetail) -> some View {
-        if detail.sessions.isEmpty && detail.recentProgress.isEmpty {
+        // Goodreads' count of reads; only the reads it had dates for are listed below (D3).
+        let readCount = detail.readCount.flatMap { $0 > 1 ? $0 : nil }
+        if let readCount {
+            Text("Read \(readCount) times (Goodreads)")
+                .font(.subheadline)
+                .monospacedDigit()
+                .foregroundStyle(Theme.inkSecondary)
+                .accessibilityIdentifier("detail.readCount")
+        }
+        if detail.sessions.isEmpty && detail.recentProgress.isEmpty && readCount == nil {
             Text("No readings yet.")
                 .foregroundStyle(Theme.inkSecondary)
         }
@@ -633,7 +669,7 @@ private struct ReadingLengthBar: View {
     }
 }
 
-/// How far a reading has come, as a thin teal bar (the figure is written beside it). Up to
+/// How far a reading has come, as a thin accent bar (the figure is written beside it). Up to
 /// 160 points, narrower in a narrow pane.
 private struct ProgressBar: View {
     let fraction: Double

@@ -127,6 +127,80 @@ final class ImportUITests: TokuUITestCase {
             ).firstMatch)
     }
 
+    /// What a Goodreads import brings beyond reads shows read-only in book detail (#330): the
+    /// publisher, the review and notes with their line breaks, and a read count over one. A
+    /// book without them shows none of it, with no empty placeholders.
+    @MainActor
+    func testImportedReviewNotesPublisherAndReadCountShowInDetail() throws {
+        let csv = """
+            Book Id,Title,Author,ISBN,ISBN13,My Rating,Publisher,Date Read,Exclusive Shelf,My Review,Private Notes,Read Count
+            610,Annotated Book,Some Author,,,4,Penguin Classics,2024/03/15,read,First line.<br/>Second line.,"Lent to Sam.
+            Back in June.",3
+            611,Plain Book,Some Author,,,4,,2024/04/02,read,,,1
+
+            """
+        launch(csv: Data(csv.utf8), fixture: nil)
+        try openLibrary()
+        let start = inWindow("library.firstRun.import")
+        try waitForHittable(start)
+        open(start)
+        try choose()
+        try waitFor(preview("import.preview.new", 2))
+        try commit()
+        try waitFor(allInWindow("import.finished").matching(showing("Imported 2 books")).firstMatch)
+        open(inWindow("import.done"))
+
+        try openLibrary()
+        try openBook("Annotated Book")
+        try waitFor(app.staticTexts.matching(showing("Penguin Classics")).firstMatch)
+        let review = element("detail.reviewText")
+        scrollTo(review)
+        XCTAssertTrue(
+            [review.label, review.value as? String].contains("First line.\nSecond line."),
+            "the review keeps its line break: \(review.label)")
+        // Both lines get their height (the accessibility audit misreads this text as clipped).
+        let publisher = app.staticTexts.matching(showing("Penguin Classics")).firstMatch
+        XCTAssertGreaterThan(
+            review.frame.height, publisher.frame.height * 1.8, "the review shows both lines")
+        let note = element("detail.note")
+        try waitFor(note)
+        XCTAssertTrue(
+            [note.label, note.value as? String].contains("Lent to Sam.\nBack in June."),
+            "the note keeps its line break: \(note.label)")
+        let readCount = element("detail.readCount")
+        scrollTo(readCount)
+        try waitFor(readCount)
+        XCTAssertTrue(
+            [readCount.label, readCount.value as? String].contains("Read 3 times (Goodreads)"))
+
+        try openLibrary()
+        try openBook("Plain Book")
+        try waitFor(element("detail.history"))
+        for id in ["detail.review", "detail.notes", "detail.readCount"] {
+            XCTAssertFalse(element(id).exists, "\(id) has nothing to show")
+        }
+        XCTAssertFalse(app.staticTexts.matching(showing("Publisher")).firstMatch.exists)
+    }
+
+    @MainActor
+    private func openBook(_ title: String) throws {
+        let book = element("book.\(title)")
+        try waitFor(book)
+        open(book)
+        #if os(macOS)
+        if !element("detail.title").waitForExistence(timeout: 5) { open(book) }
+        #endif
+        try waitFor(element("detail.title"))
+    }
+
+    /// Swipe the detail screen until `element` is on screen (iPhone; the Mac pane is tall).
+    @MainActor
+    private func scrollTo(_ element: XCUIElement) {
+        #if os(iOS)
+        for _ in 0..<8 where !element.isHittable { app.swipeUp() }
+        #endif
+    }
+
     /// A re-import fills in what a book in the library is missing (#293): the preview counts it
     /// separately from new and unchanged books. One file does both here: its second row is the
     /// same Goodreads book, now with a read date.

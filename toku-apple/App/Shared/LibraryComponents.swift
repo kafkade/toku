@@ -321,7 +321,11 @@ struct BookCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        VStack(spacing: 6) {
+        // At accessibility sizes the grid has one column and the card fills it: a 140-point card
+        // can't hold the text (the status label alone grows past it), and text drawn past the
+        // card took taps meant for the card beside it (#341).
+        let fillsColumn = dynamicTypeSize.isAccessibilitySize
+        VStack(alignment: fillsColumn ? .leading : .center, spacing: 6) {
             CoverView(
                 bookID: book.id, title: book.title, author: book.authorDisplay, cornerRadius: 6,
                 height: 210, onImage: { hasCover = $0 }
@@ -363,7 +367,9 @@ struct BookCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(width: 140)
+        .frame(width: fillsColumn ? nil : 140)
+        .frame(maxWidth: fillsColumn ? .infinity : nil, alignment: .leading)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
             [book.title, book.authorDisplay, book.status.displayName,

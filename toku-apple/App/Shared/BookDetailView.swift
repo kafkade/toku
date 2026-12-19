@@ -138,7 +138,11 @@ struct BookDetailView: View {
                 )
             }
         }
+        // On the Mac the book shows in the inspector under its own heading, and the window keeps
+        // the screen's title.
+        #if os(iOS)
         .navigationTitle(viewModel.book?.title ?? "Book")
+        #endif
         .toolbar {
             if let detail = viewModel.current {
                 ToolbarItem(placement: .primaryAction) {

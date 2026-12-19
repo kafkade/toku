@@ -163,6 +163,7 @@ struct LibraryView: View {
                 FilterChip(title: "All", isActive: viewModel.statusFilter == nil) {
                     viewModel.statusFilter = nil
                 }
+                .accessibilityIdentifier("status.all")
                 ForEach(ReadingStatus.allCases) { status in
                     FilterChip(title: status.displayName, isActive: viewModel.statusFilter == status) {
                         viewModel.statusFilter = viewModel.statusFilter == status ? nil : status

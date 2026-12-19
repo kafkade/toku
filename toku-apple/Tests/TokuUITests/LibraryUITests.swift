@@ -117,6 +117,10 @@ final class LibraryUITests: TokuUITestCase {
         let besideBooks = pane.frame
         XCTAssertGreaterThanOrEqual(besideBooks.width, 280, "the inspector shows the book")
         XCTAssertEqual(besideBooks.maxX, window.maxX, accuracy: 1)
+        // On CI's 1024-point screen the content once ran past both edges of the window.
+        XCTAssertGreaterThanOrEqual(
+            app.descendants(matching: .any)["sidebar.library"].firstMatch.frame.minX, window.minX,
+            "the sidebar starts inside the window")
         for (entry, shown) in [
             ("sidebar.stats", "stats.periodFinishes"), ("sidebar.import", "import.choose"),
             ("sidebar.backup", "backup.create"),

@@ -3,13 +3,13 @@ import SwiftUI
 import TokuKit
 import TokuKitUI
 
-/// Root view with NavigationSplitView: sidebar + content + detail.
+/// Root view: a NavigationSplitView with the sidebar and the screen, plus the book pane beside
+/// the screens that list books.
 struct ContentView: View {
     @EnvironmentObject var appState: AppState
     @State private var selection: SidebarItem? = .library
     @State private var selectedBookID: String?
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    @State private var bookInspectorOpen = true
     @State private var addRequest: AddBookRequest?
     /// The book to open once the add sheet has closed.
     @State private var bookToOpen: String?
@@ -61,20 +61,20 @@ struct ContentView: View {
                 SidebarView(selection: $selection)
                     .navigationSplitViewColumnWidth(min: 160, ideal: 190, max: 260)
             } detail: {
-                screen
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel(selection?.rawValue ?? "Content")
-                    // A fresh window would otherwise give the table only ~200 points.
-                    .frame(minWidth: 380)
-                    // Only the screens that list books have a book to inspect (#337).
-                    .inspector(isPresented: bookInspectorPresented) {
-                        // Hidden inspector content stays alive, and its book's title and toolbar
-                        // buttons would show over Statistics; build it only while it shows.
-                        Group {
-                            if bookInspectorPresented.wrappedValue { bookInspector }
-                        }
-                        .inspectorColumnWidth(min: 280, ideal: 340, max: 520)
+                // Only the screens that list books have a book to show (#337). A fixed-width pane
+                // in plain layout: with SwiftUI's `.inspector` the window ignored the pane's width
+                // (on macOS 26 a 1024-point screen cut off the sidebar and the pane), and a split
+                // view gave the pane half the width the library table needs.
+                if selection?.listsBooks == true {
+                    HStack(spacing: 0) {
+                        screenColumn
+                        Divider()
+                        bookPane
+                            .frame(width: Self.bookPaneWidth)
                     }
+                } else {
+                    screenColumn
+                }
             }
             .searchable(
                 text: Binding(
@@ -99,9 +99,6 @@ struct ContentView: View {
                     vm.statusFilter = nil
                 }
             }
-            .onChange(of: selectedBookID) { _, id in
-                if id != nil { bookInspectorOpen = true }
-            }
             .onReceive(statusFilterChanges) { status in
                 guard selection?.isLibrary == true else { return }
                 let entry = status.flatMap(SidebarItem.entry(for:)) ?? .library
@@ -124,6 +121,15 @@ struct ContentView: View {
                 }
             }
         }
+    }
+
+    /// The screen, at least 380 points wide (a fresh window would otherwise give the table only
+    /// about 200).
+    private var screenColumn: some View {
+        screen
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(selection?.rawValue ?? "Content")
+            .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// The sidebar entry's screen.
@@ -169,8 +175,10 @@ struct ContentView: View {
         }
     }
 
+    static let bookPaneWidth: CGFloat = 340
+
     /// The selected book, beside the screens that list books.
-    private var bookInspector: some View {
+    private var bookPane: some View {
         Group {
             if let bookID = selectedBookID, let ffi = appState.ffi {
                 BookDetailView(bookID: bookID, ffi: ffi) { deleted in
@@ -187,16 +195,6 @@ struct ContentView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Book")
         .accessibilityIdentifier("bookPane")
-    }
-
-    /// Shown on the screens that list books, unless the reader dragged it closed; selecting a
-    /// book opens it again.
-    private var bookInspectorPresented: Binding<Bool> {
-        Binding(
-            get: { (selection?.listsBooks ?? false) && bookInspectorOpen },
-            // Only the reader closes it: hiding it on another screen isn't a choice to keep.
-            set: { if selection?.listsBooks == true { bookInspectorOpen = $0 } }
-        )
     }
 
     private var canAdd: Bool {

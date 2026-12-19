@@ -59,11 +59,15 @@ final class AccessibilityUITests: TokuUITestCase {
                     ? "UICTContentSizeCategoryAccessibilityXXXL" : "UICTContentSizeCategoryL",
             ]
             app.launch()
-            for tab in ["Stats", "More"] {
+            for tab in ["Stats", "More", "Library"] {
                 try waitFor(app.tabBars.buttons[tab])
                 app.tabBars.buttons[tab].tap()
                 let texts: [XCUIElement]
-                if tab == "Stats" {
+                if tab == "Library" {
+                    // The audit's Dynamic Type verdict on these varies (see `isSystemIssue`).
+                    try waitFor(element("library.count"))
+                    texts = [element("status.want-to-read"), element("library.count")]
+                } else if tab == "Stats" {
                     try waitFor(element("stats.periodFinishes"))
                     texts = statisticsScalingLabels.map {
                         app.staticTexts.matching(showing($0)).firstMatch
@@ -666,6 +670,16 @@ final class AccessibilityUITests: TokuUITestCase {
         }
         // The system search field truncates its own prompt at the largest text sizes.
         if auditType == .textClipped, element.elementType == .searchField { return true }
+        // The library's status chips and book count use text styles only, and they scale:
+        // `testStatisticsAndPrivacyTextScaleToAccessibilitySize` measures them at both sizes.
+        // The audit's Dynamic Type verdict on them varies with no code change (#334): run
+        // 50533312812 passed them in the grid at the default size, then failed the same chips in
+        // the list a step later; run 49901955865 (main) failed them at the largest size.
+        if auditType == .dynamicType,
+            element.identifier == "library.count" || element.identifier.hasPrefix("status.")
+        {
+            return true
+        }
         // iOS 26 fades content scrolling under the Liquid Glass tab bar (the scroll edge
         // effect), so text passing beneath it measures low contrast or partly hidden. The same
         // text passes once scrolled into view.

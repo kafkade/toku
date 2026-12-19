@@ -168,15 +168,11 @@ final class AccessibilityUITests: TokuUITestCase {
         // read count, audited where they show.
         let classic = element("book.Imported Classic")
         #if os(iOS)
-        // At the largest text sizes a grid card is wider than its column, so its frame overlaps
-        // the next card's (a tap there opened Gödel's Proof; #341); its cover stays in its column.
-        let cover = classic.images.firstMatch
-        try scrollIntoView(cover)
-        open(cover)
+        try scrollIntoView(classic)
         #else
         try waitFor(classic)
-        open(classic)
         #endif
+        open(classic)
         // Only this book has a review, so it shows the click landed (on the Mac the pane
         // already shows a book's title).
         let review = element("detail.review")

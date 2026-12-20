@@ -408,7 +408,15 @@ final class AccessibilityUITests: TokuUITestCase {
         #endif
         // Contrast reports to check against the text's own pixels (see below).
         var toMeasure: [(XCUIElement, AuditElement, String)] = []
-        try app.performAccessibilityAudit(for: .all) { issue in
+        // iPhone Dynamic Type reports that must reproduce before they fail (see
+        // `confirmDynamicType`).
+        var dynamicTypeReports: [DynamicTypeReport] = []
+        try performAudit(for: .all) {
+            found.removeAll()
+            skipped.removeAll()
+            toMeasure.removeAll()
+            dynamicTypeReports.removeAll()
+        } handler: { issue in
             // Every attribute read on an `XCUIElement` is its own query to the app, and the
             // library table reports hundreds of issues (one per loaded row): reading each
             // attribute again per check took the Mac audit past 20 minutes on the CI runner.
@@ -483,7 +491,17 @@ final class AccessibilityUITests: TokuUITestCase {
             }
             #endif
             let described = element.map(Self.describe)
-            found.append("\(issue.auditType): \(issue.compactDescription) — \(described ?? "no element")")
+            let finding = "\(issue.auditType): \(issue.compactDescription) — \(described ?? "no element")"
+            #if os(iOS)
+            if issue.auditType == .dynamicType, let element, !element.identifier.isEmpty {
+                dynamicTypeReports.append(
+                    DynamicTypeReport(
+                        identifier: element.identifier, elementType: element.elementType,
+                        label: element.label, frame: element.frame, finding: finding))
+                return true
+            }
+            #endif
+            found.append(finding)
             return true
         }
         #if os(macOS)
@@ -501,6 +519,25 @@ final class AccessibilityUITests: TokuUITestCase {
                     + "'\(element.label)' '\(element.value as? String ?? "")' at \(element.frame)")
             }
         }
+        #if os(iOS)
+        if !dynamicTypeReports.isEmpty {
+            if found.isEmpty {
+                let (confirmed, unconfirmed) = try confirmDynamicType(
+                    dynamicTypeReports, screen: screen, file: file, line: line)
+                found += confirmed
+                skipped += unconfirmed.map { "not reproduced by a second audit (#334): \($0)" }
+                // Visible on a passing CI run too (as an annotation), not only in the result
+                // bundle, so a recurring report can still be looked into.
+                for report in unconfirmed {
+                    print("::warning title=Audit report not reproduced (\(screen))::"
+                        + report.replacingOccurrences(of: "\n", with: " "))
+                }
+            } else {
+                // The screen fails anyway; report these with the rest.
+                found += dynamicTypeReports.map(\.finding)
+            }
+        }
+        #endif
         if !skipped.isEmpty {
             let note = XCTAttachment(string: skipped.joined(separator: "\n"))
             note.name = "\(screen): allowed audit issues"
@@ -513,6 +550,80 @@ final class AccessibilityUITests: TokuUITestCase {
                     file: file, line: line)
         }
     }
+
+    /// `performAccessibilityAudit`, tried again when the audit itself runs out of time (error
+    /// -56, "Audit failed to complete in time": the audit service on a loaded runner, not the
+    /// app; runs 49711310237 and 50548741445). `reset` clears what a partial attempt collected.
+    @MainActor
+    private func performAudit(
+        for types: XCUIAccessibilityAuditType, reset: () -> Void,
+        handler: @escaping (XCUIAccessibilityAuditIssue) throws -> Bool
+    ) throws {
+        let attempts = 3
+        for attempt in 1...attempts {
+            reset()
+            do {
+                try app.performAccessibilityAudit(for: types, handler)
+                return
+            } catch let error as NSError
+                where error.domain == "com.apple.xcode.xctest.accessibilityAudit"
+                && error.code == -56 && attempt < attempts
+            {
+                Thread.sleep(forTimeInterval: 5)
+            }
+        }
+    }
+
+    #if os(iOS)
+    /// Splits iPhone Dynamic Type reports into those that reproduce and those that don't. On the
+    /// CI simulator the audit's Dynamic Type verdict varies with no code change (#334: 39 of the
+    /// 40 failing audit reports in runs from Dec 9 to 19, 2026, on a different screen each run;
+    /// the same chips passed the grid audit and failed the list audit minutes apart in run
+    /// 50533312812). A report stands unless a second Dynamic Type audit of the same screen no
+    /// longer reports its element, and that element is still the only one with its identifier,
+    /// in the same place (`DynamicTypeReport.reproduces`). Persistent layout bugs, like the
+    /// statistics cards fixed in #331, report every time and still fail.
+    @MainActor
+    private func confirmDynamicType(
+        _ reports: [DynamicTypeReport], screen: String, file: StaticString, line: UInt
+    ) throws -> (confirmed: [String], unconfirmed: [String]) {
+        Thread.sleep(forTimeInterval: 2)
+        try waitForResponsiveTree(before: screen, file: file, line: line)
+        var reportedAgain: Set<String> = []
+        var unattributed = false
+        try performAudit(for: .dynamicType) {
+            reportedAgain.removeAll()
+            unattributed = false
+        } handler: { issue in
+            // A report the second audit can't tie to an identifier could be any element.
+            if let identifier = issue.element?.identifier, !identifier.isEmpty {
+                reportedAgain.insert(identifier)
+            } else {
+                unattributed = true
+            }
+            return true
+        }
+        var confirmed: [String] = []
+        var unconfirmed: [String] = []
+        for report in reports {
+            // The identifier property itself: `matching(identifier:)` also matches labels,
+            // titles, and values.
+            let matches = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier == %@", report.identifier))
+            let count = matches.count
+            let now = count == 1 ? matches.firstMatch : nil
+            let sameElement = now.map {
+                $0.elementType == report.elementType && $0.label == report.label
+            } ?? false
+            let reproduces = report.reproduces(
+                matchCount: count, frameNow: now?.frame, sameElement: sameElement,
+                reportedAgain: reportedAgain.contains(report.identifier),
+                unattributedReports: unattributed)
+            if reproduces { confirmed.append(report.finding) } else { unconfirmed.append(report.finding) }
+        }
+        return (confirmed, unconfirmed)
+    }
+    #endif
 
     /// Issues that belong to system-drawn controls, not to the app. Keep this list short and
     /// explain each entry.
@@ -741,6 +852,84 @@ final class AccessibilityUITests: TokuUITestCase {
 /// `XCUIElement` is a query to the app. (A snapshot reads them in one query, but copies the
 /// element's whole subtree, and on the Mac many issues belong to containers holding most of the
 /// window.)
+/// A Dynamic Type report from the first audit of a screen, captured while its element was on
+/// screen (`AuditElement` reads lazily).
+struct DynamicTypeReport {
+    let identifier: String
+    let elementType: XCUIElement.ElementType
+    let label: String
+    let frame: CGRect
+    let finding: String
+
+    /// Whether the report stands after a second Dynamic Type audit. It is dropped only when that
+    /// audit is known to be about the same element: exactly one element still has the identifier
+    /// (book cards' identifiers come from titles, which can repeat), with the same type and
+    /// label (`sameElement`), and it hasn't moved; and every report of the second audit names an
+    /// identifier. Anything else keeps the report.
+    func reproduces(
+        matchCount: Int, frameNow: CGRect?, sameElement: Bool, reportedAgain: Bool,
+        unattributedReports: Bool
+    ) -> Bool {
+        if reportedAgain || unattributedReports { return true }
+        guard matchCount == 1, sameElement, let frameNow else { return true }
+        return abs(frameNow.minX - frame.minX) > 1 || abs(frameNow.minY - frame.minY) > 1
+            || abs(frameNow.width - frame.width) > 1 || abs(frameNow.height - frame.height) > 1
+    }
+}
+
+/// The rule that lets a Dynamic Type report go unconfirmed (no app launch).
+final class DynamicTypeReportTests: XCTestCase {
+    private let report = DynamicTypeReport(
+        identifier: "status.read", elementType: .button, label: "Read",
+        frame: CGRect(x: 16, y: 243, width: 63, height: 32), finding: "dynamicType: status.read")
+
+    func testOnlyAnUnrepeatedReportOfTheSameUnmovedElementIsDropped() {
+        XCTAssertFalse(
+            report.reproduces(
+                matchCount: 1, frameNow: report.frame.offsetBy(dx: 0.5, dy: 0),
+                sameElement: true, reportedAgain: false, unattributedReports: false))
+    }
+
+    func testAReportRepeatedByTheSecondAuditStands() {
+        XCTAssertTrue(
+            report.reproduces(
+                matchCount: 1, frameNow: report.frame, sameElement: true, reportedAgain: true,
+                unattributedReports: false))
+    }
+
+    func testAReportStandsWhenItsElementIsAmbiguousGoneOrMoved() {
+        // Two elements share the identifier (two books with one title).
+        XCTAssertTrue(
+            report.reproduces(
+                matchCount: 2, frameNow: nil, sameElement: true, reportedAgain: false, unattributedReports: false))
+        // The element left the screen between the audits.
+        XCTAssertTrue(
+            report.reproduces(
+                matchCount: 0, frameNow: nil, sameElement: true, reportedAgain: false, unattributedReports: false))
+        // It moved (scrolled or relaid out), so the second audit saw another layout.
+        XCTAssertTrue(
+            report.reproduces(
+                matchCount: 1, frameNow: report.frame.offsetBy(dx: 0, dy: 40),
+                sameElement: true, reportedAgain: false, unattributedReports: false))
+    }
+
+    func testAReportStandsWhenAnotherElementTookTheSamePlace() {
+        // Same identifier and frame, but a different element (type or label changed).
+        XCTAssertTrue(
+            report.reproduces(
+                matchCount: 1, frameNow: report.frame, sameElement: false, reportedAgain: false,
+                unattributedReports: false))
+    }
+
+    /// A second-audit report without an element, or whose element has no identifier.
+    func testAReportStandsWhenTheSecondAuditCantNameAnElement() {
+        XCTAssertTrue(
+            report.reproduces(
+                matchCount: 1, frameNow: report.frame, sameElement: true, reportedAgain: false,
+                unattributedReports: true))
+    }
+}
+
 private final class AuditElement {
     private let element: XCUIElement
     init(_ element: XCUIElement) { self.element = element }

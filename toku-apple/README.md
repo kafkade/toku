@@ -263,6 +263,14 @@ Performance and accessibility (N-06, N-07; results in
   labels, contrast, hit regions, clipped text, Dynamic Type) on the main screens, on both
   platforms, with every test run. On iPhone it also audits at the largest accessibility text
   size.
+  On the iPhone simulator the audit's Dynamic Type verdict varies from run to run with no code
+  change (#334). There, a Dynamic Type report is dropped only when a second Dynamic Type audit
+  of the same screen doesn't repeat it and its element is certainly the same one (the only
+  element with that identifier, with the same type, label, and frame); the dropped report is
+  attached to the result and shown as a CI warning. Reports whose element has no identifier,
+  or can't be matched that way, still fail, as does every other kind of report (past the
+  documented allowances), on the Mac too. Only the audit's own timeout (domain
+  `com.apple.xcode.xctest.accessibilityAudit`, code -56) is retried, up to three attempts.
 - The app marks its work with signposts (subsystem `com.kafkade.toku`, category
   `performance`): Library Query (the query), Library Results (until the first row of the new
   result appears), Library Write (a library edit until the refreshed rows), Book Detail, Book

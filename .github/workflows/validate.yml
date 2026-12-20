@@ -6,9 +6,11 @@ on:
   pull_request:
     branches: [main]
 
+# A newer push to a pull request supersedes its running checks. Every push to main gets its own
+# group (its commit), so none is cancelled or replaced while pending: each merge is tested.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -76,15 +78,42 @@ jobs:
 
   # ── Rust checks ───────────────────────────────────────────────────────────────
 
-  test:
-    name: Test (${{ matrix.os }})
+  # One job per OS rather than a matrix: a matrix leg cancelled before a runner picked it up
+  # can leave the matrix's `needs` result at `success` (community discussion 211624), and the
+  # gate below must see each leg's own result.
+  test-linux:
+    name: Test (ubuntu-latest)
     needs: changes
     if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: | # ACTIVE_PACKAGES is split into -p flags on purpose
+          # shellcheck disable=SC2086
+          cargo test $ACTIVE_PACKAGES
+        shell: bash
+
+  test-macos:
+    name: Test (macos-latest)
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: | # ACTIVE_PACKAGES is split into -p flags on purpose
+          # shellcheck disable=SC2086
+          cargo test $ACTIVE_PACKAGES
+        shell: bash
+
+  test-windows:
+    name: Test (windows-latest)
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -147,11 +176,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      # A prebuilt binary from GitHub releases: the Docker-based cargo-deny action pulled its base
+      # image from Docker Hub, whose rate limits failed the job (run 49901955865, 401/429). The
+      # version is the one that action ran; deny.toml at the root still applies.
+      - uses: taiki-e/install-action@v2
         with:
-          manifest-path: crates/toku-ffi/Cargo.toml
-          arguments: --locked
-          command: check advisories
+          tool: cargo-deny@0.22.2
+      - run: cargo deny --manifest-path crates/toku-ffi/Cargo.toml --locked check advisories
 
   # ── Documentation ─────────────────────────────────────────────────────────────
 
@@ -181,7 +212,8 @@ jobs:
     needs: changes
     if: github.event_name == 'push' || needs.changes.outputs.apple-macos == 'true'
     runs-on: macos-26
-    timeout-minutes: 60
+    # Passing runs take 45–58 minutes; 90 leaves room for a slow runner.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -220,7 +252,8 @@ jobs:
     needs: changes
     if: github.event_name == 'push' || needs.changes.outputs.apple-ios == 'true'
     runs-on: macos-26
-    timeout-minutes: 60
+    # Passing runs take 45–58 minutes; 90 leaves room for a slow runner.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       # Booting the simulator took 5–16 min of the job's hour inside the test step (runs
@@ -323,18 +356,60 @@ jobs:
 
   # ── Summary gate ──────────────────────────────────────────────────────────────
   # Single required status check for branch protection. Downstream jobs may be
-  # skipped (path filters) — that is OK; only failures or cancellations block.
+  # skipped (path filters) — that is OK; failures, cancellations, and a failed change
+  # detection block.
   #
   # NOTE: This job is named "Validate" to match the required_status_checks in
   # kafkade/github-infra → repo_toku.tf. If you rename it, update the IaC first.
   validate:
     name: Validate
     if: always()
-    needs: [test, clippy, fmt, msrv, audit, markdownlint, apple-macos, apple-ios]
+    needs:
+      - changes
+      - test-linux
+      - test-macos
+      - test-windows
+      - clippy
+      - fmt
+      - msrv
+      - audit
+      - markdownlint
+      - apple-macos
+      - apple-ios
     runs-on: ubuntu-latest
     steps:
-      - name: Fail if any dependency failed
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: exit 1
-      - name: All checks passed
-        run: echo "All CI checks passed"
+      # Fails closed (#335). Change detection must succeed. On a push every job must succeed; on
+      # a pull request a job may be skipped only when its own path filter said "false" (a missing
+      # or renamed filter output fails rather than silently skipping a job). Failed, cancelled,
+      # or missing results fail the gate.
+      - name: Check every needed job
+        if: always()
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          cat > "$RUNNER_TEMP/gate.jq" <<'JQ'
+            # The verdict on `toJSON(needs)`, given `--arg event <github.event_name>`. True only
+            # when change detection succeeded and every other needed job succeeded, or, on a pull
+            # request, was skipped because its own path filter said "false". A missing or renamed
+            # filter output, a job missing from this map, or a failed, cancelled, or missing
+            # result makes it false.
+            . as $needs
+            # The path filter (an output of `changes`) deciding whether each job runs on a PR.
+            | {
+                "test-linux": "rust", "test-macos": "rust", "test-windows": "rust",
+                "clippy": "rust", "fmt": "rust", "msrv": "rust", "audit": "rust",
+                "markdownlint": "docs",
+                "apple-macos": "apple-macos", "apple-ios": "apple-ios"
+              } as $filters
+            | ($needs.changes.result == "success")
+              and ([$needs | keys[] | select(. != "changes")] == ($filters | keys))
+              and ($filters | to_entries | all(
+                  . as $job
+                  | ($needs[$job.key].result // "missing") as $result
+                  | ($needs.changes.outputs[$job.value] // "missing") as $ran
+                  | $result == "success"
+                    or ($event == "pull_request" and $result == "skipped" and $ran == "false")))
+          JQ
+          echo "$NEEDS" | jq -e --arg event "$EVENT" -f "$RUNNER_TEMP/gate.jq" > /dev/null

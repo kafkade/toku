@@ -376,9 +376,12 @@ async fn every_request_including_redirect_hops_is_paced() {
             "/authors/OL79034A.json"
         ]
     );
+    // Arrival times: jitter can pull them closer than the pacer's send-side spacing, so half
+    // the interval proves each hop was paced (unpaced ones arrive about 1 ms apart). The exact
+    // spacing is tested with paused time in `pacer.rs`.
     for pair in log.windows(2) {
         assert!(
-            pair[1].1 - pair[0].1 >= Duration::from_millis(190),
+            pair[1].1 - pair[0].1 >= Duration::from_millis(100),
             "{:?}",
             pair[1].1 - pair[0].1
         );

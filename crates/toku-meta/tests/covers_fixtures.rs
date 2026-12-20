@@ -163,12 +163,15 @@ async fn a_cover_id_follows_the_archive_redirects_and_is_saved_by_hash() {
     assert_eq!(file_name, format!("{hash}.jpg"));
     assert_eq!(std::fs::read(dir.path().join(&file_name)).unwrap(), image);
 
-    // Every hop went through the pacer.
+    // Every hop went through the pacer. These are arrival times, which scheduling jitter can
+    // pull closer than the pacer's send-side spacing (a 94.96 ms gap failed a 95 ms bound on
+    // Windows CI); unpaced requests arrive about 1 ms apart, so half the interval proves the
+    // pacing. The exact spacing is tested with paused time in `pacer.rs`.
     let log = server.log.lock().unwrap();
     assert_eq!(log.len(), 3);
     for pair in log.windows(2) {
         assert!(
-            pair[1].1 - pair[0].1 >= Duration::from_millis(95),
+            pair[1].1 - pair[0].1 >= Duration::from_millis(50),
             "{:?}",
             pair[1].1 - pair[0].1
         );

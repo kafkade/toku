@@ -36,6 +36,9 @@ enum SidebarItem: String, Identifiable, CaseIterable {
     /// The table shows for these entries.
     var isLibrary: Bool { self == .library || status != nil }
 
+    /// These entries' screens select books, so the book inspector shows beside them.
+    var listsBooks: Bool { isLibrary || self == .libraryGrid || self == .reading }
+
     var systemImage: String {
         switch self {
         case .reading: return "book"

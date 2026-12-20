@@ -3,7 +3,8 @@ import SwiftUI
 import TokuKit
 import TokuKitUI
 
-/// Root view with NavigationSplitView: sidebar + content + detail.
+/// Root view: a NavigationSplitView with the sidebar and the screen, plus the book pane beside
+/// the screens that list books.
 struct ContentView: View {
     @EnvironmentObject var appState: AppState
     @State private var selection: SidebarItem? = .library
@@ -59,68 +60,21 @@ struct ContentView: View {
             NavigationSplitView(columnVisibility: $columnVisibility) {
                 SidebarView(selection: $selection)
                     .navigationSplitViewColumnWidth(min: 160, ideal: 190, max: 260)
-            } content: {
-                Group {
-                    switch selection {
-                    case .reading:
-                        if let vm = appState.readingVM {
-                            ReadingNowView(
-                                viewModel: vm, ffi: appState.ffi,
-                                openBook: { selectedBookID = $0 },
-                                showInLibrary: { status in
-                                    appState.libraryVM?.clearFilters()
-                                    appState.libraryVM?.statusFilter = status
-                                    selection = SidebarItem.entry(for: status) ?? .library
-                                })
-                        }
-                    case .library, .wantToRead, .read, .onHold, .abandoned:
-                        if let vm = appState.libraryVM {
-                            LibraryTableView(
-                                viewModel: vm, selectedBookID: $selectedBookID,
-                                onImport: { selection = .importBooks }, onAdd: presentAdd)
-                        }
-                    case .libraryGrid:
-                        if let vm = appState.libraryVM {
-                            LibraryGridView(
-                                viewModel: vm, selectedBookID: $selectedBookID,
-                                onImport: { selection = .importBooks }, onAdd: presentAdd)
-                        }
-                    case .stats:
-                        if let vm = appState.statsVM {
-                            StatsView(viewModel: vm)
-                        }
-                    case .importBooks:
-                        if let vm = appState.importVM {
-                            GoodreadsImportView(viewModel: vm)
-                        }
-                    case .backup:
-                        BackupView(viewModel: appState.backupVM)
-                    case .none:
-                        Text("Select an item from the sidebar")
-                            .foregroundStyle(Color.readableSecondary)
-                    }
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel(selection?.rawValue ?? "Content")
-                // A fresh window would otherwise give the table only ~200 points.
-                .navigationSplitViewColumnWidth(min: 380, ideal: 600)
             } detail: {
-                Group {
-                    if let bookID = selectedBookID, let ffi = appState.ffi {
-                        BookDetailView(bookID: bookID, ffi: ffi) { deleted in
-                            if selectedBookID == deleted { selectedBookID = nil }
-                        }
-                    } else {
-                        WholePointCenter {
-                            Text("Select a book to see details")
-                                .foregroundStyle(Color.readableSecondary)
-                        }
-                        .background(Theme.paper)
+                // Only the screens that list books have a book to show (#337). A fixed-width pane
+                // in plain layout: with SwiftUI's `.inspector` the window ignored the pane's width
+                // (on macOS 26 a 1024-point screen cut off the sidebar and the pane), and a split
+                // view gave the pane half the width the library table needs.
+                if selection?.listsBooks == true {
+                    HStack(spacing: 0) {
+                        screenColumn
+                        Divider()
+                        bookPane
+                            .frame(width: Self.bookPaneWidth)
                     }
+                } else {
+                    screenColumn
                 }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Book")
-                .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 520)
             }
             .searchable(
                 text: Binding(
@@ -167,6 +121,80 @@ struct ContentView: View {
                 }
             }
         }
+    }
+
+    /// The screen, at least 380 points wide (a fresh window would otherwise give the table only
+    /// about 200).
+    private var screenColumn: some View {
+        screen
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(selection?.rawValue ?? "Content")
+            .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The sidebar entry's screen.
+    @ViewBuilder
+    private var screen: some View {
+        switch selection {
+        case .reading:
+            if let vm = appState.readingVM {
+                ReadingNowView(
+                    viewModel: vm, ffi: appState.ffi,
+                    openBook: { selectedBookID = $0 },
+                    showInLibrary: { status in
+                        appState.libraryVM?.clearFilters()
+                        appState.libraryVM?.statusFilter = status
+                        selection = SidebarItem.entry(for: status) ?? .library
+                    })
+            }
+        case .library, .wantToRead, .read, .onHold, .abandoned:
+            if let vm = appState.libraryVM {
+                LibraryTableView(
+                    viewModel: vm, selectedBookID: $selectedBookID,
+                    onImport: { selection = .importBooks }, onAdd: presentAdd)
+            }
+        case .libraryGrid:
+            if let vm = appState.libraryVM {
+                LibraryGridView(
+                    viewModel: vm, selectedBookID: $selectedBookID,
+                    onImport: { selection = .importBooks }, onAdd: presentAdd)
+            }
+        case .stats:
+            if let vm = appState.statsVM {
+                StatsView(viewModel: vm)
+            }
+        case .importBooks:
+            if let vm = appState.importVM {
+                GoodreadsImportView(viewModel: vm)
+            }
+        case .backup:
+            BackupView(viewModel: appState.backupVM)
+        case .none:
+            Text("Select an item from the sidebar")
+                .foregroundStyle(Color.readableSecondary)
+        }
+    }
+
+    static let bookPaneWidth: CGFloat = 340
+
+    /// The selected book, beside the screens that list books.
+    private var bookPane: some View {
+        Group {
+            if let bookID = selectedBookID, let ffi = appState.ffi {
+                BookDetailView(bookID: bookID, ffi: ffi) { deleted in
+                    if selectedBookID == deleted { selectedBookID = nil }
+                }
+            } else {
+                WholePointCenter {
+                    Text("Select a book to see details")
+                        .foregroundStyle(Color.readableSecondary)
+                }
+                .background(Theme.paper)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Book")
+        .accessibilityIdentifier("bookPane")
     }
 
     private var canAdd: Bool {

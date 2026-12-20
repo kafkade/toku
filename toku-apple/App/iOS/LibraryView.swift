@@ -24,7 +24,14 @@ struct LibraryView: View {
         case grid, list
     }
 
-    private let columns = [GridItem(.adaptive(minimum: 140, maximum: 180), spacing: 16)]
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// One column at accessibility sizes, where a card fills the width (see `BookCard`).
+    private var columns: [GridItem] {
+        dynamicTypeSize.isAccessibilitySize
+            ? [GridItem(.flexible())]
+            : [GridItem(.adaptive(minimum: 140, maximum: 180), spacing: 16)]
+    }
 
     var body: some View {
         content
@@ -156,6 +163,7 @@ struct LibraryView: View {
                 FilterChip(title: "All", isActive: viewModel.statusFilter == nil) {
                     viewModel.statusFilter = nil
                 }
+                .accessibilityIdentifier("status.all")
                 ForEach(ReadingStatus.allCases) { status in
                     FilterChip(title: status.displayName, isActive: viewModel.statusFilter == status) {
                         viewModel.statusFilter = viewModel.statusFilter == status ? nil : status

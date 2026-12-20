@@ -16,7 +16,10 @@ struct TokuApp: App {
             ContentView()
                 .environmentObject(appState)
                 #if os(macOS)
-                .frame(minWidth: 800, minHeight: 500)
+                // Covers the sidebar at its widest (260), the screen at its narrowest (380), and
+                // the book pane (340): the split view doesn't narrow the sidebar to make room, and
+                // a narrower window ran the pane past the window's edge. Fits a 1024-point screen.
+                .frame(minWidth: 984, minHeight: 500)
                 #endif
         }
         #if os(macOS)

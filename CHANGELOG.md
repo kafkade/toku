@@ -271,6 +271,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On the Mac, the book pane shows only beside the library and Now Reading. Statistics,
+  Import, and Backup & Export use the whole window, and the book you had selected is back
+  when you return to the library (#337)
+- At the largest text sizes, the iPhone library grid shows one book per row, so a tap always
+  opens the book you tapped; before, cards were wider than their columns and a tap near the
+  edge could open the book beside it (#341)
 - At the largest text sizes, the statistics cards stack one per row on iPhone, so a number
   like 1,792 no longer breaks across lines and card titles no longer split mid-word
 

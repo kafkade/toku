@@ -98,6 +98,98 @@ final class LibraryUITests: TokuUITestCase {
         #endif
     }
 
+    #if os(macOS)
+    /// #337: the book inspector shows only beside the screens that list books. Statistics,
+    /// Import, and Backup & Export get its width; back in the library it returns with the book
+    /// that was selected.
+    @MainActor
+    func testBookInspectorShowsOnlyBesideBookScreens() throws {
+        app.launch()
+        try openLibrary()
+        try waitFor(element("book.Dune"))
+        open(element("book.Dune"))
+        if !element("detail.title").waitForExistence(timeout: 5) { open(element("book.Dune")) }
+        let dune = app.descendants(matching: .any).matching(identifier: "detail.title")
+            .matching(showing("Dune")).firstMatch
+        try waitFor(dune)
+        let window = app.windows.firstMatch.frame
+        let pane = element("bookPane")
+        let besideBooks = pane.frame
+        XCTAssertGreaterThanOrEqual(besideBooks.width, 280, "the inspector shows the book")
+        XCTAssertEqual(besideBooks.maxX, window.maxX, accuracy: 1)
+        // On CI's 1024-point screen the content once ran past both edges of the window.
+        XCTAssertGreaterThanOrEqual(
+            app.descendants(matching: .any)["sidebar.library"].firstMatch.frame.minX, window.minX,
+            "the sidebar starts inside the window")
+        for (entry, shown) in [
+            ("sidebar.stats", "stats.periodFinishes"), ("sidebar.import", "import.choose"),
+            ("sidebar.backup", "backup.create"),
+        ] {
+            app.descendants(matching: .any)[entry].firstMatch.click()
+            try waitFor(element(shown))
+            try waitForGone(pane)
+            XCTAssertFalse(element("detail.edit").exists, "no book toolbar beside \(entry)")
+            XCTAssertFalse(
+                app.windows.firstMatch.staticTexts.matching(showing("Dune")).firstMatch.exists,
+                "no book title beside \(entry)")
+            if entry == "sidebar.stats" {
+                // The chart spans the screen, now into where the inspector was.
+                XCTAssertGreaterThan(element("stats.monthly").frame.maxX, besideBooks.minX + 100)
+            }
+        }
+        app.descendants(matching: .any)["sidebar.library"].firstMatch.click()
+        try waitFor(dune)
+        XCTAssertEqual(pane.frame, besideBooks, "the inspector is back as it was")
+    }
+    #endif
+
+    #if os(iOS)
+    /// #341: at the largest text size, grid cards don't overlap (a tap between two opened the
+    /// neighbour), and a tap on a card's far edge opens that card's book.
+    @MainActor
+    func testGridCardsKeepToTheirColumnsAtAccessibilityTextSize() throws {
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+        ]
+        app.launch()
+        try openLibrary()
+        try waitFor(element("library.grid"))
+        try waitFor(element("book.Dune"))
+        let matches = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'book.'"))
+            .allElementsBoundByIndex.filter(\.exists).map(\.frame)
+        // A card's parts can carry its identifier too; compare whole cards.
+        let cards = matches.filter { frame in !matches.contains { $0 != frame && $0.contains(frame) } }
+        XCTAssertGreaterThanOrEqual(cards.count, 2, "enough cards to compare")
+        for (index, card) in cards.enumerated() {
+            XCTAssertGreaterThanOrEqual(card.minX, app.frame.minX, "card \(index) starts on screen")
+            XCTAssertLessThanOrEqual(card.maxX, app.frame.maxX, "card \(index) ends on screen")
+            for other in cards[(index + 1)...] {
+                XCTAssertFalse(card.intersects(other), "cards overlap: \(card) and \(other)")
+            }
+        }
+        // Beside the cover, near the trailing edge (where a neighbour's card used to reach over),
+        // on a card whose point is on screen once scrolled.
+        app.swipeUp()
+        Thread.sleep(forTimeInterval: 1)
+        let tabBarTop = app.tabBars.firstMatch.frame.minY
+        let offset = CGVector(dx: 0.95, dy: 0.3)
+        let target = try XCTUnwrap(
+            app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH 'book.'"))
+                .allElementsBoundByIndex.first { card in
+                    let frame = card.frame
+                    let y = frame.minY + frame.height * offset.dy
+                    return frame.width > app.frame.width / 2 && y > 150 && y < tabBarTop - 20
+                }, "a card with its far edge on screen")
+        let title = String(target.identifier.dropFirst("book.".count))
+        target.coordinate(withNormalizedOffset: offset).tap()
+        try waitFor(
+            app.descendants(matching: .any).matching(identifier: "detail.title")
+                .matching(showing(title)).firstMatch)
+    }
+    #endif
+
     @MainActor
     func testStatisticsThisYearAndAllTime() throws {
         app.launch()

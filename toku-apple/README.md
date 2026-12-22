@@ -297,6 +297,8 @@ CI (`.github/workflows/validate.yml`, jobs *Apple app (macOS)* and *Apple app (i
 same commands on `macos-26`, the two in parallel. Each runs only when its platform's code
 (`App/macOS` or `App/iOS`, and their entitlements) or something both share (`App/Shared`,
 TokuKit, the tests, `project.yml`, the Rust core) changed; pushes to `main` run both.
+When GitHub's macOS runners are short of capacity, these jobs can run on a self-hosted Mac
+instead: see [`docs/ci-self-hosted-mac.md`](../docs/ci-self-hosted-mac.md).
 
 The library, add-book, and cover UI tests start each case from the same state
 (`TokuUITestCase.makeApp`): a new throwaway library, Open Library answered in-process

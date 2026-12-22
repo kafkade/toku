@@ -339,6 +339,24 @@ Keychain group registered to your team (#261): set `DEVELOPMENT_TEAM` in
 (`CODE_SIGNING_ALLOWED=NO`) ignore entitlements. TestFlight delivery
 (`.github/workflows/testflight.yml`) is reworked in #280.
 
+### Sync enrollment services (#273)
+
+Sync enrollment (`TokuKit/Sources/TokuKit/Sync/`) reaches Apple's services only through three
+protocols: `SyncKeyStore` (the sync key in iCloud Keychain), `ICloudAccountObserver` (the
+iCloud account and its changes), and `RemoteLibraryDirectory` (the library marker in
+CloudKit). `EnrollmentDriver` runs the core's enrollment state machine through them.
+
+- `KeychainSyncKeyStore`, the iCloud Keychain implementation, compiles everywhere but only
+  works in signed builds with the Keychain group above; unsigned and ad-hoc builds never use
+  it. The CloudKit implementations of the other two arrive with #275.
+- TokuKit's tests (`EnrollmentDriverTests`, `RecoveryKitViewModelTests`) use in-memory fakes
+  (`EnrollmentFakes.swift`), so `swift test` needs no Apple Developer Program membership,
+  iCloud account, or network. Real iCloud Keychain delivery and signing in and out are
+  checked on devices (#297).
+- The CloudKit environment comes from `TOKU_CLOUDKIT_ENVIRONMENT` in `project.yml`
+  (`development` for Debug, `production` for Release), written to the Info.plist key
+  `TokuCloudKitEnvironment`. The key and the enrollment are bound to that environment.
+
 ## Goodreads import
 
 The app uses `GoodreadsImportView` (TokuKitUI) driven by `ImportViewModel` (TokuKit):

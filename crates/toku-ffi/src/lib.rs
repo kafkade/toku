@@ -187,7 +187,10 @@ macro_rules! acquire_db {
 pub mod backup;
 pub mod covers;
 pub mod edit;
+pub mod enrollment;
 pub mod metadata;
+#[cfg(test)]
+mod no_secret_leaks;
 #[cfg(test)]
 mod perf;
 
@@ -560,6 +563,7 @@ pub unsafe extern "C" fn toku_close(db: *mut TokuDb) {
         if db.is_null() {
             return;
         }
+        enrollment::forget_held_key(db);
         let removed = lock(registry()).remove(&(db as usize));
         if let Some(shared) = removed {
             // Blocks until any in-flight call on this handle releases the lock.

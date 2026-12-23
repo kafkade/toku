@@ -98,6 +98,9 @@ recover.
    gh variable set MACOS_RUNNER --body '["self-hosted", "macOS", "ARM64", "toku-mac"]'
    ```
 
+   The job uses the newest iOS runtime the Mac's Xcode supports. Keep one simulator with that
+   name per runtime: with several, it takes a booted one (else the lowest UDID) and warns.
+
 6. **Re-run waiting checks.** Jobs already queued for a hosted runner stay queued: cancel the
    run and choose *Re-run all jobs*, so the `changes` job chooses the runner again.
 

@@ -218,15 +218,19 @@ class TokuUITestCase: XCTestCase {
         try typeExactly(text, into: field)
     }
 
-    /// Type `text` into the focused `field`, which is empty or has its text selected, and wait
-    /// until the field holds exactly `text`. A trailing Return (`\n`) is pressed once the text
-    /// is confirmed; what it does (submit, add a tag, clear the field) is the caller's to check.
+    /// Type `text` into the focused `field` a key at a time, each confirmed on screen before the
+    /// next, so the field ends up holding exactly `text` (any text it held is cleared first). A
+    /// trailing Return (`\n`) is pressed once the text is confirmed; what it does (submit, add a
+    /// tag, clear the field) is the caller's to check.
     ///
-    /// On a busy machine the simulator drops synthesized keystrokes, anywhere in the text: a
-    /// self-hosted runner typed `9780002235730` as `978000223573`, and a run under CPU load as
-    /// `97800022730`. `typeText` returns either way, so a test that acts next (taps Look Up)
-    /// acts on the wrong text. When the field doesn't match, clear it and type a key at a time,
-    /// confirming each key arrived before the next.
+    /// Typed all at once on a busy machine, text goes wrong in two ways:
+    /// - the simulator drops keystrokes anywhere in it: `9780002235730` arrived as
+    ///   `978000223573` on the self-hosted runner and as `97800022730` under CPU load;
+    /// - SwiftUI's text binding misses the last edit: the field showed "cabal" for over a second
+    ///   while the app searched "caba", and ending editing reset the field to "caba" (screen
+    ///   recording of a stressed run). The app only knows the binding, so the test acted on
+    ///   text the app didn't have. Under CPU load that happened in 2 of 11 runs typed at once,
+    ///   and in none of 19 typed a key at a time.
     @MainActor
     func typeExactly(
         _ text: String, into field: XCUIElement,
@@ -245,11 +249,7 @@ class TokuUITestCase: XCTestCase {
         _ text: String, into field: XCUIElement, file: StaticString, line: UInt
     ) throws {
         if text.isEmpty { return }
-        field.typeText(text)
-        if poll(timeout: 3, { holds(field, text) }) {
-            return
-        }
-        try clear(field, file: file, line: line)
+        if !typedText(in: field).isEmpty { try clear(field, file: file, line: line) }
         var typed = ""
         for character in text {
             let next = typed + String(character)

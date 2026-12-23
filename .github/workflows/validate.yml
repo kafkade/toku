@@ -309,9 +309,17 @@ jobs:
           version = lambda r: [int(p) for p in r.rsplit("iOS-", 1)[1].split("-")]
           ios = [r for r in runtimes if ".SimRuntime.iOS-" in r and version(r) <= sdk]
           for runtime in sorted(ios, key=version, reverse=True):
-              for device in runtimes[runtime]:
-                  if device["name"] == sys.argv[2]:
-                      print(device["udid"]); sys.exit()
+              # Several with the name (a reused Mac): a booted one, else the lowest UDID, so the
+              # choice is the same each run. The warning goes to stderr: stdout is the UDID.
+              named = sorted((d for d in runtimes[runtime] if d["name"] == sys.argv[2]),
+                             key=lambda d: (d["state"] != "Booted", d["udid"]))
+              if named:
+                  chosen = named[0]["udid"]
+                  if len(named) > 1:
+                      print(f"::warning::{len(named)} simulators named {sys.argv[2]} on {runtime}: "
+                            + ", ".join(d["udid"] for d in named) + f"; using {chosen}",
+                            file=sys.stderr)
+                  print(chosen); sys.exit()
           sys.exit(f"No {sys.argv[2]} simulator for iOS SDK {sys.argv[1]}; runtimes: {sorted(runtimes)}")' "$sdk" "$SIMULATOR_NAME")
           echo "Booting $SIMULATOR_NAME $udid (iOS SDK $sdk)"
           echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"

@@ -26,6 +26,9 @@ recover.
 - Before the Apple jobs build, `.github/scripts/wait-for-xcodebuild.sh` waits up to 30
   minutes for other `xcodebuild test` runs on the Mac to finish. Concurrent UI test runs share
   testmanagerd and the desktop, and fail each other.
+- The Rust build cache (`Swatinem/rust-cache`) is skipped on the self-hosted Mac. It would
+  prune the runner's cargo registry and upload builds made with the Mac's Xcode for GitHub's
+  runners to restore. Builds there start from scratch each run.
 
 ## Set up the runner
 
@@ -53,11 +56,30 @@ recover.
    (`/opt/homebrew/bin`), rustup, `xcodegen`, and `python3` on it. Check with
    `cat ~/actions-runner/.path`.
 
+   **Keep CI out of your own Rust setup.** Give the runner its own cargo and rustup homes in
+   its `.env` file, so jobs install toolchains and download crates there instead of in
+   `~/.cargo` and `~/.rustup`:
+
+   ```bash
+   cat >> ~/actions-runner/.env <<'ENV'
+   CARGO_HOME=/Users/<you>/actions-runner/_rust/cargo
+   RUSTUP_HOME=/Users/<you>/actions-runner/_rust/rustup
+   ENV
+   ```
+
+   Use absolute paths (`.env` doesn't expand `~` or `$HOME`). The first job downloads a
+   toolchain into them. Restart the runner after editing `.env`.
+
 3. **Let UI tests run without prompts** (once per Mac):
 
    ```bash
    sudo automationmodetool enable-automationmode-without-authentication
    ```
+
+   The runner's service runs in a session of its own, where macOS can't ask for your
+   password. Without this step the Mac UI tests fail with *The test runner failed to
+   initialize for UI testing (Timed out while enabling automation mode)*. Check with
+   `automationmodetool`: it should no longer say the device requires authentication.
 
 4. **Start the runner in your logged-in session.** The Mac UI tests need a desktop session, so
    run it interactively in a Terminal window with `./run.sh`, or as a launch agent that runs
@@ -87,8 +109,8 @@ recover.
   takes longer than on hosted runners, which run in parallel.
 - The Mac runs its own Xcode, which can be newer than the hosted `macos-26` image's. A
   failure that only happens on one of them is worth noting in the pull request.
-- Builds stay in `~/actions-runner/_work` (Rust targets and the XCFramework); delete the
-  folder to reclaim the space.
+- Builds stay in `~/actions-runner/_work` (Rust targets and the XCFramework), and toolchains
+  in `~/actions-runner/_rust`; delete them to reclaim the space.
 
 ## Turn it off
 

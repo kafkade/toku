@@ -31,10 +31,10 @@ final class LibraryUITests: TokuUITestCase {
         try waitFor(element("book.The Art of War"))
 
         // Search by author, then by title prefix.
-        search("gibson")
+        try search("gibson")
         try waitFor(element("book.Neuromancer"))
         try waitFor(countLabel("1 book"))
-        search("gödel")
+        try search("gödel")
         try waitFor(element("book.Gödel's Proof"))
         clearSearch()
         try waitFor(countLabel("129 books"))
@@ -221,7 +221,7 @@ final class LibraryUITests: TokuUITestCase {
         app.launch()
         try openLibrary()
         try waitFor(element("book.Dune"))
-        search("neuromancer")
+        try search("neuromancer")
         try waitFor(countLabel("1 book"))
         open(element("book.Neuromancer"))
         #if os(macOS)
@@ -249,7 +249,7 @@ final class LibraryUITests: TokuUITestCase {
             value.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
         }
         #endif
-        value.typeText("40")
+        try typeExactly("40", into: value)
         open(element("progress.log"))
         #if os(iOS)
         try waitFor(app.staticTexts.matching(showing("40%")).firstMatch)
@@ -265,7 +265,7 @@ final class LibraryUITests: TokuUITestCase {
         open(element("rating.star.5"))  // Second tap: half star.
         let note = app.textViews["finish.note"]
         open(note)
-        note.typeText("Great ride.")
+        try typeExactly("Great ride.", into: note)
         open(element("finish.save"))
 
         try waitFor(element("action.start"))  // "Read Again"
@@ -337,7 +337,8 @@ final class LibraryUITests: TokuUITestCase {
         }
     }
 
-    private func search(_ text: String) {
+    @MainActor
+    private func search(_ text: String) throws {
         let field = app.searchFields.firstMatch
         #if os(iOS)
         if !field.exists || !field.isHittable {
@@ -351,12 +352,12 @@ final class LibraryUITests: TokuUITestCase {
         {
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
         }
-        field.typeText(text)
+        try typeExactly(text, into: field)
         #else
         _ = field.waitForExistence(timeout: 10)
         field.click()
         field.typeKey("a", modifierFlags: .command)
-        field.typeText(text)
+        try typeExactly(text, into: field)
         #endif
     }
 

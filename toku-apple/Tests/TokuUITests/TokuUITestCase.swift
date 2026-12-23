@@ -215,7 +215,91 @@ class TokuUITestCase: XCTestCase {
         let field = inWindow(identifier)
         try waitFor(field)
         open(field)
+        try typeExactly(text, into: field)
+    }
+
+    /// Type `text` into the focused `field`, which is empty or has its text selected, and wait
+    /// until the field holds exactly `text`. A trailing Return (`\n`) is pressed once the text
+    /// is confirmed; what it does (submit, add a tag, clear the field) is the caller's to check.
+    ///
+    /// On a busy machine the simulator drops synthesized keystrokes, anywhere in the text: a
+    /// self-hosted runner typed `9780002235730` as `978000223573`, and a run under CPU load as
+    /// `97800022730`. `typeText` returns either way, so a test that acts next (taps Look Up)
+    /// acts on the wrong text. When the field doesn't match, clear it and type a key at a time,
+    /// confirming each key arrived before the next.
+    @MainActor
+    func typeExactly(
+        _ text: String, into field: XCUIElement,
+        file: StaticString = #filePath, line: UInt = #line
+    ) throws {
+        let returns = text.reversed().prefix(while: { $0 == "\n" }).count
+        let body = String(text.dropLast(returns))
+        try typeConfirmed(body, into: field, file: file, line: line)
+        if returns > 0 {
+            field.typeText(String(repeating: "\n", count: returns))
+        }
+    }
+
+    @MainActor
+    private func typeConfirmed(
+        _ text: String, into field: XCUIElement, file: StaticString, line: UInt
+    ) throws {
+        if text.isEmpty { return }
         field.typeText(text)
+        if poll(timeout: 3, { holds(field, text) }) {
+            return
+        }
+        try clear(field, file: file, line: line)
+        var typed = ""
+        for character in text {
+            let next = typed + String(character)
+            var landed = false
+            for _ in 0..<3 where !landed {
+                field.typeText(String(character))
+                landed = poll(timeout: 2) { holds(field, next) }
+                if !landed && !holds(field, typed) { break }
+            }
+            guard landed else {
+                attachTree()
+                XCTFail(
+                    "Typing \(text.debugDescription) left \(typedText(in: field).debugDescription)",
+                    file: file, line: line)
+                throw NSError(domain: "TokuUITests", code: 8)
+            }
+            typed = next
+        }
+    }
+
+    /// The text in `field`: an empty field reports its placeholder as its value.
+    func typedText(in field: XCUIElement) -> String {
+        let value = field.value as? String ?? ""
+        return value == field.placeholderValue ? "" : value
+    }
+
+    /// Whether `field` holds `text`. A secure field shows bullets, so only its length counts.
+    private func holds(_ field: XCUIElement, _ text: String) -> Bool {
+        let shown = typedText(in: field)
+        return field.elementType == .secureTextField ? shown.count == text.count : shown == text
+    }
+
+    /// Empty the focused `field`, repeating the deletes that a busy simulator drops.
+    @MainActor
+    private func clear(_ field: XCUIElement, file: StaticString, line: UInt) throws {
+        for _ in 0..<3 where !typedText(in: field).isEmpty {
+            #if os(iOS)
+            let count = typedText(in: field).count
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count + 2))
+            #else
+            field.typeKey("a", modifierFlags: .command)
+            field.typeKey(.delete, modifierFlags: [])
+            #endif
+            _ = poll(timeout: 2) { typedText(in: field).isEmpty }
+        }
+        if !typedText(in: field).isEmpty {
+            attachTree()
+            XCTFail("Couldn't clear \(field)", file: file, line: line)
+            throw NSError(domain: "TokuUITests", code: 9)
+        }
     }
 
     @MainActor

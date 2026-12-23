@@ -130,7 +130,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      # Not on the self-hosted Mac: the cache would prune that machine's cargo registry and
+      # upload its builds for GitHub's runners to restore (docs/ci-self-hosted-mac.md).
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
       - run: | # ACTIVE_PACKAGES is split into -p flags on purpose
           # shellcheck disable=SC2086
           cargo test $ACTIVE_PACKAGES
@@ -250,6 +253,7 @@ jobs:
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
         with:
           key: apple
       - name: Install XcodeGen
@@ -316,6 +320,7 @@ jobs:
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
         with:
           key: apple
       - name: Install XcodeGen

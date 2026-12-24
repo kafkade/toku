@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Keys the generated Info.plist can't express; Xcode merges them in.
+	     The CloudKit environment this build uses, which CloudKit can't report at run time
+	     (#273, research R7): development for Debug, production for Release (TestFlight). -->
+	<key>TokuCloudKitEnvironment</key>
+	<string>$(TOKU_CLOUDKIT_ENVIRONMENT)</string>
+</dict>
+</plist>

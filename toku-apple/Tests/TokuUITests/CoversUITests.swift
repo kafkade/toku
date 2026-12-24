@@ -54,7 +54,7 @@ final class CoversUITests: TokuUITestCase {
         #if os(iOS)
         app.tabBars.buttons["Library"].tap()
         #endif
-        search("gibson")
+        try search("gibson")
         // Wait for the filtered list, not just the row: Neuromancer is also in the unfiltered
         // list, and clicking it while the table reloads can be lost.
         try waitFor(countLabel("1 book"))
@@ -111,7 +111,7 @@ final class CoversUITests: TokuUITestCase {
         let field = element("add.isbn")
         try waitFor(field)
         open(field)
-        field.typeText("9780002235730")
+        try typeExactly("9780002235730", into: field)
         open(element("add.lookup"))
         try waitForValue(element("add.preview.cover"), "image")
         open(element("add.confirm"))
@@ -175,7 +175,8 @@ final class CoversUITests: TokuUITestCase {
 
     // MARK: - Helpers
 
-    private func search(_ text: String) {
+    @MainActor
+    private func search(_ text: String) throws {
         let field = app.searchFields.firstMatch
         _ = field.waitForExistence(timeout: 10)
         #if os(iOS)
@@ -185,7 +186,7 @@ final class CoversUITests: TokuUITestCase {
         field.click()
         field.typeKey("a", modifierFlags: .command)
         #endif
-        field.typeText(text)
+        try typeExactly(text, into: field)
     }
 
     @MainActor

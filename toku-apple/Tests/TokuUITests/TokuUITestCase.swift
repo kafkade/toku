@@ -215,7 +215,91 @@ class TokuUITestCase: XCTestCase {
         let field = inWindow(identifier)
         try waitFor(field)
         open(field)
-        field.typeText(text)
+        try typeExactly(text, into: field)
+    }
+
+    /// Type `text` into the focused `field` a key at a time, each confirmed on screen before the
+    /// next, so the field ends up holding exactly `text` (any text it held is cleared first). A
+    /// trailing Return (`\n`) is pressed once the text is confirmed; what it does (submit, add a
+    /// tag, clear the field) is the caller's to check.
+    ///
+    /// Typed all at once on a busy machine, text goes wrong in two ways:
+    /// - the simulator drops keystrokes anywhere in it: `9780002235730` arrived as
+    ///   `978000223573` on the self-hosted runner and as `97800022730` under CPU load;
+    /// - SwiftUI's text binding misses the last edit: the field showed "cabal" for over a second
+    ///   while the app searched "caba", and ending editing reset the field to "caba" (screen
+    ///   recording of a stressed run). The app only knows the binding, so the test acted on
+    ///   text the app didn't have. Under CPU load that happened in 2 of 11 runs typed at once,
+    ///   and in none of 19 typed a key at a time.
+    @MainActor
+    func typeExactly(
+        _ text: String, into field: XCUIElement,
+        file: StaticString = #filePath, line: UInt = #line
+    ) throws {
+        let returns = text.reversed().prefix(while: { $0 == "\n" }).count
+        let body = String(text.dropLast(returns))
+        try typeConfirmed(body, into: field, file: file, line: line)
+        if returns > 0 {
+            field.typeText(String(repeating: "\n", count: returns))
+        }
+    }
+
+    @MainActor
+    private func typeConfirmed(
+        _ text: String, into field: XCUIElement, file: StaticString, line: UInt
+    ) throws {
+        if text.isEmpty { return }
+        if !typedText(in: field).isEmpty { try clear(field, file: file, line: line) }
+        var typed = ""
+        for character in text {
+            let next = typed + String(character)
+            var landed = false
+            for _ in 0..<3 where !landed {
+                field.typeText(String(character))
+                landed = poll(timeout: 2) { holds(field, next) }
+                if !landed && !holds(field, typed) { break }
+            }
+            guard landed else {
+                attachTree()
+                XCTFail(
+                    "Typing \(text.debugDescription) left \(typedText(in: field).debugDescription)",
+                    file: file, line: line)
+                throw NSError(domain: "TokuUITests", code: 8)
+            }
+            typed = next
+        }
+    }
+
+    /// The text in `field`: an empty field reports its placeholder as its value.
+    func typedText(in field: XCUIElement) -> String {
+        let value = field.value as? String ?? ""
+        return value == field.placeholderValue ? "" : value
+    }
+
+    /// Whether `field` holds `text`. A secure field shows bullets, so only its length counts.
+    private func holds(_ field: XCUIElement, _ text: String) -> Bool {
+        let shown = typedText(in: field)
+        return field.elementType == .secureTextField ? shown.count == text.count : shown == text
+    }
+
+    /// Empty the focused `field`, repeating the deletes that a busy simulator drops.
+    @MainActor
+    private func clear(_ field: XCUIElement, file: StaticString, line: UInt) throws {
+        for _ in 0..<3 where !typedText(in: field).isEmpty {
+            #if os(iOS)
+            let count = typedText(in: field).count
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count + 2))
+            #else
+            field.typeKey("a", modifierFlags: .command)
+            field.typeKey(.delete, modifierFlags: [])
+            #endif
+            _ = poll(timeout: 2) { typedText(in: field).isEmpty }
+        }
+        if !typedText(in: field).isEmpty {
+            attachTree()
+            XCTFail("Couldn't clear \(field)", file: file, line: line)
+            throw NSError(domain: "TokuUITests", code: 9)
+        }
     }
 
     @MainActor

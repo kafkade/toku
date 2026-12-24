@@ -1,14 +1,86 @@
 # Recovery & the Secret Key
 
-Toku's optional self-hosted sync uses a **zero-knowledge** design (see
-[ADR-010](adr/010-self-host-auth.md)). This document explains, in plain terms, **what can
-and cannot be recovered**, and how the **Secret Key** and **Emergency Kit** fit in.
+This document explains, in plain terms, **what can and cannot be recovered**: the **recovery
+kit** for iCloud sync in the iPhone and Mac apps, the **Secret Key** and **Emergency Kit** of
+the dormant self-hosted relay, backups, and at-rest encryption.
 
-> **Local-first first.** None of this applies to single-device, offline use. Your library
-> lives in a local SQLite database and works with no account, no server, and no network.
-> The material below only concerns the *optional* hosted sync feature.
+> **Local-first first.** None of the sync material applies to single-device, offline use.
+> Your library lives in a local SQLite database and works with no account, no server, and no
+> network. Sync, with iCloud or the relay, is *optional*.
 
-## The two secrets
+## iCloud sync: the recovery kit (iPhone and Mac)
+
+Sync between your iPhone and Mac goes through your own iCloud account
+([ADR-017](adr/017-iphone-mac-first-product-direction.md),
+[ADR-019](adr/019-sync-key-enrollment.md)). Everything is encrypted on your devices with a
+**sync key** before it reaches iCloud, so Apple stores only ciphertext. Turning sync on,
+creating the key, and the recovery kit are in place (#273); the iCloud transport that carries
+your library arrives with #275, so the app doesn't sync yet.
+
+### The sync key
+
+- When you turn sync on for the first time, your device creates a random 256-bit sync key for
+  your library.
+- The key is kept in your **iCloud Keychain**, which brings it to your other devices signed
+  into the same Apple Account. It is never written anywhere else: not in the library
+  database, logs, backups, or exports.
+- iCloud holds a **check value** next to your library: a short value made with the key that
+  lets a device tell whether a key belongs to this library without revealing the key.
+
+### The recovery kit
+
+The recovery kit is your offline copy of the sync key. It is a code like
+
+```text
+TKS1-AAAQE-AYEAU-DAOCA-JBIFQ-YDIOB-4IBCE-QTCQK-RMFYY-DENBW-HA5DY-PQJ7
+```
+
+with the library's short id and creation date printed alongside, so you can tell kits apart.
+
+- `TKS1` is the format version. A kit made by a newer toku is refused with a message to
+  update, never misread.
+- The groups encode the key in base32 (`A–Z`, `2–7`). Case, spaces, and dashes don't matter,
+  and `0`, `1`, and `8` are read as `O`, `I`, and `B`.
+- The last two characters are a checksum: any single mistyped character and any swap of two
+  neighbouring characters is caught before anything is sent to iCloud, and toku points at the
+  group with the mistake when it can.
+
+**It is shown once.** The device that creates the library shows the kit right after creating
+it. Save it to a file, print it, or share it to somewhere safe, then confirm you kept it; sync
+doesn't start until you do. toku never shows it again, so keep it somewhere you'll find it
+years from now (a password manager or a printed copy in a drawer).
+
+### How a kit is checked
+
+When a device can't get the key from iCloud Keychain (iCloud Keychain is off, or the key hasn't
+arrived yet), it offers to enter the recovery kit. toku decodes the code on the device, then
+checks the key against the library's check value. Only a key that opens the check value is
+stored in iCloud Keychain and used. A kit for another library, or a mistyped one, is refused
+and changes nothing: not the device's state, its Keychain, or its library.
+
+### What can and cannot be recovered
+
+| Situation | Recoverable? | How |
+|---|---|---|
+| A new or reset device, with iCloud Keychain on | Yes | The key arrives through iCloud Keychain; the device joins the library by itself. |
+| A device without iCloud Keychain, or the key hasn't arrived | Yes | Enter the recovery kit. |
+| You lose the kit, but a device still has the key | Yes | The key stays in iCloud Keychain and on your devices. The kit can't be shown again. |
+| You lose the kit **and** the key is gone from iCloud Keychain and every device | **No** (synced copy) | Nobody can read the synced copy: not toku, not Apple. Each device's local library stays intact and usable, and you can start a new synced library from it. |
+| You sign out of iCloud or switch to another Apple Account | Nothing is lost | Sync pauses; your library and unsent changes stay on the device. Signing back in resumes. Another account is only used if you choose to start a new synced library there. |
+| You turn sync off | Nothing is lost | The library, the key, and the link to the synced library are kept; turning sync on again rejoins it. |
+
+toku has no copy of your key and no reset. Apple can't recover the key either: iCloud
+Keychain is end-to-end encrypted, and the synced library is encrypted with the key before
+iCloud sees it.
+
+## Self-hosted relay (dormant)
+
+The sections below describe the optional **self-hosted relay**, which is dormant during the
+alpha ([`release-alpha.md`](release-alpha.md)). It uses a **zero-knowledge** design (see
+[ADR-010](adr/010-self-host-auth.md)) with its own Secret Key and Emergency Kit, separate from
+the iCloud recovery kit above.
+
+### The two secrets
 
 Hosted sync authenticates you with **two** secrets that never leave your device:
 
@@ -29,7 +101,7 @@ Your encryption keys are derived from **both** secrets. The server only ever sto
 verifier and encrypted (wrapped) key material — it **cannot** derive your password, your
 Secret Key, or any key that decrypts your data.
 
-## The Emergency Kit
+### The Emergency Kit
 
 Because the Secret Key is generated on your device and never sent to the server, it is shown
 **exactly once**. The **Emergency Kit** is your offline record of it — a one-page document
@@ -53,7 +125,7 @@ Print it or store it somewhere safe and **offline** (a safe, a password manager'
 notes, a locked drawer). Do not store it as the only copy on the same device whose data it
 protects.
 
-## What can and cannot be recovered
+### What can and cannot be recovered
 
 | Situation | Recoverable? | How |
 |---|---|---|
@@ -62,20 +134,20 @@ protects.
 | You lose **both** secrets but still have a local copy of the library | Yes (data only) | Your local SQLite database is the recovery. `toku export backup` produces a portable archive. The server account itself is not recoverable. |
 | You lose the **Secret Key** and have **no** local device/copy | **No** | Server data is **unrecoverable**. There is no server-side escrow and no reset that bypasses the Secret Key. |
 
-### Why there is no "reset"
+#### Why there is no "reset"
 
 A password reset that recovered your data would mean the server could decrypt your data —
 which would defeat the zero-knowledge guarantee. Toku deliberately has **no server-side key
 escrow**. This is the same trade-off as 1Password's Secret Key: stronger privacy in exchange
 for personal responsibility over the Secret Key.
 
-## Device enrollment
+### Device enrollment
 
 A new device is enrolled by entering your **account email + password + Secret Key**. The
 device performs SRP authentication, derives the account unlock key, and unwraps your keys
 locally. The server never receives the secrets and cannot enroll a device on its own.
 
-### First opt-in uploads your existing library
+#### First opt-in uploads your existing library
 
 When you first opt into sync from a device that already has a local library — `toku sync
 signup`, or `toku sync enroll` that creates a fresh library — Toku automatically **backfills**
@@ -89,7 +161,7 @@ Sync does **not** cover ebook file binaries (they stay on the device — see
 (tracked in [#208](https://github.com/kafkade/toku/issues/208)); the CLI warns about this at
 opt-in.
 
-### Restoring a device (bootstrap)
+#### Restoring a device (bootstrap)
 
 When a device joins an **existing** library, Toku **bootstraps** it automatically: it
 downloads and applies the latest server snapshot (if one exists after a `compact`), then
@@ -110,7 +182,7 @@ pull cursor is ahead of a freshly restored server, or after a server-side reset.
 **local SQLite database stays the primary recovery** (see below), bootstrap is a convenience
 for re-provisioning from the server, not a replacement for keeping an offline backup.
 
-## Token storage
+### Token storage
 
 After you authenticate, the client keeps a **session token** (and, for hosted accounts, the
 derived sync key) so you don't re-enter credentials on every command. Where these live

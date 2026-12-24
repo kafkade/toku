@@ -36,7 +36,33 @@ jobs:
       docs: ${{ steps.filter.outputs.docs }}
       apple-macos: ${{ steps.filter.outputs.apple-macos }}
       apple-ios: ${{ steps.filter.outputs.apple-ios }}
+      # Labels of the self-hosted Mac for this run, or empty for GitHub's macOS images.
+      local-mac: ${{ steps.runner.outputs.labels }}
     steps:
+      # Temporary fallback when GitHub's macOS runners are short of capacity (see
+      # docs/ci-self-hosted-mac.md): with the repository variable MACOS_RUNNER set to a JSON
+      # list of runner labels, the macOS jobs run there instead. Only pushes to main and pull
+      # requests from this repository's own branches go to it; a fork's pull request runs
+      # its code on GitHub's machines, never on the maintainer's Mac.
+      - name: Choose the macOS runner
+        id: runner
+        env:
+          MACOS_RUNNER: ${{ vars.MACOS_RUNNER }}
+          TRUSTED: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          if [ -z "$MACOS_RUNNER" ]; then
+            exit 0
+          fi
+          if ! labels=$(jq -ce 'select(type == "array" and length > 0 and all(.[]; type == "string"))' <<<"$MACOS_RUNNER"); then
+            echo "::error::MACOS_RUNNER must be a JSON list of runner labels, for example [\"self-hosted\", \"toku-mac\"]"
+            exit 1
+          fi
+          if [ "$TRUSTED" != true ]; then
+            echo "::notice::A fork's pull request: the macOS jobs run on GitHub's runners."
+            exit 0
+          fi
+          echo "::notice::The macOS jobs run on the self-hosted runner $labels."
+          echo "labels=$labels" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v4
         id: filter
@@ -61,6 +87,7 @@ jobs:
               - 'crates/**'
               - 'Cargo.*'
               - '.github/workflows/validate.yml'
+              - '.github/scripts/**'
             apple-macos:
               - *apple-core
               - 'toku-apple/**'
@@ -99,11 +126,14 @@ jobs:
     name: Test (macos-latest)
     needs: changes
     if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
-    runs-on: macos-latest
+    runs-on: ${{ fromJSON(needs.changes.outputs.local-mac || '"macos-latest"') }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      # Not on the self-hosted Mac: the cache would prune that machine's cargo registry and
+      # upload its builds for GitHub's runners to restore (docs/ci-self-hosted-mac.md).
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
       - run: | # ACTIVE_PACKAGES is split into -p flags on purpose
           # shellcheck disable=SC2086
           cargo test $ACTIVE_PACKAGES
@@ -211,15 +241,19 @@ jobs:
     name: Apple app (macOS)
     needs: changes
     if: github.event_name == 'push' || needs.changes.outputs.apple-macos == 'true'
-    runs-on: macos-26
+    runs-on: ${{ fromJSON(needs.changes.outputs.local-mac || '"macos-26"') }}
     # Passing runs take 45–58 minutes; 90 leaves room for a slow runner.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
+      - name: Wait for other UI test runs (self-hosted Mac)
+        if: runner.environment == 'self-hosted'
+        run: .github/scripts/wait-for-xcodebuild.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
         with:
           key: apple
       - name: Install XcodeGen
@@ -251,14 +285,21 @@ jobs:
     name: Apple app (iOS)
     needs: changes
     if: github.event_name == 'push' || needs.changes.outputs.apple-ios == 'true'
-    runs-on: macos-26
+    runs-on: ${{ fromJSON(needs.changes.outputs.local-mac || '"macos-26"') }}
     # Passing runs take 45–58 minutes; 90 leaves room for a slow runner.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
+      - name: Wait for other UI test runs (self-hosted Mac)
+        if: runner.environment == 'self-hosted'
+        run: .github/scripts/wait-for-xcodebuild.sh
       # Booting the simulator took 5–16 min of the job's hour inside the test step (runs
       # 49711310237, 49728442833). Boot it in the background while the Rust framework builds.
       - name: Boot iOS Simulator (background)
+        env:
+          # On the self-hosted Mac, a simulator only toku's tests use: other projects' UI tests
+          # share the stock iPhone 17 Pro and interrupt each other.
+          SIMULATOR_NAME: ${{ runner.environment == 'self-hosted' && vars.MACOS_RUNNER_SIMULATOR || 'iPhone 17 Pro' }}
         run: |
           sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
           udid=$(xcrun simctl list devices available -j | python3 -c '
@@ -268,17 +309,26 @@ jobs:
           version = lambda r: [int(p) for p in r.rsplit("iOS-", 1)[1].split("-")]
           ios = [r for r in runtimes if ".SimRuntime.iOS-" in r and version(r) <= sdk]
           for runtime in sorted(ios, key=version, reverse=True):
-              for device in runtimes[runtime]:
-                  if device["name"] == "iPhone 17 Pro":
-                      print(device["udid"]); sys.exit()
-          sys.exit(f"No iPhone 17 Pro simulator for iOS SDK {sys.argv[1]}; runtimes: {sorted(runtimes)}")' "$sdk")
-          echo "Booting iPhone 17 Pro $udid (iOS SDK $sdk)"
+              # Several with the name (a reused Mac): a booted one, else the lowest UDID, so the
+              # choice is the same each run. The warning goes to stderr: stdout is the UDID.
+              named = sorted((d for d in runtimes[runtime] if d["name"] == sys.argv[2]),
+                             key=lambda d: (d["state"] != "Booted", d["udid"]))
+              if named:
+                  chosen = named[0]["udid"]
+                  if len(named) > 1:
+                      print(f"::warning::{len(named)} simulators named {sys.argv[2]} on {runtime}: "
+                            + ", ".join(d["udid"] for d in named) + f"; using {chosen}",
+                            file=sys.stderr)
+                  print(chosen); sys.exit()
+          sys.exit(f"No {sys.argv[2]} simulator for iOS SDK {sys.argv[1]}; runtimes: {sorted(runtimes)}")' "$sdk" "$SIMULATOR_NAME")
+          echo "Booting $SIMULATOR_NAME $udid (iOS SDK $sdk)"
           echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
           nohup xcrun simctl bootstatus "$udid" -b > "$RUNNER_TEMP/simulator-boot.log" 2>&1 &
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
         with:
           key: apple
       - name: Install XcodeGen

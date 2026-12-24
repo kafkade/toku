@@ -1,13 +1,13 @@
 //! HTML views for the library browser, book detail, and search pages.
 
-use maud::{DOCTYPE, Markup, PreEscaped, html};
+use maud::{DOCTYPE, Html, html};
 use toku_core::{BookFormat, ContributorRole, ReadingStatus, TagCount, TagType};
 
 use crate::library_handlers::{BookCard, BookDetailData};
 
 // ── Shared layout ───────────────────────────────────────────────────
 
-fn base(title: &str, content: Markup) -> Markup {
+fn base(title: &str, content: Html) -> Html {
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -15,7 +15,7 @@ fn base(title: &str, content: Markup) -> Markup {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 title { (title) " — Toku" }
-                style { (PreEscaped(CSS)) }
+                style { (Html::from_already_escaped_const(CSS)) }
             }
             body {
                 header.site-header {
@@ -44,7 +44,7 @@ fn base(title: &str, content: Markup) -> Markup {
 
 // ── Rating helpers ──────────────────────────────────────────────────
 
-fn star_rating(rating: Option<i32>) -> Markup {
+fn star_rating(rating: Option<i32>) -> Html {
     let r = match rating {
         Some(r) if r > 0 => r,
         _ => {
@@ -65,7 +65,7 @@ fn star_rating(rating: Option<i32>) -> Markup {
     }
 }
 
-fn status_badge(status: &ReadingStatus) -> Markup {
+fn status_badge(status: &ReadingStatus) -> Html {
     let (label, class) = match status {
         ReadingStatus::WantToRead => ("Want to Read", "badge-want"),
         ReadingStatus::Reading => ("Reading", "badge-reading"),
@@ -97,7 +97,7 @@ pub fn library_page(
     total: usize,
     total_pages: usize,
     tag_counts: &[TagCount],
-) -> Markup {
+) -> Html {
     let content = html! {
         div.library-page {
             div.library-header {
@@ -173,7 +173,7 @@ pub fn library_page(
     base("Library", content)
 }
 
-fn book_grid(books: &[BookCard]) -> Markup {
+fn book_grid(books: &[BookCard]) -> Html {
     html! {
         div.book-grid {
             @for card in books {
@@ -203,7 +203,7 @@ fn book_grid(books: &[BookCard]) -> Markup {
     }
 }
 
-fn book_list_table(books: &[BookCard]) -> Markup {
+fn book_list_table(books: &[BookCard]) -> Html {
     html! {
         div.table-wrap {
             table.book-table {
@@ -253,7 +253,7 @@ fn pagination(
     tag: Option<&str>,
     sort: &str,
     view: &str,
-) -> Markup {
+) -> Html {
     html! {
         nav.pagination {
             @if page > 1 {
@@ -299,7 +299,7 @@ fn view_link(view: &str, status: Option<&str>, tag: Option<&str>, sort: &str) ->
 
 // ── Book detail page ────────────────────────────────────────────────
 
-pub fn book_detail_page(detail: &BookDetailData) -> Markup {
+pub fn book_detail_page(detail: &BookDetailData) -> Html {
     let book = &detail.book;
     let authors_display: Vec<String> = detail
         .authors
@@ -548,7 +548,7 @@ pub fn search_page(
     tag: Option<&str>,
     results: &[BookCard],
     tag_counts: &[TagCount],
-) -> Markup {
+) -> Html {
     let content = html! {
         div.search-page {
             h1 { "Search" }

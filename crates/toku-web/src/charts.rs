@@ -2,7 +2,7 @@
 //!
 //! All charts use CSS custom properties for theming so they automatically
 //! adapt to light/dark mode. Output is raw SVG markup for embedding via
-//! `maud::PreEscaped`.
+//! `maud::Html::from_already_escaped`, so user-supplied text must go through [`esc`].
 
 use std::fmt::Write;
 

@@ -1,12 +1,12 @@
 //! HTML views for the import wizard.
 
-use maud::{DOCTYPE, Markup, PreEscaped, html};
+use maud::{DOCTYPE, Html, html};
 use toku_import::ImportReport;
 
 use crate::import_handlers::ImportSourceKind;
 
 /// Wrap content in the base HTML layout (shared with stats views).
-fn base(title: &str, content: Markup) -> Markup {
+fn base(title: &str, content: Html) -> Html {
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -14,7 +14,7 @@ fn base(title: &str, content: Markup) -> Markup {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 title { (title) " — Toku" }
-                style { (PreEscaped(CSS)) }
+                style { (Html::from_already_escaped_const(CSS)) }
             }
             body {
                 header.site-header {
@@ -38,7 +38,7 @@ fn base(title: &str, content: Markup) -> Markup {
 }
 
 /// Import type selection page.
-pub fn import_page(csrf: &str) -> Markup {
+pub fn import_page(csrf: &str) -> Html {
     base(
         "Import Library",
         html! {
@@ -105,7 +105,7 @@ pub fn preview_page(
     source: &ImportSourceKind,
     report: &ImportReport,
     csrf: &str,
-) -> Markup {
+) -> Html {
     let source_name = match source {
         ImportSourceKind::Goodreads => "Goodreads",
         ImportSourceKind::Calibre { .. } => "Calibre",
@@ -246,7 +246,7 @@ pub fn preview_page(
 }
 
 /// Progress page with SSE-powered live updates.
-pub fn progress_page(session_id: &str, source: &ImportSourceKind) -> Markup {
+pub fn progress_page(session_id: &str, source: &ImportSourceKind) -> Html {
     let source_name = match source {
         ImportSourceKind::Goodreads => "Goodreads",
         ImportSourceKind::Calibre { .. } => "Calibre",
@@ -278,7 +278,8 @@ pub fn progress_page(session_id: &str, source: &ImportSourceKind) -> Markup {
 
             // Inline JS for SSE (minimal, offline-compatible)
             script {
-                (PreEscaped(format!(r#"
+                // XSS-SAFETY: `session_id` is a UUID this server made; other ids find no session.
+                (Html::from_already_escaped(format!(r#"
 (function() {{
     var id = '{session_id}';
     var src = new EventSource('/import/progress/' + id);
@@ -312,7 +313,7 @@ pub fn progress_page(session_id: &str, source: &ImportSourceKind) -> Markup {
 }
 
 /// Final results page.
-pub fn results_page(source: &ImportSourceKind, report: &ImportReport) -> Markup {
+pub fn results_page(source: &ImportSourceKind, report: &ImportReport) -> Html {
     let source_name = match source {
         ImportSourceKind::Goodreads => "Goodreads",
         ImportSourceKind::Calibre { .. } => "Calibre",

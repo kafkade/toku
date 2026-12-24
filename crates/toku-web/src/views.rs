@@ -1,6 +1,6 @@
 //! HTML view rendering using maud.
 
-use maud::{DOCTYPE, Markup, PreEscaped, html};
+use maud::{DOCTYPE, Html, html};
 use toku_core::ReadingStats;
 use toku_db::SyncConflict;
 
@@ -8,7 +8,7 @@ use crate::charts;
 use crate::sync_handlers::SyncOverview;
 
 /// Wrap content in the base HTML layout.
-fn base(title: &str, content: Markup) -> Markup {
+fn base(title: &str, content: Html) -> Html {
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -16,7 +16,7 @@ fn base(title: &str, content: Markup) -> Markup {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 title { (title) " — Toku" }
-                style { (PreEscaped(CSS)) }
+                style { (Html::from_already_escaped_const(CSS)) }
             }
             body {
                 header.site-header {
@@ -50,7 +50,7 @@ fn base(title: &str, content: Markup) -> Markup {
 }
 
 /// Render the read-only sync status page.
-pub fn sync_page(o: &SyncOverview) -> Markup {
+pub fn sync_page(o: &SyncOverview) -> Html {
     let content = html! {
         div.dashboard-header {
             h1 { "Sync" }
@@ -116,7 +116,7 @@ pub fn sync_page(o: &SyncOverview) -> Markup {
 }
 
 /// Render the sync conflicts page.
-pub fn conflicts_page(conflicts: &[SyncConflict], csrf: &str) -> Markup {
+pub fn conflicts_page(conflicts: &[SyncConflict], csrf: &str) -> Html {
     let content = html! {
         div.dashboard-header {
             h1 { "Sync Conflicts" }
@@ -152,7 +152,7 @@ pub fn conflicts_page(conflicts: &[SyncConflict], csrf: &str) -> Markup {
     base("Sync Conflicts", content)
 }
 
-fn conflict_card(c: &SyncConflict, csrf: &str) -> Markup {
+fn conflict_card(c: &SyncConflict, csrf: &str) -> Html {
     let field = c.field_name.as_deref().unwrap_or("value");
     let local = c.local_value.as_deref().unwrap_or("(empty)");
     let remote = c.remote_value.as_deref().unwrap_or("(empty)");
@@ -218,7 +218,7 @@ fn conflict_card(c: &SyncConflict, csrf: &str) -> Markup {
 }
 
 /// Render the main statistics dashboard.
-pub fn dashboard(stats: &ReadingStats, year: Option<i32>, available_years: &[i32]) -> Markup {
+pub fn dashboard(stats: &ReadingStats, year: Option<i32>, available_years: &[i32]) -> Html {
     let content = dashboard_content(stats, year, available_years);
     let title = match year {
         Some(y) => format!("{y} Reading Dashboard"),
@@ -228,11 +228,7 @@ pub fn dashboard(stats: &ReadingStats, year: Option<i32>, available_years: &[i32
 }
 
 /// Just the dashboard content (for potential HTMX partial updates).
-pub fn dashboard_content(
-    stats: &ReadingStats,
-    year: Option<i32>,
-    available_years: &[i32],
-) -> Markup {
+pub fn dashboard_content(stats: &ReadingStats, year: Option<i32>, available_years: &[i32]) -> Html {
     html! {
         div.dashboard {
             // Header with year selector
@@ -315,11 +311,11 @@ pub fn dashboard_content(
             section.charts-row {
                 div.chart-card {
                     h3 { "Rating Distribution" }
-                    (PreEscaped(charts::rating_histogram(&stats.rating_distribution)))
+                    (Html::from_already_escaped(charts::rating_histogram(&stats.rating_distribution)))
                 }
                 div.chart-card {
                     h3 { "Monthly Pace" }
-                    (PreEscaped(charts::monthly_pace(&stats.monthly_finished)))
+                    (Html::from_already_escaped(charts::monthly_pace(&stats.monthly_finished)))
                 }
             }
 
@@ -327,11 +323,11 @@ pub fn dashboard_content(
             section.charts-row {
                 div.chart-card {
                     h3 { "Format Breakdown" }
-                    (PreEscaped(charts::format_donut(&stats.format_breakdown)))
+                    (Html::from_already_escaped(charts::format_donut(&stats.format_breakdown)))
                 }
                 div.chart-card {
                     h3 { "Top Tags" }
-                    (PreEscaped(charts::tag_bar_chart(&stats.tag_distribution, 10)))
+                    (Html::from_already_escaped(charts::tag_bar_chart(&stats.tag_distribution, 10)))
                 }
             }
 
@@ -342,7 +338,7 @@ pub fn dashboard_content(
                     p.chart-subtitle {
                         (stats.author_stats.unique_count) " unique author(s)"
                     }
-                    (PreEscaped(charts::author_bar_chart(&stats.author_stats.top_authors, 10)))
+                    (Html::from_already_escaped(charts::author_bar_chart(&stats.author_stats.top_authors, 10)))
                 }
 
                 // Shortest / Longest
@@ -410,7 +406,7 @@ pub fn dashboard_content(
 }
 
 /// Render the yearly wrap-up page.
-pub fn yearly_wrap(stats: &ReadingStats, year: i32) -> Markup {
+pub fn yearly_wrap(stats: &ReadingStats, year: i32) -> Html {
     let content = html! {
         div.wrap {
             div.wrap-hero {
@@ -463,7 +459,7 @@ pub fn yearly_wrap(stats: &ReadingStats, year: i32) -> Markup {
                 section.wrap-section {
                     h2 { "Month by Month" }
                     div.chart-card {
-                        (PreEscaped(charts::monthly_pace(&stats.monthly_finished)))
+                        (Html::from_already_escaped(charts::monthly_pace(&stats.monthly_finished)))
                     }
                 }
             }
@@ -472,7 +468,7 @@ pub fn yearly_wrap(stats: &ReadingStats, year: i32) -> Markup {
             section.wrap-section {
                 h2 { "Your Ratings" }
                 div.chart-card {
-                    (PreEscaped(charts::rating_histogram(&stats.rating_distribution)))
+                    (Html::from_already_escaped(charts::rating_histogram(&stats.rating_distribution)))
                 }
             }
 
@@ -480,11 +476,11 @@ pub fn yearly_wrap(stats: &ReadingStats, year: i32) -> Markup {
             section.charts-row {
                 div.chart-card {
                     h3 { "Formats" }
-                    (PreEscaped(charts::format_donut(&stats.format_breakdown)))
+                    (Html::from_already_escaped(charts::format_donut(&stats.format_breakdown)))
                 }
                 div.chart-card {
                     h3 { "Top Tags" }
-                    (PreEscaped(charts::tag_bar_chart(&stats.tag_distribution, 10)))
+                    (Html::from_already_escaped(charts::tag_bar_chart(&stats.tag_distribution, 10)))
                 }
             }
 
@@ -493,7 +489,7 @@ pub fn yearly_wrap(stats: &ReadingStats, year: i32) -> Markup {
                 h2 { "Authors" }
                 p { (stats.author_stats.unique_count) " unique author(s) this year" }
                 div.chart-card {
-                    (PreEscaped(charts::author_bar_chart(&stats.author_stats.top_authors, 10)))
+                    (Html::from_already_escaped(charts::author_bar_chart(&stats.author_stats.top_authors, 10)))
                 }
             }
 
@@ -529,7 +525,7 @@ pub fn yearly_wrap(stats: &ReadingStats, year: i32) -> Markup {
 
 // ── Helpers ─────────────────────────────────────────────────────────
 
-fn metric_card(label: &str, value: &str, icon: &str) -> Markup {
+fn metric_card(label: &str, value: &str, icon: &str) -> Html {
     html! {
         div.metric-card {
             span.metric-icon { (icon) }

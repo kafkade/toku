@@ -73,7 +73,7 @@ recover.
 3. **Let UI tests run without prompts** (once per Mac):
 
    ```bash
-   sudo automationmodetool enable-automationmode-without-authentication
+   automationmodetool enable-automationmode-without-authentication
    ```
 
    The runner's service runs in a session of its own, where macOS can't ask for your

@@ -216,7 +216,7 @@ final class EditBookUITests: TokuUITestCase {
         field.typeKey("a", modifierFlags: .command)
         field.typeKey(.delete, modifierFlags: [])
         #endif
-        field.typeText(text)
+        try typeExactly(text, into: field)
     }
 
     /// Scroll the edit form until `identifier` is on screen (form rows load as they appear) and,

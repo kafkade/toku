@@ -50,6 +50,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.kafkade.toku
         PRODUCT_NAME: Toku
         GENERATE_INFOPLIST_FILE: YES
+        # Custom keys (TokuCloudKitEnvironment), merged into the generated Info.plist.
+        INFOPLIST_FILE: App/Toku-Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: toku
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -70,6 +72,13 @@ targets:
         TOKU_MACOS_ENTITLEMENTS: App/Toku-macOS.entitlements
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": "$(TOKU_MACOS_ENTITLEMENTS)"
         "ENABLE_HARDENED_RUNTIME[sdk=macosx*]": YES
+      # The CloudKit environment (#273): Xcode builds use development; TestFlight and the App
+      # Store use production. Keep in step with the icloud-container-environment entitlement.
+      configs:
+        Debug:
+          TOKU_CLOUDKIT_ENVIRONMENT: development
+        Release:
+          TOKU_CLOUDKIT_ENVIRONMENT: production
 
   # App-level unit tests (library location, AppState wiring), hosted in the app.
   TokuTests:

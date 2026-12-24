@@ -103,6 +103,13 @@ typedef struct TokuDb TokuDb;
 typedef struct TokuOperation TokuOperation;
 
 /**
+ * A sync key held in Rust memory. Create with `toku_sync_key_generate`,
+ * `toku_sync_key_from_bytes`, `toku_recovery_kit_decode`, or `toku_enrollment_key`; free with
+ * `toku_sync_key_free`. Any thread may use it.
+ */
+typedef struct TokuSyncKey TokuSyncKey;
+
+/**
  * Retrieve the last error message for the current thread. Returns null if no error
  * has occurred since the last successful call. The returned pointer is valid until
  * the next FFI call on this thread — do not free it.
@@ -935,6 +942,103 @@ enum TokuStatus toku_set_book_shelves(struct TokuDb *db,
  * - `out_json` must be a valid pointer to a `*mut c_char`.
  */
 enum TokuStatus toku_create_shelf(struct TokuDb *db, const char *name, char **out_json);
+
+/**
+ * Generate a new random sync key. Free it with `toku_sync_key_free`.
+ *
+ * # Safety
+ * `out` must be a valid pointer.
+ */
+enum TokuStatus toku_sync_key_generate(struct TokuSyncKey **out);
+
+/**
+ * Make a key handle from the 32 bytes read from the Keychain item. Free it with
+ * `toku_sync_key_free`.
+ *
+ * # Safety
+ * `bytes` must point to `len` readable bytes; `out` must be a valid pointer.
+ */
+enum TokuStatus toku_sync_key_from_bytes(const uint8_t *bytes,
+                                         uintptr_t len,
+                                         struct TokuSyncKey **out);
+
+/**
+ * Copy the key's 32 bytes into `out`, to write the Keychain item. Nothing else should use it.
+ *
+ * # Safety
+ * `key` must come from this library and not be freed; `out` must point to `len` writable bytes.
+ */
+enum TokuStatus toku_sync_key_export(const struct TokuSyncKey *key, uint8_t *out, uintptr_t len);
+
+/**
+ * Free a key handle, zeroizing the key. Null is a no-op.
+ *
+ * # Safety
+ * `key` must be null or come from this library, and not be used afterwards.
+ */
+void toku_sync_key_free(struct TokuSyncKey *key);
+
+/**
+ * Where this library is in sync enrollment: `{"state", "library_id"?, "reason",
+ * "user_actions"}`. Free `*out_json` with `toku_free_string`.
+ *
+ * # Safety
+ * `db` must be a handle from `toku_open`; `out_json` a valid pointer.
+ */
+enum TokuStatus toku_enrollment_state(struct TokuDb *db, char **out_json);
+
+/**
+ * Apply one enrollment event (`event_json`, see the contract) in one transaction. `key` is the
+ * key that came with the event (a Keychain read or a decoded kit), or null. Writes the new
+ * state and the actions to perform, in order. An unknown event is `ErrorInvalidArgument` and
+ * changes nothing.
+ *
+ * # Safety
+ * `db` must be a handle from `toku_open`; `event_json` a valid NUL-terminated string; `key`
+ * null or a live key handle; `out_json` a valid pointer.
+ */
+enum TokuStatus toku_enrollment_apply(struct TokuDb *db,
+                                      const char *event_json,
+                                      const struct TokuSyncKey *key,
+                                      char **out_json);
+
+/**
+ * A copy of the key the core holds for this database handle (a new library's key, or the
+ * adopted one), for `store_key` and for sync. `ErrorNotFound` when none is held. Free it with
+ * `toku_sync_key_free`.
+ *
+ * # Safety
+ * `db` must be a handle from `toku_open`; `out` a valid pointer.
+ */
+enum TokuStatus toku_enrollment_key(struct TokuDb *db, struct TokuSyncKey **out);
+
+/**
+ * Render the recovery kit for `key` (`kind` is `"text"` or `"html"`): `{"code",
+ * "library_short_id", "created_at", "document"}`. Only while the library waits for the reader
+ * to confirm they kept the kit (D2 A: shown once); afterwards `ErrorInvalidArgument` ("already
+ * shown"). The key must belong to the library.
+ *
+ * # Safety
+ * `key` must be a live key handle; `db` a handle from `toku_open`; `kind` a valid
+ * NUL-terminated string; `out_json` a valid pointer.
+ */
+enum TokuStatus toku_recovery_kit_render(const struct TokuSyncKey *key,
+                                         struct TokuDb *db,
+                                         const char *kind,
+                                         char **out_json);
+
+/**
+ * Decode a typed recovery kit into a key handle (`*out_key`; free it with
+ * `toku_sync_key_free`). A refused kit returns `ErrorInvalidArgument` and writes `{"error",
+ * "group"?, "message"}` to `*out_json` (free with `toku_free_string`); `error` is `kit_typo`,
+ * `kit_newer_version`, or `not_a_kit`. Nothing about the typed code is echoed back.
+ *
+ * # Safety
+ * `code` must be a valid NUL-terminated string; `out_key` and `out_json` valid pointers.
+ */
+enum TokuStatus toku_recovery_kit_decode(const char *code,
+                                         struct TokuSyncKey **out_key,
+                                         char **out_json);
 
 /**
  * Look up an ISBN (10 or 13, hyphens allowed) in Open Library and write the edition preview as

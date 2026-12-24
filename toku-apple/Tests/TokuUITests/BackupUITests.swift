@@ -98,6 +98,6 @@ final class BackupUITests: TokuUITestCase {
     @MainActor
     private func type(_ text: String, intoSecure identifier: String) throws {
         try tap(identifier)
-        inWindow(identifier).typeText(text)
+        try typeExactly(text, into: inWindow(identifier))
     }
 }

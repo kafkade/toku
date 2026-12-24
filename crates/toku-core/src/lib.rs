@@ -9,6 +9,7 @@ mod isbn;
 pub mod merge;
 pub mod stats;
 pub mod sync;
+pub mod sync_enrollment;
 
 pub use backup_schema::*;
 pub use book::*;

@@ -5,6 +5,7 @@ pub mod covers;
 pub mod crypt_migrate;
 mod database;
 mod edit_book;
+mod enrollment;
 mod error;
 pub mod fixtures;
 mod library_check;
@@ -29,6 +30,7 @@ pub use edit_book::{
     BookEdit, BookEditRequest, ContributorEdit, EditOutcome, change_book_shelves, change_book_tags,
     create_shelf, edit_book, set_book_shelves, set_book_tags, update_book_metadata,
 };
+pub use enrollment::{AppliedEvent, apply_enrollment_event, library_has_books, load_enrollment};
 pub use error::DbError;
 pub use library_check::{
     LIBRARY_COUNT_TABLES, LibraryInspection, MIN_MOVABLE_SCHEMA_VERSION, compact_copy,

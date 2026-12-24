@@ -27,6 +27,8 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 use crate::TokuError;
 use crate::sync::{EntityType, OpType};
 
+pub mod recovery_kit;
+
 mod key_hierarchy;
 pub use key_hierarchy::*;
 
@@ -77,6 +79,15 @@ impl SyncKey {
             .hash_password_into(passphrase.as_bytes(), salt, &mut key)
             .map_err(|e| TokuError::Crypto(format!("key derivation failed: {e}")))?;
 
+        Ok(Self(key))
+    }
+
+    /// Generate a random sync key (256 bits from the OS CSPRNG), for a new synced library
+    /// (#273). Returns an error rather than panicking if the OS RNG is unavailable.
+    pub fn generate() -> Result<Self, TokuError> {
+        let mut key = [0u8; 32];
+        getrandom::fill(&mut key)
+            .map_err(|e| TokuError::Crypto(format!("os rng failed for sync key: {e}")))?;
         Ok(Self(key))
     }
 
@@ -337,6 +348,100 @@ pub fn verify_db_key(key: &SyncKey, verifier: &str) -> bool {
     match cipher.decrypt(&nonce, payload) {
         Ok(pt) => pt == DB_VERIFIER_PLAINTEXT,
         Err(_) => false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Sync key check value (#273)
+// ---------------------------------------------------------------------------
+
+/// Version prefix of the sync key check value this build makes and reads.
+const SYNC_KEY_CHECK_PREFIX: &str = "kc1.";
+
+/// Constant plaintext sealed under the sync key to build its check value.
+const SYNC_KEY_CHECK_PLAINTEXT: &[u8] = b"toku-sync-key-check-v1";
+
+/// Whether a sync key belongs to a library, judged from the library's check value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyCheck {
+    /// The key unseals the check value for this library.
+    Verified,
+    /// A different key or library, or a damaged check value.
+    Mismatch,
+    /// The check value was made by a newer toku (an unknown version prefix).
+    NewerVersion,
+}
+
+fn sync_key_check_aad(library_id: &uuid::Uuid) -> String {
+    format!("kind=sync-key-check,v=1,library={library_id}")
+}
+
+/// Make the non-secret check value published with a synced library: `kc1.` +
+/// `base64(nonce || AES-256-GCM(key, constant))`, with the library id in the associated data,
+/// so it proves a key belongs to *this* library without revealing the key (research R3).
+pub fn make_sync_key_check(key: &SyncKey, library_id: &uuid::Uuid) -> Result<String, TokuError> {
+    let cipher = Aes256Gcm::new_from_slice(key.as_bytes())
+        .map_err(|e| TokuError::Crypto(format!("cipher init: {e}")))?;
+    let mut nonce_bytes = [0u8; 12];
+    getrandom::fill(&mut nonce_bytes)
+        .map_err(|e| TokuError::Crypto(format!("os rng failed for nonce: {e}")))?;
+    let aad = sync_key_check_aad(library_id);
+    let ciphertext = cipher
+        .encrypt(
+            &Nonce::from(nonce_bytes),
+            Payload {
+                msg: SYNC_KEY_CHECK_PLAINTEXT,
+                aad: aad.as_bytes(),
+            },
+        )
+        .map_err(|e| TokuError::Crypto(format!("key check seal failed: {e}")))?;
+    let mut out = Vec::with_capacity(nonce_bytes.len() + ciphertext.len());
+    out.extend_from_slice(&nonce_bytes);
+    out.extend_from_slice(&ciphertext);
+    Ok(format!(
+        "{SYNC_KEY_CHECK_PREFIX}{}",
+        BASE64_STANDARD.encode(out)
+    ))
+}
+
+/// Judge whether `key` belongs to the library with `library_id`, from its check value. Never
+/// panics: malformed input is a [`KeyCheck::Mismatch`]; an unknown `kcN.` version is
+/// [`KeyCheck::NewerVersion`], so it's reported as "made by a newer toku", not as a wrong key.
+pub fn verify_sync_key_check(key: &SyncKey, library_id: &uuid::Uuid, check: &str) -> KeyCheck {
+    let Some(encoded) = check.strip_prefix(SYNC_KEY_CHECK_PREFIX) else {
+        let newer = check
+            .strip_prefix("kc")
+            .and_then(|rest| rest.split_once('.'))
+            .is_some_and(|(version, _)| version.parse::<u32>().is_ok_and(|v| v > 1));
+        return if newer {
+            KeyCheck::NewerVersion
+        } else {
+            KeyCheck::Mismatch
+        };
+    };
+    let Ok(raw) = BASE64_STANDARD.decode(encoded) else {
+        return KeyCheck::Mismatch;
+    };
+    if raw.len() < 12 {
+        return KeyCheck::Mismatch;
+    }
+    let (nonce_bytes, ciphertext) = raw.split_at(12);
+    let (Ok(nonce), Ok(cipher)) = (
+        Nonce::try_from(nonce_bytes),
+        Aes256Gcm::new_from_slice(key.as_bytes()),
+    ) else {
+        return KeyCheck::Mismatch;
+    };
+    let aad = sync_key_check_aad(library_id);
+    match cipher.decrypt(
+        &nonce,
+        Payload {
+            msg: ciphertext,
+            aad: aad.as_bytes(),
+        },
+    ) {
+        Ok(plain) if plain == SYNC_KEY_CHECK_PLAINTEXT => KeyCheck::Verified,
+        _ => KeyCheck::Mismatch,
     }
 }
 
@@ -1000,5 +1105,76 @@ mod tests {
         .unwrap();
 
         assert!(decrypt_snapshot(&key, &op_envelope).is_err());
+    }
+
+    // -- Sync key generation and check value (#273) ---------------------------------------
+
+    #[test]
+    fn generated_sync_keys_are_32_random_bytes_and_redacted() {
+        let a = SyncKey::generate().unwrap();
+        let b = SyncKey::generate().unwrap();
+        assert_eq!(a.as_exported_bytes().len(), 32);
+        assert_ne!(a.as_exported_bytes(), b.as_exported_bytes());
+        assert_eq!(format!("{a:?}"), "SyncKey([REDACTED])");
+    }
+
+    fn library(n: u8) -> uuid::Uuid {
+        uuid::Uuid::from_bytes([n; 16])
+    }
+
+    #[test]
+    fn sync_key_check_verifies_its_key_and_library_only() {
+        let key = SyncKey::generate().unwrap();
+        let check = make_sync_key_check(&key, &library(1)).unwrap();
+        assert!(check.starts_with("kc1."));
+        assert_eq!(
+            verify_sync_key_check(&key, &library(1), &check),
+            KeyCheck::Verified
+        );
+
+        let other = SyncKey::generate().unwrap();
+        assert_eq!(
+            verify_sync_key_check(&other, &library(1), &check),
+            KeyCheck::Mismatch
+        );
+        assert_eq!(
+            verify_sync_key_check(&key, &library(2), &check),
+            KeyCheck::Mismatch
+        );
+    }
+
+    #[test]
+    fn sync_key_check_rejects_malformed_input_without_panicking() {
+        let key = SyncKey::generate().unwrap();
+        for bad in ["", "kc1.", "kc1.!!!", "kc1.AAAA", "nonsense", "kc1"] {
+            assert_eq!(
+                verify_sync_key_check(&key, &library(1), bad),
+                KeyCheck::Mismatch,
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn sync_key_check_from_a_newer_toku_is_not_a_mismatch() {
+        let key = SyncKey::generate().unwrap();
+        assert_eq!(
+            verify_sync_key_check(&key, &library(1), "kc2.AAAAAAAA"),
+            KeyCheck::NewerVersion
+        );
+    }
+
+    #[test]
+    fn independent_of_db_key() {
+        // The sync key check and the at-rest DB verifier are different constructions: neither
+        // token verifies as the other, so one key can never be mistaken for the other kind.
+        let key = SyncKey::generate().unwrap();
+        let check = make_sync_key_check(&key, &library(1)).unwrap();
+        let db_verifier = make_db_verifier(&key).unwrap();
+        assert!(!verify_db_key(&key, check.trim_start_matches("kc1.")));
+        assert_eq!(
+            verify_sync_key_check(&key, &library(1), &format!("kc1.{db_verifier}")),
+            KeyCheck::Mismatch
+        );
     }
 }

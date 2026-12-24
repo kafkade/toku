@@ -134,6 +134,9 @@ final class AccessibilityUITests: TokuUITestCase {
         #if os(iOS)
         open(element("action.progress"))
         try waitFor(element("progress.value"))
+        // Usually the keyboard comes up and the sheet grows with it; when it doesn't (run of
+        // 2026-12-22 on the iOS 27 simulator) the sheet floats at half height (see below).
+        expandSheetIfFloating()
         try audit("log progress")
         // Again with the keyboard put away, so nothing it covered goes unaudited.
         let done = element("progress.keyboardDone")
@@ -141,16 +144,8 @@ final class AccessibilityUITests: TokuUITestCase {
             open(done)
             try waitForGone(app.keyboards.firstMatch)
         }
-        // Putting the keyboard away leaves the sheet at either height (it grew for the keyboard),
-        // and the audit misreads text in the floating half-height sheet as clipped or low
-        // contrast (drawn in full in its screenshot). At full height the state is the same every
-        // run, and all of the form shows.
-        let grabber = app.buttons["Sheet Grabber"].firstMatch
-        // The grabber sits near the top of a full-height sheet, mid-screen on a half-height one.
-        if grabber.exists, grabber.frame.minY > app.frame.height / 3 {
-            grabber.swipeUp()
-            Thread.sleep(forTimeInterval: 1)
-        }
+        // Putting the keyboard away leaves the sheet at either height (it grew for the keyboard).
+        expandSheetIfFloating()
         try waitFor(element("progress.log"))
         try audit("log progress, keyboard down")
         try cancelSheet(containing: "progress.value")
@@ -360,6 +355,21 @@ final class AccessibilityUITests: TokuUITestCase {
     }
     #endif
 
+    #if os(iOS)
+    /// The audit misreads text in a floating half-height sheet as clipped or low contrast (drawn
+    /// in full in its screenshot). At full height the state is the same every run, and all of
+    /// the form shows.
+    @MainActor
+    private func expandSheetIfFloating() {
+        let grabber = app.buttons["Sheet Grabber"].firstMatch
+        // The grabber sits near the top of a full-height sheet, mid-screen on a half-height one.
+        if grabber.exists, grabber.frame.minY > app.frame.height / 3 {
+            grabber.swipeUp()
+            Thread.sleep(forTimeInterval: 1)
+        }
+    }
+    #endif
+
     @MainActor
     private func audit(
         _ screen: String, file: StaticString = #filePath, line: UInt = #line,
@@ -377,6 +387,12 @@ final class AccessibilityUITests: TokuUITestCase {
         // Every bar: with a sheet up, the screen behind it has one too.
         let navigationBars = app.navigationBars.allElementsBoundByIndex.filter(\.exists).map(\.frame)
         let keyboard = app.keyboards.firstMatch.exists ? app.keyboards.firstMatch.frame : .null
+        // Text or buttons scrolled under the tab bar or a navigation bar (their glass shows it).
+        // Only bars in front: with a sheet up, the screen behind it keeps its bars (they're in
+        // `navigationBars` above), and its content under them isn't the sheet's.
+        let barsInFront = ([app.tabBars.firstMatch] + app.navigationBars.allElementsBoundByIndex)
+            .filter { $0.exists && $0.isHittable }.map(\.frame)
+        let contentUnderBars = Self.contentUnder(bars: barsInFront, in: app.windows.firstMatch)
         #else
         // The toolbar of the window: its title is drawn by AppKit on the toolbar's glass.
         let toolbar = app.windows.firstMatch.toolbars.firstMatch
@@ -449,12 +465,12 @@ final class AccessibilityUITests: TokuUITestCase {
                 skipped.append("scrolled out of view \(issue.compactDescription)")
                 return true
             }
-            // On a 1× screen (the hosted runners' 1024×768), the audit reports text as low
-            // contrast that measures well above 4.5:1 in the runner's own screenshots: in CI run
-            // 48100759301 the book's title measured 13.7:1, and "№ 0004" measured the same 5.3:1
-            // as labels the audit passed. There the text's pixels decide; Retina screens keep the
-            // audit's verdict.
-            if issue.auditType == .contrast, Self.isOneXScreen, let element,
+            // The audit reports text as low contrast that measures well above 4.5:1 in the
+            // screen's own pixels: on a 1× screen (the hosted runners' 1024×768) in CI run
+            // 48100759301 the book's title measured 13.7:1, and "№ 0004" the same 5.3:1 as labels
+            // the audit passed; on a Retina Mac (run 51230499708) the backup passphrase hint, drawn
+            // in a 7.3:1 colour. The text's pixels decide, on any screen (as on the iPhone).
+            if issue.auditType == .contrast, let element,
                 let onScreen = issue.element, element.elementType == .staticText
             {
                 toMeasure.append((onScreen, element, issue.compactDescription))
@@ -479,6 +495,18 @@ final class AccessibilityUITests: TokuUITestCase {
                 return true
             }
             #if os(iOS)
+            // "Potentially inaccessible text" with no element: on iOS 26 and 27 that is the text
+            // of content scrolled under the Liquid Glass tab bar or a navigation bar, which shows
+            // through the glass and can't be attributed (library cards' titles and "Read" in run
+            // 51230499708, "Finish" on book detail in run 51125280597; see the screenshots in
+            // their results). With no element there is no frame to check, so on a screen with
+            // content under a bar every such report is set aside (attached to the test log, not
+            // failed), as `isSystemIssue` does for element-less contrast and clipping. Reports
+            // with an element, and screens with nothing under a bar, still fail.
+            if issue.auditType == .elementDetection, element == nil, contentUnderBars {
+                skipped.append("text under a translucent bar \(issue.compactDescription) — no element")
+                return true
+            }
             // The iPhone audit's contrast verdicts don't hold up in the simulator: it reported
             // black text ("Page" in the Log Progress sheet) and black chips on cream at the largest
             // size, a different set each run, and "129 books" measured 5.5:1 in one run's
@@ -504,11 +532,7 @@ final class AccessibilityUITests: TokuUITestCase {
             found.append(finding)
             return true
         }
-        #if os(macOS)
-        let measuredOn = "on a 1× screen"
-        #else
         let measuredOn = "in its screenshot"
-        #endif
         for (onScreen, element, description) in toMeasure {
             let ratio = Self.measuredContrast(of: onScreen)
             let measured = ratio.map { String(format: "%.1f:1", $0) } ?? "unmeasured"
@@ -628,8 +652,6 @@ final class AccessibilityUITests: TokuUITestCase {
     /// Issues that belong to system-drawn controls, not to the app. Keep this list short and
     /// explain each entry.
     #if os(macOS)
-    private static var isOneXScreen: Bool { (NSScreen.main?.backingScaleFactor ?? 2) < 2 }
-
     /// The contrast of an element's text as drawn: its most common colour is the background,
     /// and the pixel farthest from it in luminance is the text (WCAG relative luminance).
     private static func measuredContrast(of element: XCUIElement) -> Double? {
@@ -704,6 +726,25 @@ final class AccessibilityUITests: TokuUITestCase {
     #endif
 
     #if os(iOS)
+    /// Whether any text or button outside the bars themselves overlaps one of `bars`: content
+    /// scrolled under the glass. One snapshot, not a query per element (the library has
+    /// hundreds).
+    private static func contentUnder(bars: [CGRect], in root: XCUIElement) -> Bool {
+        guard !bars.isEmpty, root.exists, let snapshot = try? root.snapshot() else { return false }
+        var stack: [XCUIElementSnapshot] = [snapshot]
+        while let next = stack.popLast() {
+            // The bars' own buttons and titles sit on them by design.
+            if [.tabBar, .navigationBar].contains(next.elementType) { continue }
+            if [.staticText, .button].contains(next.elementType),
+                bars.contains(where: { $0.intersects(next.frame) })
+            {
+                return true
+            }
+            stack.append(contentsOf: next.children)
+        }
+        return false
+    }
+
     /// The contrast of an element's text as drawn: its most common colour is the background,
     /// and the pixel farthest from it in luminance is the text (WCAG relative luminance).
     /// (The Mac's version reads the screenshot through `NSBitmapImageRep`.)

@@ -73,9 +73,9 @@ final class AddBookUITests: TokuUITestCase {
         let query = addElement("add.query")
         open(query)
         #if os(iOS)
-        query.typeText("cabal")
+        try typeExactly("cabal", into: query)
         #else
-        query.typeText("barker")
+        try typeExactly("barker", into: query)
         #endif
         open(addElement("add.search"))
         let result = addElement("add.result.Cabal")

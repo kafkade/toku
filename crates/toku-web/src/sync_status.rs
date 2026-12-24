@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use maud::{Markup, html};
+use maud::{Html, html};
 use toku_db::{Database, SyncRepository};
 
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -53,7 +53,7 @@ pub fn current() -> SyncIndicator {
 }
 
 /// Render the header sync badge, or nothing when sync is not configured.
-pub fn header_badge() -> Markup {
+pub fn header_badge() -> Html {
     let indicator = current();
     if !indicator.configured {
         return html! {};

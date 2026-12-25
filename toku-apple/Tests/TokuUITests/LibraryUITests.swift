@@ -214,6 +214,28 @@ final class LibraryUITests: TokuUITestCase {
         try waitFor(statValue("stats.periodFinishes", 3))
     }
 
+    #if os(iOS)
+    /// Wait until `element` has stayed in place for two seconds. A key typed by a test hides the
+    /// on-screen keyboard for a moment, and a half-height sheet moves with it: down, still for
+    /// over half a second, then up again. CI tapped Log Progress in that pause, and the button
+    /// had moved 345 points by the time the tap landed.
+    @MainActor
+    private func waitForStill(
+        _ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line
+    ) throws {
+        var last = CGRect.null
+        var since = Date()
+        try waitFor(element, toBe: "still", file: file, line: line) {
+            let frame = $0.frame
+            if frame != last {
+                last = frame
+                since = Date()
+            }
+            return Date().timeIntervalSince(since) >= 2
+        }
+    }
+    #endif
+
     /// R-08: start a want-to-read book, log progress, finish with a half-star rating and a
     /// note, see the history, delete the progress entry, and see the finish in statistics.
     @MainActor
@@ -250,6 +272,9 @@ final class LibraryUITests: TokuUITestCase {
         }
         #endif
         try typeExactly("40", into: value)
+        #if os(iOS)
+        try waitForStill(element("progress.log"))
+        #endif
         open(element("progress.log"))
         #if os(iOS)
         try waitFor(app.staticTexts.matching(showing("40%")).firstMatch)

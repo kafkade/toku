@@ -78,7 +78,7 @@ purposes. Requirement IDs below are stable; issues and tests reference them.
 | N-02 | Local-first | Every journey except metadata lookup, cover fetch, and sync works in airplane mode and without an Apple ID. |
 | N-03 | Shared core | Domain logic, metadata lookup, import, export, crypto, and sync reconciliation in Rust; Swift holds UI and platform glue (Keychain, CloudKit, camera, Files). |
 | N-04 | One app codebase | One multiplatform SwiftUI target for iPhone and Mac; Xcode project generated from committed XcodeGen config. |
-| N-05 | CI | Rust tests for active crates, app builds for iOS Simulator and macOS, and app-level tests on every PR that touches the app, its crates, or their dependencies; the shipped SQLCipher configuration is built in CI. |
+| N-05 | CI | Rust tests for active crates, app builds for iOS Simulator and macOS, and app-level tests on every PR that touches the app, its crates, or their dependencies; the shipped SQLCipher configuration is built in CI. Pull requests run the key UI journeys; the whole UI suite runs nightly on `main` and has passed on the release commit ([when they run](ci-ui-tests.md)). |
 | N-06 | Responsiveness | Library lists render and actions complete in < 100 ms on a library of 5,000 books and 50,000 progress entries on the owner's devices. |
 | N-07 | Accessibility baseline | VoiceOver labels on all controls, Dynamic Type, no meaning by color alone. |
 | N-08 | FFI safety | No panics escape the FFI; one owner thread/actor opens, uses, and closes each database handle; network work never borrows the database handle; cancellation and in-flight work on lock or restore are defined and tested. |

@@ -571,8 +571,9 @@ final class AppState: ObservableObject {
 
     #if DEBUG
     /// Environment variable (Debug builds) that seeds the shared demo fixture into a new
-    /// library: `TOKU_FIXTURE=demo` (or `large`: 1,000 generated books; or `perf`: 5,000 books
-    /// and 50,000 progress entries, N-06). Only together with a bare-name `TOKU_DATA_DIR` (a folder in
+    /// library: `TOKU_FIXTURE=demo` (or `demo-small`: the same without most of its filler books, 20
+    /// in all; or `large`: 1,000 generated books; or `perf`: 5,000 books and 50,000 progress
+    /// entries, N-06). Only together with a bare-name `TOKU_DATA_DIR` (a folder in
     /// the app's own temporary directory), only when that library doesn't exist yet; never the
     /// real library, never on relaunch. UI tests use it.
     nonisolated static let fixtureEnvironmentKey = "TOKU_FIXTURE"
@@ -616,7 +617,8 @@ final class AppState: ObservableObject {
     /// Seed the demo library if requested; returns an error message on failure.
     private func seedDemoLibraryIfRequested() -> String? {
         let fixture = ProcessInfo.processInfo.environment[Self.fixtureEnvironmentKey]
-        guard fixture == "demo" || fixture == "large" || fixture == "perf", isUITestLibrary()
+        guard let fixture, ["demo", "demo-small", "large", "perf"].contains(fixture),
+            isUITestLibrary()
         else { return nil }
         let path = Self.databasePath(in: dataDirectory)
         // Never reseed: not over a library, nor one that existed before and went missing.
@@ -631,10 +633,21 @@ final class AppState: ObservableObject {
                 try TokuFFI.createPerfLibrary(atPath: path, books: 5_000, progress: 50_000)
             } else {
                 try TokuFFI.createDemoLibrary(atPath: path)
+                if fixture == "demo-small" { try Self.keepFewFillerBooks(inLibraryAt: path) }
             }
             return nil
         } catch {
             return "Failed to create the demo library: \(error.localizedDescription)"
+        }
+    }
+
+    /// Leaves 13 of the demo library's filler books ("Library Book 001" …), enough for the Mac's
+    /// table to scroll.
+    nonisolated private static func keepFewFillerBooks(inLibraryAt path: String) throws {
+        let library = try TokuFFI(existingPath: path)
+        for book in try library.listBooks()
+        where book.title.hasPrefix("Library Book ") && book.title > "Library Book 013" {
+            try library.deleteBook(id: book.id)
         }
     }
     #endif

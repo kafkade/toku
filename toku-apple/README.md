@@ -296,7 +296,8 @@ Performance and accessibility (N-06, N-07; results in
 CI (`.github/workflows/validate.yml`, jobs *Apple app (macOS)* and *Apple app (iOS)*) runs the
 same commands on `macos-26`, the two in parallel. Each runs only when its platform's code
 (`App/macOS` or `App/iOS`, and their entitlements) or something both share (`App/Shared`,
-TokuKit, the tests, `project.yml`, the Rust core) changed; pushes to `main` run both.
+TokuKit, the tests, `project.yml`, the Rust core) changed. Pull requests run only some of the UI
+tests, and merges to `main` run neither job: see [`docs/ci-ui-tests.md`](../docs/ci-ui-tests.md).
 When GitHub's macOS runners are short of capacity, these jobs can run on a self-hosted Mac
 instead: see [`docs/ci-self-hosted-mac.md`](../docs/ci-self-hosted-mac.md).
 

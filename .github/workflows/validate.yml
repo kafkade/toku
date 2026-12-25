@@ -5,11 +5,17 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Every check and the whole UI suite, at night (09:41 UTC) when main changed. Failures open an
+  # issue ("Nightly report" below). By hand, for a branch or a release commit:
+  # `gh workflow run validate.yml --ref <branch>`. See docs/ci-ui-tests.md.
+  schedule:
+    - cron: "41 9 * * *"
+  workflow_dispatch:
 
-# A newer push to a pull request supersedes its running checks. Every push to main gets its own
-# group (its commit), so none is cancelled or replaced while pending: each merge is tested.
+# A newer push to a pull request supersedes its running checks. Other runs get their own group
+# (event and commit), so none is cancelled or replaced while pending.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -25,32 +31,45 @@ env:
 jobs:
   # ── Change detection ──────────────────────────────────────────────────────────
   # Determines which areas were modified so downstream jobs can skip irrelevant
-  # work on PRs. Push-to-main always runs everything.
+  # work on PRs. Push-to-main runs everything except the jobs that need a Mac: the
+  # branch rules require a PR to be up to date with main, so a merge leaves main with
+  # exactly the files its PR tested, and those jobs take about two hours. The nightly
+  # run repeats everything, and saves the build caches PRs use.
   changes:
     name: Detect changes
     runs-on: ubuntu-latest
     permissions:
+      actions: read
+      contents: read
       pull-requests: read
     outputs:
-      rust: ${{ steps.filter.outputs.rust }}
-      docs: ${{ steps.filter.outputs.docs }}
-      apple-macos: ${{ steps.filter.outputs.apple-macos }}
-      apple-ios: ${{ steps.filter.outputs.apple-ios }}
+      # Which jobs run, computed once: each is exactly "true" or "false"; anything else
+      # is "invalid" and fails Validate.
+      rust: ${{ steps.apply.outputs.rust }}
+      rust-macos: ${{ steps.apply.outputs.rust-macos }}
+      docs: ${{ steps.apply.outputs.docs }}
+      apple-macos: ${{ steps.apply.outputs.apple-macos }}
+      apple-ios: ${{ steps.apply.outputs.apple-ios }}
+      # Which UI tests the Apple jobs run (.github/scripts/ui-test-plan.sh).
+      ui-ios: ${{ steps.ui.outputs.ui-ios }}
+      ui-macos: ${{ steps.ui.outputs.ui-macos }}
       # Labels of the self-hosted Mac for this run, or empty for GitHub's macOS images.
       local-mac: ${{ steps.runner.outputs.labels }}
     steps:
       # Temporary fallback when GitHub's macOS runners are short of capacity (see
       # docs/ci-self-hosted-mac.md): with the repository variable MACOS_RUNNER set to a JSON
-      # list of runner labels, the macOS jobs run there instead. Only pushes to main and pull
+      # list of runner labels, the macOS jobs run there instead. Only manual runs and pull
       # requests from this repository's own branches go to it; a fork's pull request runs
-      # its code on GitHub's machines, never on the maintainer's Mac.
+      # its code on GitHub's machines, never on the maintainer's Mac. So does the nightly run:
+      # its Mac UI tests would take over the pointer and keyboard.
       - name: Choose the macOS runner
         id: runner
         env:
           MACOS_RUNNER: ${{ vars.MACOS_RUNNER }}
-          TRUSTED: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+          EVENT: ${{ github.event_name }}
+          TRUSTED: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
-          if [ -z "$MACOS_RUNNER" ]; then
+          if [ -z "$MACOS_RUNNER" ] || [ "$EVENT" = push ] || [ "$EVENT" = schedule ]; then
             exit 0
           fi
           if ! labels=$(jq -ce 'select(type == "array" and length > 0 and all(.[]; type == "string"))' <<<"$MACOS_RUNNER"); then
@@ -66,7 +85,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v4
         id: filter
+        # Other events don't look at what changed.
+        if: github.event_name == 'pull_request'
         with:
+          list-files: json
           # Lets a filter list paths and exclusions (`!`); filters without exclusions match as
           # before (any pattern).
           predicate-quantifier: some-with-excludes
@@ -102,6 +124,67 @@ jobs:
               - '!toku-apple/App/Toku-macOS*.entitlements'
               - '!toku-apple/TokuWatch*/**'
               - '!**/*.md'
+            ui-tests:
+              - added|modified: 'toku-apple/Tests/TokuUITests/**'
+      # Labels are read now rather than from the event, so adding one and rerunning all jobs
+      # is enough.
+      - name: Choose the UI tests
+        id: ui
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          UI_FILES: ${{ steps.filter.outputs.ui-tests_files }}
+          LOCAL_MAC: ${{ steps.runner.outputs.labels }}
+        run: |
+          set -euo pipefail
+          LABELS=""
+          if [ "$EVENT" = pull_request ]; then
+            LABELS=$(gh pr view "$PR" --json labels --jq '.labels[].name')
+          fi
+          export LABELS
+          .github/scripts/ui-test-plan.sh | tee -a "$GITHUB_OUTPUT"
+      # A nightly run of a commit that a nightly or manual run already passed has nothing new
+      # to test. (A push run doesn't count: it leaves out the jobs that need a Mac.)
+      - name: Look for an earlier full run of this commit
+        id: earlier
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          passed=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/validate.yml/runs" \
+            -f head_sha="$GITHUB_SHA" -f status=success -f per_page=100 \
+            --jq '[.workflow_runs[] | select(.event == "schedule" or .event == "workflow_dispatch")][0].html_url // ""')
+          if [ -n "$passed" ]; then
+            echo "::notice::main hasn't changed since the full run $passed; nothing to test."
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Decide which jobs run
+        id: apply
+        env:
+          EVENT: ${{ github.event_name }}
+          PASSED: ${{ steps.earlier.outputs.passed }}
+          RUST: ${{ steps.filter.outputs.rust }}
+          DOCS: ${{ steps.filter.outputs.docs }}
+          APPLE_MACOS: ${{ steps.filter.outputs.apple-macos }}
+          APPLE_IOS: ${{ steps.filter.outputs.apple-ios }}
+        run: |
+          flag() {
+            if [ "$EVENT" != pull_request ]; then
+              if [ "$PASSED" = true ]; then echo false; else echo true; fi
+            elif [ "$1" = true ] || [ "$1" = false ]; then echo "$1"
+            else echo invalid
+            fi
+          }
+          on_a_mac() { if [ "$EVENT" = push ]; then echo false; else flag "$1"; fi; }
+          {
+            echo "rust=$(flag "$RUST")"
+            echo "rust-macos=$(on_a_mac "$RUST")"
+            echo "docs=$(flag "$DOCS")"
+            echo "apple-macos=$(on_a_mac "$APPLE_MACOS")"
+            echo "apple-ios=$(on_a_mac "$APPLE_IOS")"
+          } >> "$GITHUB_OUTPUT"
 
   # ── Rust checks ───────────────────────────────────────────────────────────────
 
@@ -111,7 +194,7 @@ jobs:
   test-linux:
     name: Test (ubuntu-latest)
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -125,7 +208,7 @@ jobs:
   test-macos:
     name: Test (macos-latest)
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust-macos == 'true'
     runs-on: ${{ fromJSON(needs.changes.outputs.local-mac || '"macos-latest"') }}
     steps:
       - uses: actions/checkout@v7
@@ -142,7 +225,7 @@ jobs:
   test-windows:
     name: Test (windows-latest)
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -156,7 +239,7 @@ jobs:
   clippy:
     name: Clippy
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -171,7 +254,7 @@ jobs:
   fmt:
     name: Formatting
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -184,7 +267,7 @@ jobs:
   msrv:
     name: MSRV (1.92)
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -202,7 +285,7 @@ jobs:
   audit:
     name: Security audit
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -219,7 +302,7 @@ jobs:
   markdownlint:
     name: Markdown lint
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.docs == 'true'
+    if: needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -235,14 +318,15 @@ jobs:
   # outgrew one job's hour), each only when its platform's code or the shared core changed.
   # macOS is ad-hoc signed with the sandbox-only entitlements, because UI tests need a signed
   # runner and iCloud/Keychain entitlements need a provisioning profile; iOS is unsigned.
+  # Which UI tests they run depends on the event and the change (docs/ci-ui-tests.md).
   # Neither is a required check itself: they gate merges through `Validate` (name unchanged),
   # so kafkade/github-infra needs no change.
   apple-macos:
     name: Apple app (macOS)
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.apple-macos == 'true'
+    if: needs.changes.outputs.apple-macos == 'true'
     runs-on: ${{ fromJSON(needs.changes.outputs.local-mac || '"macos-26"') }}
-    # Passing runs take 45–58 minutes; 90 leaves room for a slow runner.
+    # A full run took 45–77 minutes; 90 leaves room for a slow runner.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
@@ -265,10 +349,11 @@ jobs:
         run: xcodegen generate
       - name: Test on macOS
         working-directory: toku-apple
+        env:
+          UI_TESTS: ${{ needs.changes.outputs.ui-macos }}
         run: |
-          xcodebuild -project Toku.xcodeproj -scheme Toku \
-            -destination 'platform=macOS' -configuration Debug test \
-            -resultBundlePath "$RUNNER_TEMP/toku-macos.xcresult" \
+          "$GITHUB_WORKSPACE/.github/scripts/test-app.sh" "$RUNNER_TEMP/toku-macos.xcresult" \
+            -destination 'platform=macOS' \
             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
             TOKU_MACOS_ENTITLEMENTS=App/Toku-macOS-AdHoc.entitlements
       # A failed UI test's screenshots and accessibility tree, for diagnosing runner-only
@@ -284,9 +369,9 @@ jobs:
   apple-ios:
     name: Apple app (iOS)
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.apple-ios == 'true'
+    if: needs.changes.outputs.apple-ios == 'true'
     runs-on: ${{ fromJSON(needs.changes.outputs.local-mac || '"macos-26"') }}
-    # Passing runs take 45–58 minutes; 90 leaves room for a slow runner.
+    # A full run took 45–77 minutes; 90 leaves room for a slow runner.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
@@ -340,11 +425,12 @@ jobs:
         run: xcodegen generate
       - name: Test on iOS Simulator
         working-directory: toku-apple
+        env:
+          UI_TESTS: ${{ needs.changes.outputs.ui-ios }}
         run: |
           time xcrun simctl bootstatus "$SIMULATOR_UDID" -b
-          xcodebuild -project Toku.xcodeproj -scheme Toku \
+          "$GITHUB_WORKSPACE/.github/scripts/test-app.sh" "$RUNNER_TEMP/toku-ios.xcresult" \
             -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
-            -configuration Debug test -resultBundlePath "$RUNNER_TEMP/toku-ios.xcresult" \
             CODE_SIGNING_ALLOWED=NO
       - name: Upload iOS test results
         if: failure() || cancelled()
@@ -370,7 +456,7 @@ jobs:
   sqlcipher:
     name: SQLCipher feature (toku-db)
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -393,7 +479,7 @@ jobs:
   devtool:
     name: CLI and dormant crates (non-gating)
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -406,8 +492,8 @@ jobs:
 
   # ── Summary gate ──────────────────────────────────────────────────────────────
   # Single required status check for branch protection. Downstream jobs may be
-  # skipped (path filters) — that is OK; failures, cancellations, and a failed change
-  # detection block.
+  # skipped when `changes` decided so — that is OK; failures, cancellations, and a
+  # failed change detection block.
   #
   # NOTE: This job is named "Validate" to match the required_status_checks in
   # kafkade/github-infra → repo_toku.tf. If you rename it, update the IaC first.
@@ -428,27 +514,24 @@ jobs:
       - apple-ios
     runs-on: ubuntu-latest
     steps:
-      # Fails closed (#335). Change detection must succeed. On a push every job must succeed; on
-      # a pull request a job may be skipped only when its own path filter said "false" (a missing
-      # or renamed filter output fails rather than silently skipping a job). Failed, cancelled,
-      # or missing results fail the gate.
+      # Fails closed (#335). Change detection must succeed. A job may be skipped only when its
+      # own output of `changes` is "false" (a missing, renamed, or invalid output fails rather
+      # than silently skipping a job). Failed, cancelled, or missing results fail the gate.
       - name: Check every needed job
         if: always()
         env:
           NEEDS: ${{ toJSON(needs) }}
-          EVENT: ${{ github.event_name }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           cat > "$RUNNER_TEMP/gate.jq" <<'JQ'
-            # The verdict on `toJSON(needs)`, given `--arg event <github.event_name>`. True only
-            # when change detection succeeded and every other needed job succeeded, or, on a pull
-            # request, was skipped because its own path filter said "false". A missing or renamed
-            # filter output, a job missing from this map, or a failed, cancelled, or missing
-            # result makes it false.
+            # The verdict on `toJSON(needs)`. True only when change detection succeeded and every
+            # other needed job succeeded, or was skipped because its own output of `changes` is
+            # "false". A missing or renamed output, a job missing from this map, or a failed,
+            # cancelled, or missing result makes it false.
             . as $needs
-            # The path filter (an output of `changes`) deciding whether each job runs on a PR.
+            # The output of `changes` that decides whether each job runs.
             | {
-                "test-linux": "rust", "test-macos": "rust", "test-windows": "rust",
+                "test-linux": "rust", "test-macos": "rust-macos", "test-windows": "rust",
                 "clippy": "rust", "fmt": "rust", "msrv": "rust", "audit": "rust",
                 "markdownlint": "docs",
                 "apple-macos": "apple-macos", "apple-ios": "apple-ios"
@@ -460,6 +543,43 @@ jobs:
                   | ($needs[$job.key].result // "missing") as $result
                   | ($needs.changes.outputs[$job.value] // "missing") as $ran
                   | $result == "success"
-                    or ($event == "pull_request" and $result == "skipped" and $ran == "false")))
+                    or ($result == "skipped" and $ran == "false")))
           JQ
-          echo "$NEEDS" | jq -e --arg event "$EVENT" -f "$RUNNER_TEMP/gate.jq" > /dev/null
+          echo "$NEEDS" | jq -e -f "$RUNNER_TEMP/gate.jq" > /dev/null
+
+  # Nobody watches the nightly run: a failure opens an issue (or adds to the open one), and
+  # the next night that passes closes it. Not a gate.
+  nightly-report:
+    name: Nightly report
+    if: always() && github.event_name == 'schedule'
+    needs: [validate, changes, apple-macos, apple-ios]
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.validate.result }}
+          APPLE: "Apple app (macOS): ${{ needs.apple-macos.result }}, Apple app (iOS): ${{ needs.apple-ios.result }}"
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+          TITLE: "Nightly CI failed on main"
+        run: |
+          set -euo pipefail
+          issue=$(gh issue list --state open --label ci --limit 100 --json number,title \
+            --jq "[.[] | select(.title == \"$TITLE\")][0].number // \"\"")
+          if [ "$RESULT" = success ]; then
+            if [ -n "$issue" ]; then
+              gh issue close "$issue" --comment "Passed on \`${GITHUB_SHA:0:7}\`: $RUN"
+            fi
+            exit 0
+          fi
+          body="The full run failed on \`${GITHUB_SHA:0:7}\` ($APPLE): $RUN
+
+          Pull requests run only some of the UI tests, so the cause can be any change merged since the last nightly run that passed. \"cancelled\" usually means that no Mac was free; those jobs are retried up to twice, and this issue closes by itself when a run passes. See docs/ci-ui-tests.md."
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "$TITLE" --label ci --body "$body"
+          fi

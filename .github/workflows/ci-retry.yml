@@ -1,0 +1,65 @@
+name: CI retry
+
+# GitHub-hosted macOS capacity is constrained: a job that waits ~15 minutes
+# without a runner is cancelled ("The job was not acquired by Runner…"), which
+# fails the required `Validate` aggregate even though nothing ran. This reruns the
+# failed jobs of such a CI run (and the dependent aggregate), at most twice.
+#
+# It reruns only when a job was cancelled for lack of a runner, never for a real
+# failure, and only when the run is still the latest CI run for its branch and
+# event: rerunning a superseded run would cancel the newer one through CI's
+# concurrency group. `workflow_run` workflows run from the default branch; this
+# workflow checks out no code. Not a required check.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    name: Rerun runner-starved CI jobs
+    if: >-
+      github.event.workflow_run.run_attempt < 3 &&
+      (github.event.workflow_run.conclusion == 'failure' ||
+       github.event.workflow_run.conclusion == 'cancelled')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rerun if a job was never acquired by a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EVENT: ${{ github.event.workflow_run.event }}
+        run: |
+          set -euo pipefail
+
+          latest=$(gh api -X GET "repos/$REPO/actions/workflows/validate.yml/runs" \
+            -f branch="$BRANCH" -f event="$EVENT" -f per_page=1 --jq '.workflow_runs[0].id')
+          if [ "$latest" != "$RUN_ID" ]; then
+            echo "Run $RUN_ID is superseded by $latest; not rerunning."
+            exit 0
+          fi
+
+          jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "cancelled" and (.runner_name // "") == "") | .id')
+          starved=""
+          for job in $jobs; do
+            messages=$(gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message')
+            if grep -q "not acquired by Runner" <<<"$messages"; then
+              starved="$starved $job"
+            fi
+          done
+
+          if [ -z "$starved" ]; then
+            echo "No job of run $RUN_ID attempt $ATTEMPT was starved of a runner; not rerunning."
+            exit 0
+          fi
+          echo "::notice::Jobs$starved were never acquired by a runner; rerunning failed jobs of run $RUN_ID (attempt $ATTEMPT)."
+          gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs"

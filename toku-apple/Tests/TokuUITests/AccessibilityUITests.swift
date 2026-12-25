@@ -15,7 +15,13 @@ final class AccessibilityUITests: TokuUITestCase {
 
     @MainActor
     func testMainScreensPassTheAccessibilityAudit() throws {
+        #if os(macOS)
+        // The Mac's table reports every row it has loaded, on screen or not. With all 129 books
+        // the audit spent half an hour on CI looking up rows it then set aside as off-screen.
+        makeApp("a11y", fixture: "demo-small")
+        #else
         makeApp("a11y")
+        #endif
         app.launch()
         try auditScreens()
         #if os(iOS)
@@ -433,9 +439,8 @@ final class AccessibilityUITests: TokuUITestCase {
             toMeasure.removeAll()
             dynamicTypeReports.removeAll()
         } handler: { issue in
-            // Every attribute read on an `XCUIElement` is its own query to the app, and the
-            // library table reports hundreds of issues (one per loaded row): reading each
-            // attribute again per check took the Mac audit past 20 minutes on the CI runner.
+            // Every attribute read on an `XCUIElement` is its own query to the app; an
+            // `AuditElement` asks once per issue, however many of them the checks read.
             let element = issue.element.map(AuditElement.init)
             // Content scrolled outside the window can't be measured; it's audited where it shows.
             // Checked first, as it needs only the frame: most of the table's rows are off-screen.
@@ -971,12 +976,17 @@ final class DynamicTypeReportTests: XCTestCase {
     }
 }
 
+/// An audited element's attributes, read together in one snapshot: reading them one by one from an
+/// `XCUIElement` searches the app's whole tree for it each time.
 private final class AuditElement {
     private let element: XCUIElement
     init(_ element: XCUIElement) { self.element = element }
-    lazy var frame: CGRect = element.frame
-    lazy var elementType: XCUIElement.ElementType = element.elementType
-    lazy var identifier: String = element.identifier
-    lazy var label: String = element.label
-    lazy var value: Any? = element.value
+    /// Nil when the element can't be resolved any more; its attributes are then asked for one by
+    /// one, as XCTest reports that failure itself.
+    private lazy var snapshot: XCUIElementSnapshot? = try? element.snapshot()
+    lazy var frame: CGRect = snapshot?.frame ?? element.frame
+    lazy var elementType: XCUIElement.ElementType = snapshot?.elementType ?? element.elementType
+    lazy var identifier: String = snapshot?.identifier ?? element.identifier
+    lazy var label: String = snapshot?.label ?? element.label
+    lazy var value: Any? = snapshot.map(\.value) ?? element.value
 }

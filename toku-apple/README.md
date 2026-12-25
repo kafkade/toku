@@ -261,8 +261,9 @@ Performance and accessibility (N-06, N-07; results in
 
 - `AccessibilityUITests` runs Xcode's accessibility audit (Accessibility Inspector's checks:
   labels, contrast, hit regions, clipped text, Dynamic Type) on the main screens, on both
-  platforms, with every test run. On iPhone it also audits at the largest accessibility text
-  size.
+  platforms. On iPhone it also audits at the largest accessibility text size. CI runs the audits
+  nightly and by hand, never to decide on a pull request
+  ([how](../docs/ci-ui-tests.md#accessibility-audits)).
   On the iPhone simulator the audit's Dynamic Type verdict varies from run to run with no code
   change (#334). There, a Dynamic Type report is dropped only when a second Dynamic Type audit
   of the same screen doesn't repeat it and its element is certainly the same one (the only

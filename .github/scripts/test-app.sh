@@ -14,7 +14,12 @@ log="${bundle%.xcresult}.log"
 
 # What must have passed, as it appears in the log.
 expected=("Test Suite 'TokuTests.xctest' passed" "Test Suite 'TokuKitTests.xctest' passed")
-select=()
+# The accessibility audits run on their own (run-audits.py): their verdicts vary, so they mustn't
+# decide whether this passes.
+select=(
+  -skip-testing:TokuUITests/AccessibilityUITests/testMainScreensPassTheAccessibilityAudit
+  -skip-testing:TokuUITests/AccessibilityUITests/testMainScreensAtAccessibilityTextSize
+)
 case "$UI_TESTS" in
   "") echo "::error::UI_TESTS is empty: no plan for the UI tests"; exit 1 ;;
   full) expected+=("Test Suite 'TokuUITests.xctest' passed") ;;
@@ -38,7 +43,7 @@ if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
   "$(dirname "${BASH_SOURCE[0]}")/wait-for-xcodebuild.sh"
 fi
 xcodebuild -project Toku.xcodeproj -scheme Toku -configuration Debug test \
-  -resultBundlePath "$bundle" ${select[@]+"${select[@]}"} "$@" | tee "$log"
+  -resultBundlePath "$bundle" "${select[@]}" "$@" | tee "$log"
 
 missing=0
 for line in "${expected[@]}"; do

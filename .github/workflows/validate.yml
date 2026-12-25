@@ -53,6 +53,8 @@ jobs:
       # Which UI tests the Apple jobs run (.github/scripts/ui-test-plan.sh).
       ui-ios: ${{ steps.ui.outputs.ui-ios }}
       ui-macos: ${{ steps.ui.outputs.ui-macos }}
+      # Whether they run the accessibility audits too.
+      audits: ${{ steps.ui.outputs.audits }}
       # Labels of the self-hosted Mac for this run, or empty for GitHub's macOS images.
       local-mac: ${{ steps.runner.outputs.labels }}
     steps:
@@ -326,8 +328,11 @@ jobs:
     needs: changes
     if: needs.changes.outputs.apple-macos == 'true'
     runs-on: ${{ fromJSON(needs.changes.outputs.local-mac || '"macos-26"') }}
-    # A full run took 45–77 minutes; 90 leaves room for a slow runner.
-    timeout-minutes: 90
+    # A full run took 45–77 minutes; the rest is for a slow runner and repeated audits.
+    timeout-minutes: 110
+    outputs:
+      audits: ${{ steps.audits.outputs.result }}
+      audit-findings: ${{ steps.audits.outputs.findings }}
     steps:
       - uses: actions/checkout@v7
       - name: Wait for other UI test runs (self-hosted Mac)
@@ -365,14 +370,41 @@ jobs:
           name: toku-macos-xcresult
           path: ${{ runner.temp }}/toku-macos.xcresult
           retention-days: 7
+      # Never fails this job: their verdicts vary from run to run, so *Accessibility audits*
+      # reports them (docs/ci-ui-tests.md).
+      - name: Accessibility audits
+        id: audits
+        if: ${{ !cancelled() && needs.changes.outputs.audits == 'true' }}
+        continue-on-error: true
+        working-directory: toku-apple
+        run: |
+          if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
+            "$GITHUB_WORKSPACE/.github/scripts/wait-for-xcodebuild.sh"
+          fi
+          "$GITHUB_WORKSPACE/.github/scripts/run-audits.py" --out "$RUNNER_TEMP/audits-macos" \
+            --tests "TokuUITests/AccessibilityUITests/testMainScreensPassTheAccessibilityAudit" -- \
+            xcodebuild -project Toku.xcodeproj -scheme Toku -configuration Debug test \
+            -destination 'platform=macOS' \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
+            TOKU_MACOS_ENTITLEMENTS=App/Toku-macOS-AdHoc.entitlements
+      - name: Upload the audits' results
+        if: ${{ !cancelled() && steps.audits.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: toku-macos-audits
+          path: ${{ runner.temp }}/audits-macos
+          retention-days: 7
 
   apple-ios:
     name: Apple app (iOS)
     needs: changes
     if: needs.changes.outputs.apple-ios == 'true'
     runs-on: ${{ fromJSON(needs.changes.outputs.local-mac || '"macos-26"') }}
-    # A full run took 45–77 minutes; 90 leaves room for a slow runner.
-    timeout-minutes: 90
+    # A full run took 45–77 minutes; the rest is for a slow runner and repeated audits.
+    timeout-minutes: 110
+    outputs:
+      audits: ${{ steps.audits.outputs.result }}
+      audit-findings: ${{ steps.audits.outputs.findings }}
     steps:
       - uses: actions/checkout@v7
       - name: Wait for other UI test runs (self-hosted Mac)
@@ -438,6 +470,29 @@ jobs:
         with:
           name: toku-ios-xcresult
           path: ${{ runner.temp }}/toku-ios.xcresult
+          retention-days: 7
+      # Never fails this job: their verdicts vary from run to run, so *Accessibility audits*
+      # reports them (docs/ci-ui-tests.md).
+      - name: Accessibility audits
+        id: audits
+        if: ${{ !cancelled() && needs.changes.outputs.audits == 'true' }}
+        continue-on-error: true
+        working-directory: toku-apple
+        run: |
+          if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
+            "$GITHUB_WORKSPACE/.github/scripts/wait-for-xcodebuild.sh"
+          fi
+          "$GITHUB_WORKSPACE/.github/scripts/run-audits.py" --out "$RUNNER_TEMP/audits-ios" \
+            --tests "TokuUITests/AccessibilityUITests/testMainScreensPassTheAccessibilityAudit TokuUITests/AccessibilityUITests/testMainScreensAtAccessibilityTextSize" -- \
+            xcodebuild -project Toku.xcodeproj -scheme Toku -configuration Debug test \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            CODE_SIGNING_ALLOWED=NO
+      - name: Upload the audits' results
+        if: ${{ !cancelled() && steps.audits.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: toku-ios-audits
+          path: ${{ runner.temp }}/audits-ios
           retention-days: 7
       - name: Build for iOS device (unsigned)
         working-directory: toku-apple
@@ -583,3 +638,29 @@ jobs:
           else
             gh issue create --title "$TITLE" --label ci --body "$body"
           fi
+
+  # What the accessibility audits found, apart from the other tests: a failure marks the run
+  # (and so a release commit) but isn't in `validate.needs`, and has its own nightly issue.
+  accessibility:
+    name: Accessibility audits
+    if: ${{ !cancelled() && needs.changes.outputs.audits == 'true' }}
+    needs: [changes, apple-macos, apple-ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Report them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          IOS_JOB: ${{ needs.apple-ios.result }}
+          IOS_RESULT: ${{ needs.apple-ios.outputs.audits }}
+          IOS_FINDINGS: ${{ needs.apple-ios.outputs.audit-findings }}
+          MACOS_JOB: ${{ needs.apple-macos.result }}
+          MACOS_RESULT: ${{ needs.apple-macos.outputs.audits }}
+          MACOS_FINDINGS: ${{ needs.apple-macos.outputs.audit-findings }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: .github/scripts/report-audits.sh

@@ -8,6 +8,10 @@ import AppKit
 /// on every main screen of the iPhone and Mac app, over the demo fixture. Issues the app can't
 /// fix (they come from system controls) are allowed one by one in `isSystemIssue`, each with
 /// its reason; anything else fails with the element and the issue.
+///
+/// Its verdicts vary from run to run, so CI runs the two audits nightly and by hand, never to
+/// decide on a pull request, and counts only what two attempts report (docs/ci-ui-tests.md). A new
+/// audit test must be added to `test-app.sh` and to the *Accessibility audits* steps.
 final class AccessibilityUITests: TokuUITestCase {
     override func tearDownWithError() throws {
         app?.terminate()
@@ -384,6 +388,8 @@ final class AccessibilityUITests: TokuUITestCase {
         _ screen: String, file: StaticString = #filePath, line: UInt = #line,
         allowing allowed: @escaping (XCUIAccessibilityAuditIssue) -> Bool = { _ in false }
     ) throws {
+        // A report on one screen must not keep the next ones from being audited.
+        continueAfterFailure = true
         // Let lazy rows and the (offline) cover pipeline settle, so the audit sees still cells.
         Thread.sleep(forTimeInterval: 2)
         #if os(iOS)
@@ -591,6 +597,10 @@ final class AccessibilityUITests: TokuUITestCase {
             add(note)
         }
         if !found.isEmpty {
+            // For .github/scripts/run-audits.py.
+            for finding in found {
+                print("AUDIT FINDING: \(screen): \(finding.replacingOccurrences(of: "\n", with: " "))")
+            }
             attachTree()
             XCTFail("\(screen): \(found.count) accessibility issues\n" + found.joined(separator: "\n"),
                     file: file, line: line)

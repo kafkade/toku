@@ -132,7 +132,7 @@ drawing (in a Debug build).
 
 `AccessibilityUITests` runs `performAccessibilityAudit` (all audit types: element
 descriptions, contrast, hit regions, clipped text, Dynamic Type, traits, actions) on every main
-screen with every test run: Reading, a book being read, its Log Progress (iPhone), Abandon, and
+screen: Reading, a book being read, its Log Progress (iPhone), Abandon, and
 Finish sheets, the library (grid and list on iPhone, table and grid on Mac), statistics, More
 (iPhone), Import and Backup (Mac). On iPhone it also runs at the largest accessibility text
 size (Accessibility XXXL).

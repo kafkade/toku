@@ -183,11 +183,14 @@ final class AccessibilityUITests: TokuUITestCase {
         #endif
         try waitFor(review)
         #if os(iOS)
-        // What #330 added: the review, the notes, the read count, and the publisher row.
-        let added = ["detail.review", "detail.notes", "detail.readCount"].map(element)
-            .filter(\.exists).map(\.frame)
-            + [app.staticTexts.matching(showing("Penguin Classics")).firstMatch]
-            .filter(\.exists).map(\.frame)
+        // What #330 added: the review, the notes, the read count, and the publisher row. Known by
+        // what they are, not by where they are: the audit scrolls the screen back to the top, so
+        // its reports' frames can't be compared with frames read before it (in run 51369365429
+        // the header's "Read", № and Read Again were where the review had been, and failed).
+        let added = try (["detail.review", "detail.notes", "detail.readCount"].map(element)
+            + [app.staticTexts.matching(showing("Penguin Classics")).firstMatch])
+            .filter(\.exists)
+            .reduce(into: Set<String>()) { $0.formUnion(try Self.contentKeys(of: $1)) }
         try audit("imported book detail") { issue in
             guard let element = issue.element else { return false }
             // The audit measures a label with a line break as one line, so the review's and
@@ -203,7 +206,7 @@ final class AccessibilityUITests: TokuUITestCase {
             // "book detail" audit covers and which uses only text styles. This audit is for
             // the sections #330 added, so Dynamic Type reports outside them are logged.
             if issue.auditType == .dynamicType {
-                return !added.contains { $0.intersects(element.frame) }
+                return !added.contains(Self.contentKey(element))
             }
             return false
         }
@@ -726,6 +729,22 @@ final class AccessibilityUITests: TokuUITestCase {
     #endif
 
     #if os(iOS)
+    /// `root` and everything in it, by type, identifier, and label (not frame, which scrolling
+    /// changes).
+    private static func contentKeys(of root: XCUIElement) throws -> Set<String> {
+        var keys: Set<String> = []
+        var stack: [XCUIElementSnapshot] = [try root.snapshot()]
+        while let next = stack.popLast() {
+            keys.insert(contentKey(next))
+            stack.append(contentsOf: next.children)
+        }
+        return keys
+    }
+
+    private static func contentKey(_ e: XCUIElementAttributes) -> String {
+        "\(e.elementType.rawValue)|\(e.identifier)|\(e.label)"
+    }
+
     /// Whether any text or button outside the bars themselves overlaps one of `bars`: content
     /// scrolled under the glass. One snapshot, not a query per element (the library has
     /// hundreds).

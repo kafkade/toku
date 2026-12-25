@@ -107,7 +107,7 @@ toku-apple/
 ├── TokuKit/Sources/TokuKitUI/RecoveryKitView.swift   # show once, save/print/share, confirm
 └── TokuKit/Tests/TokuKitTests/Enrollment*.swift      # driver + kit view model with fakes
 docs/
-├── adr/019-sync-key-enrollment.md       # Proposed
+├── adr/019-sync-key-enrollment.md       # Accepted
 └── recovery.md                          # new section: the iCloud sync recovery kit
 ```
 
@@ -121,7 +121,7 @@ No violations.
 
 ## Architecture decisions
 
-- [ADR-019: Sync key enrollment — recovery kit v1, key check, and an effects-based state machine](../../docs/adr/019-sync-key-enrollment.md) (Proposed): kit code `TKS1` with a GF(32) check, `kc1` check value bound to the library id, a pure state machine that returns actions, the key as an opaque FFI handle, one Keychain item per (environment, library).
+- [ADR-019: Sync key enrollment — recovery kit v1, key check, and an effects-based state machine](../../docs/adr/019-sync-key-enrollment.md) (Accepted): kit code `TKS1` with a GF(32) check, `kc1` check value bound to the library id, a pure state machine that returns actions, the key as an opaque FFI handle, one Keychain item per (environment, library).
 
 ## Data, security, and recovery design *(mandatory)*
 
@@ -206,3 +206,4 @@ No violations.
 | --- | --- | --- |
 | 2026-12-22 | Plan | Accepted. ADR-019 stays Proposed (not part of this approval). |
 | 2026-12-22 | Implementation | Authorized (maintainer ran `/speckit-implement`). |
+| 2026-12-24 | ADR-019 | Accepted. |

@@ -402,6 +402,8 @@ final class AccessibilityUITests: TokuUITestCase {
         let barsInFront = ([app.tabBars.firstMatch] + app.navigationBars.allElementsBoundByIndex)
             .filter { $0.exists && $0.isHittable }.map(\.frame)
         let contentUnderBars = Self.contentUnder(bars: barsInFront, in: app.windows.firstMatch)
+        let searchField = app.searchFields.firstMatch
+        let searchFieldHeight = searchField.exists ? searchField.frame.height : 0
         #else
         // The toolbar of the window: its title is drawn by AppKit on the toolbar's glass.
         let toolbar = app.windows.firstMatch.toolbars.firstMatch
@@ -503,6 +505,18 @@ final class AccessibilityUITests: TokuUITestCase {
                 return true
             }
             #if os(iOS)
+            // To check Dynamic Type the audit changes the app's text size and back, and iOS leaves
+            // its search field squeezed: in run 51738807271 it filled its bar until the audit
+            // began and was 17 points tall when its hit area was measured. A field that was tall
+            // enough before the audit is; one that was already too small still fails.
+            if issue.auditType == .hitRegion, let element, element.elementType == .searchField,
+                searchFieldHeight >= 44, element.frame.height < searchFieldHeight
+            {
+                skipped.append(
+                    "squeezed by the audit, \(searchFieldHeight) points tall before it: "
+                        + issue.compactDescription)
+                return true
+            }
             // "Potentially inaccessible text" with no element: on iOS 26 and 27 that is the text
             // of content scrolled under the Liquid Glass tab bar or a navigation bar, which shows
             // through the glass and can't be attributed (library cards' titles and "Read" in run

@@ -1,7 +1,7 @@
 //! Views for hosted-mode authentication: login, first-run setup, and the
 //! one-time Emergency Kit.
 
-use maud::{DOCTYPE, Markup, PreEscaped, html};
+use maud::{DOCTYPE, Html, html};
 
 const AUTH_CSS: &str = r#"
 :root { color-scheme: light dark; }
@@ -42,7 +42,7 @@ a.secondary { display: block; padding: .7rem; border-radius: 8px; border: 1px so
     color: #0071e3; text-decoration: none; font-weight: 600; }
 "#;
 
-fn shell(title: &str, inner: Markup) -> Markup {
+fn shell(title: &str, inner: Html) -> Html {
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -50,7 +50,7 @@ fn shell(title: &str, inner: Markup) -> Markup {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 title { (title) " — Toku" }
-                style { (PreEscaped(AUTH_CSS)) }
+                style { (Html::from_already_escaped_const(AUTH_CSS)) }
             }
             body { (inner) }
         }
@@ -58,7 +58,7 @@ fn shell(title: &str, inner: Markup) -> Markup {
 }
 
 /// A hidden CSRF field, rendered only when a token is present (hosted mode).
-pub fn csrf_field(token: &str) -> Markup {
+pub fn csrf_field(token: &str) -> Html {
     html! {
         @if !token.is_empty() {
             input type="hidden" name="csrf_token" value=(token);
@@ -77,7 +77,7 @@ pub fn action_with_csrf(action: &str, token: &str) -> String {
 }
 
 /// The login page. `error` shows a message above the form when present.
-pub fn login_page(csrf: &str, error: Option<&str>) -> Markup {
+pub fn login_page(csrf: &str, error: Option<&str>) -> Html {
     shell(
         "Sign in",
         html! {
@@ -106,7 +106,7 @@ pub fn login_page(csrf: &str, error: Option<&str>) -> Markup {
 }
 
 /// The first-run setup page (no admin exists yet).
-pub fn setup_page(csrf: &str, error: Option<&str>) -> Markup {
+pub fn setup_page(csrf: &str, error: Option<&str>) -> Html {
     shell(
         "Welcome to Toku",
         html! {
@@ -136,7 +136,7 @@ pub fn setup_page(csrf: &str, error: Option<&str>) -> Markup {
 }
 
 /// The one-time Emergency Kit shown immediately after account creation.
-pub fn emergency_kit_page(email: &str, secret_key: &str) -> Markup {
+pub fn emergency_kit_page(email: &str, secret_key: &str) -> Html {
     shell(
         "Your Emergency Kit",
         html! {

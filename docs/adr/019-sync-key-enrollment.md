@@ -1,6 +1,6 @@
 # ADR-019: Sync Key Enrollment — Recovery Kit v1, Key Check, and an Effects-Based State Machine
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-21
 
 ## Context

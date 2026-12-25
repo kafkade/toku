@@ -261,8 +261,9 @@ Performance and accessibility (N-06, N-07; results in
 
 - `AccessibilityUITests` runs Xcode's accessibility audit (Accessibility Inspector's checks:
   labels, contrast, hit regions, clipped text, Dynamic Type) on the main screens, on both
-  platforms, with every test run. On iPhone it also audits at the largest accessibility text
-  size.
+  platforms. On iPhone it also audits at the largest accessibility text size. CI runs the audits
+  nightly and by hand, never to decide on a pull request
+  ([how](../docs/ci-ui-tests.md#accessibility-audits)).
   On the iPhone simulator the audit's Dynamic Type verdict varies from run to run with no code
   change (#334). There, a Dynamic Type report is dropped only when a second Dynamic Type audit
   of the same screen doesn't repeat it and its element is certainly the same one (the only
@@ -296,7 +297,8 @@ Performance and accessibility (N-06, N-07; results in
 CI (`.github/workflows/validate.yml`, jobs *Apple app (macOS)* and *Apple app (iOS)*) runs the
 same commands on `macos-26`, the two in parallel. Each runs only when its platform's code
 (`App/macOS` or `App/iOS`, and their entitlements) or something both share (`App/Shared`,
-TokuKit, the tests, `project.yml`, the Rust core) changed; pushes to `main` run both.
+TokuKit, the tests, `project.yml`, the Rust core) changed. Pull requests run only some of the UI
+tests, and merges to `main` run neither job: see [`docs/ci-ui-tests.md`](../docs/ci-ui-tests.md).
 When GitHub's macOS runners are short of capacity, these jobs can run on a self-hosted Mac
 instead: see [`docs/ci-self-hosted-mac.md`](../docs/ci-self-hosted-mac.md).
 

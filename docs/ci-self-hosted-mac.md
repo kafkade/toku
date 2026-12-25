@@ -16,16 +16,22 @@ recover.
 
 - The repository variable `MACOS_RUNNER` holds the runner's labels as a JSON list. When it's
   unset, the macOS jobs run on GitHub's images as before.
-- The `changes` job decides once per run and logs its choice as a notice. Only pushes to
-  `main` and pull requests from this repository's own branches go to the self-hosted Mac.
+- The `changes` job decides once per run and logs its choice as a notice. Only pull requests
+  from this repository's own branches and runs started by hand go to the self-hosted Mac.
+- **The nightly run always uses GitHub's runners**, and a merge to `main` doesn't run these jobs
+  ([which UI tests run when](ci-ui-tests.md)).
+- **Pull requests run no Mac UI tests here**, because those take over the pointer and keyboard.
+  The iPhone's key journeys still run, in the simulator. The label `full-ui` or a run started
+  by hand runs all of them, on the Mac too.
 - **A fork's pull request always runs on GitHub's runners**, because the repository is public
   and a self-hosted runner runs a pull request's code on the maintainer's Mac, as the
   maintainer's user.
 - On the self-hosted Mac, the iOS job uses the simulator named in `MACOS_RUNNER_SIMULATOR`
   (when set) instead of the stock iPhone 17 Pro that other projects' UI tests share.
-- Before the Apple jobs build, `.github/scripts/wait-for-xcodebuild.sh` waits up to 30
-  minutes for other `xcodebuild test` runs on the Mac to finish. Concurrent UI test runs share
-  testmanagerd and the desktop, and fail each other.
+- Before the Apple jobs build, and again right before they test,
+  `.github/scripts/wait-for-xcodebuild.sh` waits up to 30 minutes for other `xcodebuild test`
+  runs on the Mac to finish. Concurrent UI test runs share testmanagerd and the desktop, and
+  fail each other.
 - The Rust build cache (`Swatinem/rust-cache`) is skipped on the self-hosted Mac. It would
   prune the runner's cargo registry and upload builds made with the Mac's Xcode for GitHub's
   runners to restore. Builds there start from scratch each run.
@@ -106,10 +112,11 @@ recover.
 
 ## While it runs
 
-- The Mac UI tests move the pointer and type into the app: leave the Mac alone, awake, and
-  unlocked while they run (`caffeinate -dims` in another Terminal window keeps it awake).
-- There is one runner, so the three macOS jobs run one after another; a full run on `main`
-  takes longer than on hosted runners, which run in parallel.
+- Keep the Mac awake and logged in (`caffeinate -dims` in another Terminal window). During a
+  full run (label `full-ui`, or started by hand) leave it alone and unlocked: the Mac UI tests
+  move the pointer and type into the app.
+- There is one runner, so the three macOS jobs run one after another; a full run takes longer
+  than on hosted runners, which run in parallel.
 - The Mac runs its own Xcode, which can be newer than the hosted `macos-26` image's. A
   failure that only happens on one of them is worth noting in the pull request.
 - Builds stay in `~/actions-runner/_work` (Rust targets and the XCFramework), and toolchains

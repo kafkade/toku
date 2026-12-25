@@ -8,6 +8,10 @@ import AppKit
 /// on every main screen of the iPhone and Mac app, over the demo fixture. Issues the app can't
 /// fix (they come from system controls) are allowed one by one in `isSystemIssue`, each with
 /// its reason; anything else fails with the element and the issue.
+///
+/// Its verdicts vary from run to run, so CI runs the two audits nightly and by hand, never to
+/// decide on a pull request, and counts only what two attempts report (docs/ci-ui-tests.md). A new
+/// audit test must be added to `test-app.sh` and to the *Accessibility audits* steps.
 final class AccessibilityUITests: TokuUITestCase {
     override func tearDownWithError() throws {
         app?.terminate()
@@ -15,7 +19,13 @@ final class AccessibilityUITests: TokuUITestCase {
 
     @MainActor
     func testMainScreensPassTheAccessibilityAudit() throws {
+        #if os(macOS)
+        // The Mac's table reports every row it has loaded, on screen or not. With all 129 books
+        // the audit spent half an hour on CI looking up rows it then set aside as off-screen.
+        makeApp("a11y", fixture: "demo-small")
+        #else
         makeApp("a11y")
+        #endif
         app.launch()
         try auditScreens()
         #if os(iOS)
@@ -378,6 +388,8 @@ final class AccessibilityUITests: TokuUITestCase {
         _ screen: String, file: StaticString = #filePath, line: UInt = #line,
         allowing allowed: @escaping (XCUIAccessibilityAuditIssue) -> Bool = { _ in false }
     ) throws {
+        // A report on one screen must not keep the next ones from being audited.
+        continueAfterFailure = true
         // Let lazy rows and the (offline) cover pipeline settle, so the audit sees still cells.
         Thread.sleep(forTimeInterval: 2)
         #if os(iOS)
@@ -396,6 +408,8 @@ final class AccessibilityUITests: TokuUITestCase {
         let barsInFront = ([app.tabBars.firstMatch] + app.navigationBars.allElementsBoundByIndex)
             .filter { $0.exists && $0.isHittable }.map(\.frame)
         let contentUnderBars = Self.contentUnder(bars: barsInFront, in: app.windows.firstMatch)
+        let searchField = app.searchFields.firstMatch
+        let searchFieldHeight = searchField.exists ? searchField.frame.height : 0
         #else
         // The toolbar of the window: its title is drawn by AppKit on the toolbar's glass.
         let toolbar = app.windows.firstMatch.toolbars.firstMatch
@@ -436,9 +450,8 @@ final class AccessibilityUITests: TokuUITestCase {
             toMeasure.removeAll()
             dynamicTypeReports.removeAll()
         } handler: { issue in
-            // Every attribute read on an `XCUIElement` is its own query to the app, and the
-            // library table reports hundreds of issues (one per loaded row): reading each
-            // attribute again per check took the Mac audit past 20 minutes on the CI runner.
+            // Every attribute read on an `XCUIElement` is its own query to the app; an
+            // `AuditElement` asks once per issue, however many of them the checks read.
             let element = issue.element.map(AuditElement.init)
             // Content scrolled outside the window can't be measured; it's audited where it shows.
             // Checked first, as it needs only the frame: most of the table's rows are off-screen.
@@ -498,6 +511,18 @@ final class AccessibilityUITests: TokuUITestCase {
                 return true
             }
             #if os(iOS)
+            // To check Dynamic Type the audit changes the app's text size and back, and iOS leaves
+            // its search field squeezed: in run 51738807271 it filled its bar until the audit
+            // began and was 17 points tall when its hit area was measured. A field that was tall
+            // enough before the audit is; one that was already too small still fails.
+            if issue.auditType == .hitRegion, let element, element.elementType == .searchField,
+                searchFieldHeight >= 44, element.frame.height < searchFieldHeight
+            {
+                skipped.append(
+                    "squeezed by the audit, \(searchFieldHeight) points tall before it: "
+                        + issue.compactDescription)
+                return true
+            }
             // "Potentially inaccessible text" with no element: on iOS 26 and 27 that is the text
             // of content scrolled under the Liquid Glass tab bar or a navigation bar, which shows
             // through the glass and can't be attributed (library cards' titles and "Read" in run
@@ -572,6 +597,10 @@ final class AccessibilityUITests: TokuUITestCase {
             add(note)
         }
         if !found.isEmpty {
+            // For .github/scripts/run-audits.py.
+            for finding in found {
+                print("AUDIT FINDING: \(screen): \(finding.replacingOccurrences(of: "\n", with: " "))")
+            }
             attachTree()
             XCTFail("\(screen): \(found.count) accessibility issues\n" + found.joined(separator: "\n"),
                     file: file, line: line)
@@ -990,12 +1019,17 @@ final class DynamicTypeReportTests: XCTestCase {
     }
 }
 
+/// An audited element's attributes, read together in one snapshot: reading them one by one from an
+/// `XCUIElement` searches the app's whole tree for it each time.
 private final class AuditElement {
     private let element: XCUIElement
     init(_ element: XCUIElement) { self.element = element }
-    lazy var frame: CGRect = element.frame
-    lazy var elementType: XCUIElement.ElementType = element.elementType
-    lazy var identifier: String = element.identifier
-    lazy var label: String = element.label
-    lazy var value: Any? = element.value
+    /// Nil when the element can't be resolved any more; its attributes are then asked for one by
+    /// one, as XCTest reports that failure itself.
+    private lazy var snapshot: XCUIElementSnapshot? = try? element.snapshot()
+    lazy var frame: CGRect = snapshot?.frame ?? element.frame
+    lazy var elementType: XCUIElement.ElementType = snapshot?.elementType ?? element.elementType
+    lazy var identifier: String = snapshot?.identifier ?? element.identifier
+    lazy var label: String = snapshot?.label ?? element.label
+    lazy var value: Any? = snapshot.map(\.value) ?? element.value
 }

@@ -138,9 +138,8 @@ PNGs are exported from the SVGs at their native size (1024×1024 for app icons,
 
 ## Licensing
 
-- The toku name, mark, and wordmark identify kafkade's app. The repository's MIT
-  licence covers the code and does not grant trademark rights. Use the assets
-  to refer to toku; don't use them for other products or in ways that suggest
-  endorsement.
+- The code is licensed AGPL-3.0-only. The toku name, mark, wordmark, lockups,
+  and app icon aren't part of that licence: they identify kafkade's app, and
+  [`TRADEMARKS.md`](../TRADEMARKS.md) says how they may be used.
 - The fonts in `fonts/` are distributed under the SIL Open Font License 1.1
   (`fonts/OFL-*.txt`).

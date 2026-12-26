@@ -64,7 +64,7 @@ FROM gcr.io/distroless/cc-debian12:nonroot
 LABEL org.opencontainers.image.title="toku-sync" \
       org.opencontainers.image.description="Sync relay server for the Toku personal book manager" \
       org.opencontainers.image.source="https://github.com/kafkade/toku" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="AGPL-3.0-only"
 
 COPY --from=builder /toku-sync /toku-sync
 COPY --from=builder --chown=65532:65532 /data /data

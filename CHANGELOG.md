@@ -203,6 +203,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+<!-- Maintainer: change the date below to the day this pull request merges, if it isn't 2026-12-26. -->
+- toku is now licensed AGPL-3.0-only, from 2026-12-26, following kafkade's
+  [licensing decision](https://github.com/kafkade/kafkade-core/blob/main/docs/licensing.md): anyone
+  who distributes a changed version must offer its source. The names and logos are covered by
+  the new [`TRADEMARKS.md`](TRADEMARKS.md). Versions released before, including the crates on
+  crates.io, stay available under MIT. Outside code isn't accepted yet
+  (specs/003-licence-migration-runner)
+
 - Faster with a big library: editing or logging progress refreshes the book's screen first,
   statistics are only recomputed while you're looking at them, the Reading screen loads in
   one small query, and search shows results as soon as you pause typing (N-06, #279)

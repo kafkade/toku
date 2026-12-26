@@ -282,8 +282,9 @@ jobs:
           cargo check $ACTIVE_PACKAGES
 
   # Audits the shipped dependency graph only: toku-ffi (the app's XCFramework) with its
-  # `sqlcipher` feature, Apple targets, no dev-dependencies (see deny.toml). Dormant crates
-  # and the CLI are covered by the weekly whole-lockfile audit (audit.yml) and #240.
+  # `sqlcipher` feature, Apple targets, no dev-dependencies (see deny.toml): advisories, and
+  # licences against deny.toml's allow-list (AGPL-3.0-only compatible). Dormant crates and the
+  # CLI are covered by the weekly whole-lockfile audit (audit.yml) and #240.
   audit:
     name: Security audit
     needs: changes
@@ -297,7 +298,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny@0.22.2
-      - run: cargo deny --manifest-path crates/toku-ffi/Cargo.toml --locked check advisories
+      - run: cargo deny --manifest-path crates/toku-ffi/Cargo.toml --locked check advisories licenses
 
   # ── Documentation ─────────────────────────────────────────────────────────────
 

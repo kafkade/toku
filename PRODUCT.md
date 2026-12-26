@@ -39,7 +39,7 @@ reading statistics; OPDS catalog for reading apps.
 
 ## Capabilities and Constraints
 
-See `README.md`, `ROADMAP.md`, and `docs/release-alpha.md` (current scope). iPhone + Mac first; MIT licensed.
+See `README.md`, `ROADMAP.md`, and `docs/release-alpha.md` (current scope). iPhone + Mac first; AGPL-3.0-only, with the names policy in `TRADEMARKS.md`.
 
 ## Brand Commitments
 

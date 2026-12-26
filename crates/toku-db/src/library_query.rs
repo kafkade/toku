@@ -1187,10 +1187,7 @@ mod tests {
         let path = dir.path().join("library.db");
         {
             let mut conn = rusqlite::Connection::open(&path).unwrap();
-            crate::database::migration_runner()
-                .set_target(refinery::Target::Version(4))
-                .run(&mut conn)
-                .unwrap();
+            crate::LIBRARY_MIGRATIONS.migrate_to(&mut conn, 4).unwrap();
             conn.execute_batch(
                 "INSERT INTO books (id, title, status, created_at, updated_at)
                      VALUES ('b1', 'Old Book', 'read', '2020-01-01', '2020-01-01');

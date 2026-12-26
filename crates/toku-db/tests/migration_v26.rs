@@ -5,10 +5,6 @@
 use rusqlite::Connection;
 use toku_db::Database;
 
-mod embedded {
-    refinery::embed_migrations!("migrations");
-}
-
 fn rows(conn: &Connection, sql: &str) -> Vec<String> {
     let mut stmt = conn.prepare(sql).unwrap();
     let n = stmt.column_count();
@@ -40,9 +36,8 @@ fn v26_keeps_sessions_and_progress_links() {
     let (sessions, progress) = {
         let mut conn = Connection::open(&path).unwrap();
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();
-        embedded::migrations::runner()
-            .set_target(refinery::Target::Version(25))
-            .run(&mut conn)
+        toku_db::LIBRARY_MIGRATIONS
+            .migrate_to(&mut conn, 25)
             .unwrap();
         conn.execute_batch(
             "INSERT INTO books (id, title, created_at, updated_at)

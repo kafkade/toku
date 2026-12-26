@@ -4,7 +4,16 @@ pub enum DbError {
     Sqlite(#[from] rusqlite::Error),
 
     #[error("migration error: {0}")]
-    Migration(#[from] refinery::Error),
+    Migration(#[from] kafkade_store::StoreError),
+
+    /// A file with an earlier build's migration history that can't be carried over: made by a
+    /// newer build (`found` is its step), or not this migration set's file (`found` is `None`).
+    /// Nothing was changed.
+    #[error("migration error: migration set {set}: {}", legacy_reason(*.found))]
+    LegacyHistory {
+        set: &'static str,
+        found: Option<u32>,
+    },
 
     #[error("I/O error: {0}")]
     Io(String),
@@ -27,4 +36,11 @@ pub enum DbError {
     /// open); nothing was written. The message is user-facing.
     #[error("{0}")]
     Conflict(String),
+}
+
+fn legacy_reason(found: Option<u32>) -> String {
+    match found {
+        Some(step) => format!("an earlier history at step {step}, past this build's last step"),
+        None => "an unmarked file whose history isn't this set's".to_string(),
+    }
 }

@@ -1,18 +1,268 @@
 use std::path::{Path, PathBuf};
 
-use refinery::embed_migrations;
+use std::time::Duration;
+
+use kafkade_store::{Migration, MigrationSet, StoreError};
 use rusqlite::Connection;
 
 use crate::DbError;
+use crate::legacy::{HISTORY_TABLE, LegacyHistory, legacy_history};
 
 #[cfg(feature = "sqlcipher")]
 use toku_core::SyncKey;
 
-embed_migrations!("migrations");
+const fn step(step: u32, name: &'static str, sql: &'static str) -> Migration {
+    Migration { step, name, sql }
+}
 
-/// The embedded schema migrations (for checks that compare schema versions).
-pub(crate) fn migration_runner() -> refinery::Runner {
-    migrations::runner()
+/// Every released library migration, in order, numbered as `refinery` numbered them. A released
+/// step never changes (its fingerprint is checked in `tests/migration_runner.rs`); add a new one.
+pub(crate) static LIBRARY_STEPS: &[Migration] = &[
+    step(
+        1,
+        "initial_schema",
+        include_str!("../migrations/V1__initial_schema.sql"),
+    ),
+    step(
+        2,
+        "import_support",
+        include_str!("../migrations/V2__import_support.sql"),
+    ),
+    step(
+        3,
+        "reading_sessions",
+        include_str!("../migrations/V3__reading_sessions.sql"),
+    ),
+    step(
+        4,
+        "shelves_tags",
+        include_str!("../migrations/V4__shelves_tags.sql"),
+    ),
+    step(
+        5,
+        "fts5_authors",
+        include_str!("../migrations/V5__fts5_authors.sql"),
+    ),
+    step(
+        6,
+        "reading_progress",
+        include_str!("../migrations/V6__reading_progress.sql"),
+    ),
+    step(
+        7,
+        "calibre_import",
+        include_str!("../migrations/V7__calibre_import.sql"),
+    ),
+    step(
+        8,
+        "migrate_shelves_to_tags",
+        include_str!("../migrations/V8__migrate_shelves_to_tags.sql"),
+    ),
+    step(
+        9,
+        "tag_types",
+        include_str!("../migrations/V9__tag_types.sql"),
+    ),
+    step(10, "works", include_str!("../migrations/V10__works.sql")),
+    step(
+        11,
+        "smart_shelves",
+        include_str!("../migrations/V11__smart_shelves.sql"),
+    ),
+    step(12, "sync", include_str!("../migrations/V12__sync.sql")),
+    step(
+        13,
+        "sync_conflicts",
+        include_str!("../migrations/V13__sync_conflicts.sql"),
+    ),
+    step(
+        14,
+        "soft_delete_device",
+        include_str!("../migrations/V14__soft_delete_device.sql"),
+    ),
+    step(
+        15,
+        "notes_reviews_settings",
+        include_str!("../migrations/V15__notes_reviews_settings.sql"),
+    ),
+    step(
+        16,
+        "web_auth",
+        include_str!("../migrations/V16__web_auth.sql"),
+    ),
+    step(17, "files", include_str!("../migrations/V17__files.sql")),
+    step(
+        18,
+        "files_provenance",
+        include_str!("../migrations/V18__files_provenance.sql"),
+    ),
+    step(
+        19,
+        "sync_device_bootstrap",
+        include_str!("../migrations/V19__sync_device_bootstrap.sql"),
+    ),
+    step(
+        20,
+        "search_text_authors",
+        include_str!("../migrations/V20__search_text_authors.sql"),
+    ),
+    step(
+        21,
+        "link_progress_to_sessions",
+        include_str!("../migrations/V21__link_progress_to_sessions.sql"),
+    ),
+    step(22, "covers", include_str!("../migrations/V22__covers.sql")),
+    step(
+        23,
+        "order_independent_merge",
+        include_str!("../migrations/V23__order_independent_merge.sql"),
+    ),
+    step(
+        24,
+        "relationship_sync",
+        include_str!("../migrations/V24__relationship_sync.sql"),
+    ),
+    step(
+        25,
+        "books_added_index",
+        include_str!("../migrations/V25__books_added_index.sql"),
+    ),
+    step(
+        26,
+        "lossless_goodreads",
+        include_str!("../migrations/V26__lossless_goodreads.sql"),
+    ),
+    step(
+        27,
+        "sync_enrollment",
+        include_str!("../migrations/V27__sync_enrollment.sql"),
+    ),
+];
+
+/// The library's migration set (`toku-library`), run by kafkade-core's migration runner. The
+/// name is fixed forever: renaming it would make every existing library another set's file.
+pub static LIBRARY_MIGRATIONS: MigrationSet = MigrationSet::new(LIBRARY_SET, LIBRARY_STEPS);
+
+const LIBRARY_SET: &str = "toku-library";
+
+/// Brings an opened (and, if encrypted, unlocked) library up to date. Refuses, without writing
+/// anything, a file the runner refuses; turns on WAL only after the migrations succeed, so no
+/// refusal follows a write (specs/003-licence-migration-runner, data model).
+///
+/// Waits up to [`OPEN_LOCK_WAIT`] for another opener's lock throughout (unless the connection
+/// already has a wait), then gives the connection its own setting back.
+fn migrate(conn: &mut Connection, wal: bool) -> Result<(), DbError> {
+    let previous_wait: i64 = conn.query_row("PRAGMA busy_timeout", [], |r| r.get(0))?;
+    if previous_wait == 0 {
+        conn.busy_timeout(OPEN_LOCK_WAIT)?;
+    }
+    let result = migrate_and_set_wal(conn, wal);
+    if previous_wait == 0 {
+        conn.busy_timeout(Duration::ZERO)?;
+    }
+    result
+}
+
+fn migrate_and_set_wal(conn: &mut Connection, wal: bool) -> Result<(), DbError> {
+    match LIBRARY_MIGRATIONS.progress(conn) {
+        Err(StoreError::UnmarkedNotEmpty) => carry_over(conn)?,
+        other => {
+            other?;
+        }
+    }
+    LIBRARY_MIGRATIONS.migrate(conn)?;
+    if wal {
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+    }
+    Ok(())
+}
+
+/// The tables a library has from its first step (see `legacy_history`).
+pub(crate) const LIBRARY_TABLES: &[&str] = &["books"];
+
+/// How long an open waits for another opener's lock while it checks, carries over and migrates
+/// the library (the runner's own default).
+const OPEN_LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// Temporary (kafkade-core D3): remove once no library from before the runner can exist.
+///
+/// Carries over a library an earlier build made with `refinery`: records the step its history
+/// reached and drops the history, in one transaction, so the runner takes over from there. Any
+/// other unmarked file is refused before anything is written or locked.
+fn carry_over(conn: &mut Connection) -> Result<(), DbError> {
+    // One read snapshot, so another opener's carry-over can't land between the check's reads.
+    let snapshot = conn.unchecked_transaction()?;
+    let found = legacy_history(&snapshot, LIBRARY_STEPS, LIBRARY_TABLES)?;
+    snapshot.finish()?;
+    match found {
+        Some(LegacyHistory::InRange(_)) => {}
+        Some(LegacyHistory::Ahead(step)) => {
+            return Err(DbError::LegacyHistory {
+                set: LIBRARY_SET,
+                found: Some(step),
+            });
+        }
+        None => {
+            // Another opener may have carried it over since `progress` was read.
+            if LIBRARY_MIGRATIONS.progress(conn).is_ok() {
+                return Ok(());
+            }
+            return Err(DbError::LegacyHistory {
+                set: LIBRARY_SET,
+                found: None,
+            });
+        }
+    }
+    carry_over_in_transaction(conn)
+}
+
+/// The carry-over's transaction: takes the write lock, reads the state again, adopts and drops
+/// the history, and commits; rolls back on any error.
+fn carry_over_in_transaction(conn: &mut Connection) -> Result<(), DbError> {
+    conn.execute_batch("BEGIN IMMEDIATE")?;
+    let result = adopt_legacy_library(conn);
+    match result {
+        Ok(()) => conn.execute_batch("COMMIT")?,
+        Err(_) => {
+            // The transaction may already be gone if SQLite rolled it back itself.
+            if !conn.is_autocommit() {
+                conn.execute_batch("ROLLBACK")?;
+            }
+        }
+    }
+    result
+}
+
+fn adopt_legacy_library(conn: &mut Connection) -> Result<(), DbError> {
+    // Read again under the write lock: another opener may have carried it over first.
+    match LIBRARY_MIGRATIONS.progress(conn) {
+        Err(StoreError::UnmarkedNotEmpty) => {}
+        other => {
+            other?;
+            return Ok(());
+        }
+    }
+    let step = match legacy_history(conn, LIBRARY_STEPS, LIBRARY_TABLES)? {
+        Some(LegacyHistory::InRange(step)) => step,
+        found => {
+            return Err(DbError::LegacyHistory {
+                set: LIBRARY_SET,
+                found: match found {
+                    Some(LegacyHistory::Ahead(step)) => Some(step),
+                    _ => None,
+                },
+            });
+        }
+    };
+    LIBRARY_MIGRATIONS.adopt(conn, step)?;
+    conn.execute_batch(&format!("DROP TABLE {HISTORY_TABLE}"))?;
+    #[cfg(test)]
+    if tests::FAIL_AFTER_DROP.with(std::cell::Cell::get) {
+        return Err(DbError::InvalidOperation(
+            "test fault after the drop".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// Wraps a SQLite connection with schema migrations and configuration.
@@ -110,10 +360,9 @@ impl Database {
         }
 
         let mut conn = Connection::open(path)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
 
-        migrations::runner().run(&mut conn)?;
+        migrate(&mut conn, true)?;
 
         Ok(Self { conn })
     }
@@ -135,10 +384,9 @@ impl Database {
                 | rusqlite::OpenFlags::SQLITE_OPEN_URI
                 | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
 
-        migrations::runner().run(&mut conn)?;
+        migrate(&mut conn, true)?;
 
         Ok(Self { conn })
     }
@@ -159,7 +407,7 @@ impl Database {
         let mut conn = Connection::open_in_memory()?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
 
-        migrations::runner().run(&mut conn)?;
+        migrate(&mut conn, false)?;
 
         Ok(Self { conn })
     }
@@ -167,7 +415,7 @@ impl Database {
     /// Open (or create) an **encrypted** database and run migrations.
     ///
     /// Mirrors [`Database::open`] but applies `key` via SQLCipher's `PRAGMA key`
-    /// as the first statement, before WAL / foreign_keys / migrations. A wrong
+    /// as the first statement, before foreign_keys, migrations and WAL. A wrong
     /// key yields [`DbError::Encryption`] rather than a panic or partial open.
     ///
     /// Only available when the `sqlcipher` feature is enabled.
@@ -179,10 +427,9 @@ impl Database {
 
         let mut conn = Connection::open(path)?;
         apply_key(&conn, key)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
 
-        migrations::runner().run(&mut conn)?;
+        migrate(&mut conn, true)?;
 
         Ok(Self { conn })
     }
@@ -352,5 +599,66 @@ mod tests {
                 Ok(_) => panic!("expected plaintext-with-key to fail"),
             }
         }
+    }
+
+    thread_local! {
+        /// Makes the carry-over fail after dropping the history, before committing.
+        pub(super) static FAIL_AFTER_DROP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    fn legacy_copy() -> (tempfile::TempDir, PathBuf) {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/refinery-v10.db");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        std::fs::copy(src, &path).unwrap();
+        (dir, path)
+    }
+
+    fn history_rows(conn: &Connection) -> i64 {
+        conn.query_row("SELECT COUNT(*) FROM refinery_schema_history", [], |r| {
+            r.get(0)
+        })
+        .unwrap()
+    }
+
+    /// An opener that read the library as unmarked, then lost the race to another opener,
+    /// finds it marked once it holds the lock, and goes on without carrying it over again.
+    #[test]
+    fn a_carry_over_that_loses_the_race_succeeds() {
+        let (_dir, path) = legacy_copy();
+        let mut late = Connection::open(&path).unwrap();
+        assert!(matches!(
+            LIBRARY_MIGRATIONS.progress(&late),
+            Err(StoreError::UnmarkedNotEmpty)
+        ));
+
+        drop(Database::open_existing(&path).unwrap());
+
+        carry_over_in_transaction(&mut late).unwrap();
+        carry_over(&mut late).unwrap();
+        assert!(matches!(
+            LIBRARY_MIGRATIONS.progress(&late),
+            Ok(kafkade_store::Progress::At { step: 27, .. })
+        ));
+    }
+
+    /// A failure after the history is dropped rolls back the drop and the marks together.
+    #[test]
+    fn a_failed_carry_over_leaves_the_library_as_it_was() {
+        let (_dir, path) = legacy_copy();
+        FAIL_AFTER_DROP.with(|f| f.set(true));
+        let result = Database::open_existing(&path);
+        FAIL_AFTER_DROP.with(|f| f.set(false));
+        assert!(result.is_err());
+
+        let conn = Connection::open(&path).unwrap();
+        let header: (i32, i32) = (
+            conn.query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap(),
+            conn.query_row("PRAGMA application_id", [], |r| r.get(0))
+                .unwrap(),
+        );
+        assert_eq!(header, (0, 0));
+        assert_eq!(history_rows(&conn), 10);
     }
 }

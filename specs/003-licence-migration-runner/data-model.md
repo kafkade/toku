@@ -35,7 +35,9 @@ A new step is added to the list in the same change that adds the step.
 Every open that migrates does this, in order: apply the key (encrypted libraries only), turn foreign keys on (and,
 for the relay, set `busy_timeout`; both are connection settings, not writes), read the runner's `progress`, carry over
 if needed, `migrate`, and only after it succeeds, set `journal_mode=WAL`. So no refusal, whether from `progress`, the
-carry-over or `migrate`, follows a write by toku.
+carry-over or `migrate`, follows a write by toku. The whole sequence waits up to 5 seconds for
+another opener's lock (unless the connection already has a wait), and the carry-over's first check
+reads in one snapshot, so concurrent first opens of the same library all succeed.
 
 **What "unchanged" means for a refused file**: its schema, rows and header fields (`user_version`, `application_id`)
 are as they were. For a file in rollback-journal mode with no `-wal`, its bytes are identical and no `-wal` or `-shm`
@@ -79,7 +81,7 @@ runner's `progress` for this, because `progress` refuses an unmarked legacy file
 | --- | --- |
 | `DbError::Migration(#[from] refinery::Error)` | `DbError::Migration(#[from] kafkade_store::StoreError)`, with the same `migration error: …` message prefix |
 | `SyncError::Migration(String)` from `refinery::Error` | `SyncError::Migration(String)` from `StoreError`, unchanged otherwise |
-| — | A carry-over refusal (a history past the last step, or one that isn't this set's) is a `DbError::Migration` / `SyncError::Migration` naming the set and the step found, never contents |
+| — | A carry-over refusal (a history past the last step, or one that isn't this set's) is `DbError::LegacyHistory { set, found }` (shown as `migration error: migration set toku-library: …`; `DbError::Migration` holds the runner's own `StoreError`) / `SyncError::Migration` naming the set and the step found, never contents |
 
 The FFI keeps mapping `DbError` as it does today; no new error code crosses it.
 

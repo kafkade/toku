@@ -24,6 +24,7 @@ use axum::middleware;
 use axum::routing::{delete, get, post};
 use tower_http::trace::TraceLayer;
 
+pub use db::SYNC_SERVER_MIGRATIONS;
 pub use managed::ManagedRuntime;
 
 /// Build the sync server's Axum router with the **self-hosted** default managed

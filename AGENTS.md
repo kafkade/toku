@@ -23,7 +23,7 @@ The alpha scope, requirement IDs (R-xx / N-xx), and release gate live in [`docs/
 Cargo workspace with 12 crates:
 
 - `toku-core/` — Domain models, traits, state machine, statistics engine. Pure Rust, no I/O. Compiles to native, WASM, FFI.
-- `toku-db/` — SQLite persistence, schema migrations (refinery), FTS5 full-text search.
+- `toku-db/` — SQLite persistence, schema migrations (kafkade-core's runner, `kafkade-store`), FTS5 full-text search.
 - `toku-import/` — Import implementations: Goodreads CSV, Calibre metadata.db, StoryGraph.
 - `toku-meta/` — Metadata fetching: Open Library API (primary), Google Books (fallback). Cover image downloading.
 - `toku-files/` — Ebook file management: association, SHA-256 integrity verification, disk organization, and format conversion (via Calibre's `ebook-convert`).
@@ -67,7 +67,7 @@ Cargo workspace with 12 crates:
 - **Commit trailer**: Include `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>` when Copilot contributes
 - **Error handling**: `thiserror` for library crates, `anyhow` for CLI binary. No `unwrap()` in user-facing paths.
 - **CLI output**: Respect `NO_COLOR` env var. Support `--format table|json|csv` for all list commands.
-- **Database migrations**: Use `refinery` with embedded SQL migrations. Migrations are idempotent.
+- **Database migrations**: Use kafkade-core's migration runner (`kafkade-store`): each set is an explicit list of steps (`LIBRARY_MIGRATIONS` in `crates/toku-db/src/database.rs`, `SYNC_SERVER_MIGRATIONS` in `crates/toku-sync/src/db.rs`) that include the SQL files. A released step never changes; add a new step and its fingerprint (the fingerprint tests fail otherwise). Progress lives in the file header (`user_version`, `application_id`), not a table. Migrations are idempotent.
 - **Import idempotency**: Every importer stores source IDs (e.g., `goodreads_id`) for dedup on re-import. User edits are never overwritten.
 
 ## Spec-Driven Workflow
@@ -92,7 +92,7 @@ A spec is not a release. Specs and issues add user-facing entries under `## [Unr
 - Before 1.0: features or incompatible changes bump the minor version; fixes-only releases bump the patch.
 - From 1.0: Semantic Versioning, with incompatible changes as major.
 
-Release notes name the specs they include and call out persisted format changes that older builds can't read. The persisted formats keep their own versions, independent of the app version: the database schema (refinery migrations in `crates/toku-db/migrations/`), the backup format (`BACKUP_FORMAT_VERSION`), and the sync protocol and encryption envelope (`SYNC_PROTOCOL_VERSION`, `ENCRYPTION_ENVELOPE_VERSION`).
+Release notes name the specs they include and call out persisted format changes that older builds can't read. The persisted formats keep their own versions, independent of the app version: the database schema (migration steps in `crates/toku-db/migrations/`, run by kafkade-core's runner), the backup format (`BACKUP_FORMAT_VERSION`), and the sync protocol and encryption envelope (`SYNC_PROTOCOL_VERSION`, `ENCRYPTION_ENVELOPE_VERSION`).
 
 ## Git Policy
 

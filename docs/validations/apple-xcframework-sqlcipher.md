@@ -108,6 +108,11 @@ CVE). The fix (`sqlcipher-src` 420 via `libsqlite3-sys` 0.40 / rusqlite ≥ 0.42
 refinery supporting rusqlite ≥ 0.42, so the advisory is ignored for now and tracked in #291, which
 must close before the encrypted Apple build ships.
 
+**Update 2026-12-26**: fixed. toku moved from refinery to kafkade-core's migration runner
+(specs/003-licence-migration-runner), which allows rusqlite 0.44: `libsqlite3-sys` 0.41 pins
+`sqlcipher-src` 421.0.0 (SQLCipher 4.21.0 on SQLite 3.54.1), which is patched. The ignore is gone
+from `deny.toml` and `.cargo/audit.toml`.
+
 ## Pending
 
 - Signed, sandboxed run on the owner's iPhone and Mac — needs the Apple Developer setup (#261)

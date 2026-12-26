@@ -1390,6 +1390,18 @@ fn read_new_db_passphrase() -> Result<String> {
     Ok(pass)
 }
 
+/// Fails unless an encrypted or decrypted copy records the same migrations as its original
+/// (specs/003-licence-migration-runner, research R10).
+#[cfg(feature = "sqlcipher")]
+fn verify_migration_marks(original: &toku_db::Database, copy: &toku_db::Database) -> Result<()> {
+    let expected = toku_db::crypt_migrate::migration_marks(&original.conn)?;
+    let found = toku_db::crypt_migrate::migration_marks(&copy.conn)?;
+    if found != expected {
+        anyhow::bail!("the copy's migration marks differ: {found:?}, expected {expected:?}");
+    }
+    Ok(())
+}
+
 #[cfg(feature = "sqlcipher")]
 fn cmd_db_encrypt(data_dir: &Path, yes: bool, remember: bool) -> Result<()> {
     let mut config = TokuConfig::load(data_dir).context("failed to load config")?;
@@ -1432,9 +1444,15 @@ fn cmd_db_encrypt(data_dir: &Path, yes: bool, remember: bool) -> Result<()> {
     toku_db::crypt_migrate::encrypt_to(&db_path, &tmp_path, &key)
         .context("failed to encrypt database")?;
 
-    // Verify the encrypted copy opens with the key before touching the original.
-    toku_db::Database::open_no_migrate_encrypted(&tmp_path, &key)
+    // Verify the encrypted copy opens with the key, and records the same migrations as the
+    // original, before touching the original.
+    let copy = toku_db::Database::open_no_migrate_encrypted(&tmp_path, &key)
         .context("verification of encrypted database failed")?;
+    let original = toku_db::Database::open_no_migrate(&db_path)
+        .context("failed to reopen the original database")?;
+    verify_migration_marks(&original, &copy)
+        .context("verification of encrypted database failed")?;
+    drop((copy, original));
 
     // Keep a verified backup of the original until the swap is confirmed.
     let backup_path = data_dir.join("toku.db.plaintext.bak");
@@ -1530,9 +1548,15 @@ fn cmd_db_decrypt(data_dir: &Path, yes: bool) -> Result<()> {
     toku_db::crypt_migrate::decrypt_to(&db_path, &tmp_path, &key)
         .context("failed to decrypt database")?;
 
-    // Verify the plaintext copy opens before touching the original.
-    toku_db::Database::open_no_migrate(&tmp_path)
+    // Verify the plaintext copy opens, and records the same migrations as the original,
+    // before touching the original.
+    let copy = toku_db::Database::open_no_migrate(&tmp_path)
         .context("verification of decrypted database failed")?;
+    let original = toku_db::Database::open_no_migrate_encrypted(&db_path, &key)
+        .context("failed to reopen the original database")?;
+    verify_migration_marks(&original, &copy)
+        .context("verification of decrypted database failed")?;
+    drop((copy, original));
 
     let backup_path = data_dir.join("toku.db.encrypted.bak");
     std::fs::rename(&db_path, &backup_path).context("failed to back up the encrypted database")?;

@@ -2666,6 +2666,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "kafkade-rehearsal"
+version = "0.0.1"
+source = "git+https://github.com/kafkade/kafkade-core?tag=v0.0.1#022ae9db12f84b3afc6d1515c894150d84a55bfa"
+
+[[package]]
 name = "kasuari"
 version = "0.4.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5894,6 +5899,7 @@ version = "0.4.0"
 dependencies = [
  "cbindgen",
  "chrono",
+ "kafkade-rehearsal",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

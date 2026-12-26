@@ -17,6 +17,8 @@ crate-type = ["cdylib", "staticlib"]
 sqlcipher = ["toku-db/sqlcipher"]
 
 [dependencies]
+# Rehearsal only: this branch is never merged.
+kafkade-rehearsal = { workspace = true }
 toku-core.workspace = true
 toku-db.workspace = true
 toku-export.workspace = true

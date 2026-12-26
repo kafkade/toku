@@ -38,6 +38,8 @@ license = "MIT"
 repository = "https://github.com/kafkade/toku"
 
 [workspace.dependencies]
+# Rehearsal only: this branch is never merged.
+kafkade-rehearsal = { git = "https://github.com/kafkade/kafkade-core", tag = "v0.0.2", version = "0.0.2" }
 toku-core = { path = "crates/toku-core", version = "0.4.0" }
 toku-db = { path = "crates/toku-db", version = "0.4.0" }
 toku-meta = { path = "crates/toku-meta", version = "0.4.0" }

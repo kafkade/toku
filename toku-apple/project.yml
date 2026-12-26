@@ -7,6 +7,10 @@ options:
   createIntermediateGroups: true
 
 packages:
+  # Rehearsal only: this branch is never merged.
+  KafkadeKit:
+    url: https://github.com/kafkade/kafkade-core
+    exactVersion: 0.0.2
   TokuKit:
     path: TokuKit
 
@@ -41,6 +45,8 @@ targets:
         destinationFilters: [macOS]
       - path: App/Assets.xcassets
     dependencies:
+      - package: KafkadeKit
+        product: KafkadeRehearsal
       - package: TokuKit
         product: TokuKit
       - package: TokuKit

@@ -78,7 +78,8 @@ their ever-growing libraries.
 - **iPhone + Mac first.** A native SwiftUI app for iPhone and macOS on a shared Rust core.
   The CLI is kept as an unreleased developer tool; the web dashboard and Windows app are
   built on the same core and are dormant until revived ([ADR-017](docs/adr/017-iphone-mac-first-product-direction.md)).
-- **Open source.** MIT licensed. Contributions welcome.
+- **Open source.** AGPL-3.0-only. Issues are welcome; outside code isn't accepted yet
+  ([why](https://github.com/kafkade/kafkade-core/blob/main/docs/licensing.md#what-it-costs)).
 
 ## Features
 
@@ -149,12 +150,17 @@ gating CI (see each crate's `DORMANT.md`):
 
 ## License
 
-[MIT](LICENSE)
+[AGPL-3.0-only](LICENSE). Anyone who distributes a changed version must offer its source.
+The names and logos aren't part of the licence; see [TRADEMARKS.md](TRADEMARKS.md). Versions
+released before the change stay available under MIT.
 
 ## Acknowledgments
 
 - Book metadata and cover images from [Open Library](https://openlibrary.org) by the
-  [Internet Archive](https://archive.org).
+  [Internet Archive](https://archive.org). The Open Library responses recorded in the tests
+  are its catalogue data.
+- The brand fonts in `brand/fonts/`, IBM Plex and Space Grotesk, are under the SIL Open Font
+  License 1.1.
 
 ---
 

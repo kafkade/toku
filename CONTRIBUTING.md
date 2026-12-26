@@ -1,6 +1,8 @@
 # Contributing to Toku
 
-Thank you for your interest in contributing to Toku!
+Thank you for your interest in Toku! Bug reports and feature ideas are welcome as issues.
+Outside code isn't accepted yet: toku is AGPL-3.0-only, and kafkade doesn't have a rule for
+taking in outside code that ships in the App Store ([why](https://github.com/kafkade/kafkade-core/blob/main/docs/licensing.md#what-it-costs)).
 
 ## Code of Conduct
 
@@ -22,7 +24,7 @@ Be respectful, constructive, and inclusive. We're building a tool for readers â€
 
 ### Adding an Importer
 
-- Importers are a great way to contribute! Check the `importer` label for requested sources
+- Request an importer with an issue; the `importer` label lists requested sources
 - Each importer lives in `toku-import/` and implements the `ImportEngine` trait
 - Importers must support: `--dry-run`, idempotent re-import via source IDs, and provenance tracking
 - Include test fixtures (real or anonymized export files) in `tests/fixtures/`
@@ -84,4 +86,7 @@ See [AGENTS.md](AGENTS.md) for the full architecture overview, `docs/adr/` for A
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under the [MIT License](LICENSE).
+toku is licensed [AGPL-3.0-only](LICENSE), following kafkade's
+[licensing decision](https://github.com/kafkade/kafkade-core/blob/main/docs/licensing.md).
+Outside code isn't accepted until there is a rule for it. The names and logos are covered by
+[TRADEMARKS.md](TRADEMARKS.md).

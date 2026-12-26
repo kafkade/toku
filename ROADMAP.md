@@ -40,7 +40,7 @@
 | 13 | Core language | Rust | User-confirmed. Excellent CLI ecosystem (clap), cross-compilation, WASM target, strong community. | Higher contribution barrier than Go/Python |
 | 14 | Database | SQLite with FTS5 | Battle-tested embedded DB. Single-file. Cross-platform. FTS5 for search. | No issues at 500 books. At 50k+ books, may need query optimization |
 | 15 | Rating scale | 5-star with half-star increments (stored as 0–10 integer) | Matches Goodreads import (1–5 stars), allows more precision. Simpler than 10-point for casual use. | Half-stars complicate CLI input slightly |
-| 16 | License | MIT | Maximum contributor friendliness, no copyleft friction, standard in Rust ecosystem. | No copyleft protection — forks can close source |
+| 16 | License | ~~MIT~~ **AGPL-3.0-only** (replaced; see §11.1) | Originally MIT for contributor friendliness. Replaced by AGPL-3.0-only with a names policy, following kafkade-core's [licensing decision](https://github.com/kafkade/kafkade-core/blob/main/docs/licensing.md) of 2026-12-25. | Copyleft: anyone distributing a changed version must offer its source |
 | 17 | GitHub org | kafkade | User-confirmed. Repo: `kafkade/toku`. | Name must work as `kafkade/<name>` on GitHub |
 | 18 | Project name | Toku (recommended — see Section 17) | Short, punchy, non-English, terminal-friendly. Japanese 読く (to read). | May have pronunciation ambiguity outside East Asian contexts |
 
@@ -191,7 +191,7 @@ kafkade/toku/
 ├── .github/
 │   └── workflows/          # CI: test, lint, build, release
 ├── README.md
-├── LICENSE                 # MIT
+├── LICENSE                 # AGPL-3.0-only
 └── CONTRIBUTING.md
 ```
 
@@ -1175,6 +1175,12 @@ default_status = "want_to_read"
 
 ### 11.1 — License Selection
 
+> **Replaced.** toku is now AGPL-3.0-only, with the names policy in
+> [`TRADEMARKS.md`](TRADEMARKS.md), following kafkade-core's
+> [licensing decision](https://github.com/kafkade/kafkade-core/blob/main/docs/licensing.md) of 2026-12-25 (specs/003-licence-migration-runner). The MIT
+> recommendation below is kept as history; versions released under MIT stay available on
+> those terms.
+
 #### Recommendation: MIT License
 
 | License | Verdict | Reasoning |
@@ -1731,7 +1737,7 @@ The mark is a typeset pilcrow (¶), the sign for a new paragraph, with the kafka
 | 6 | Work vs edition model | Full FRBR / Book=Edition / Deferred | **Book=Edition for MVP, Work grouping Phase 3** — pragmatic | Decided |
 | 7 | Rating scale | 5-star / 10-point / 5-star with halves | **0–10 integer (displayed as 5★ with halves)** — Goodreads-compatible | Decided |
 | 8 | Sync strategy | File copy / REST server / CRDTs / SQLite replication | **Self-hosted server (Immich-style) with mandatory zero-knowledge E2E encryption and 1Password-style two-secret SRP auth** — see ADR-010 (supersedes ADR-006/008) | Deferred (Phase 7) |
-| 9 | License | MIT / Apache 2.0 / GPL / Dual | **MIT** — maximum contributor friendliness | Decided |
+| 9 | License | MIT / Apache 2.0 / GPL / Dual | ~~**MIT**~~ — replaced by **AGPL-3.0-only** with a names policy (see §11.1) | Decided |
 | 10 | Web framework | Axum+HTMX / Leptos / SvelteKit / Next.js | **Axum + maud** — server-rendered HTML, inline SVG charts, no client-side framework (see ADR-007) | Decided |
 | 11 | Cover storage | Filesystem / Database blobs / Content-addressed | **Filesystem, content-addressed (SHA-256)** — keeps DB small | Decided |
 | 12 | Project name | 15 candidates evaluated | **Toku** — short, non-English, evokes reading, terminal-friendly | Decided `[Validation Required]` crates.io |

@@ -62,7 +62,7 @@ Cargo workspace with 12 crates:
 
 ## Conventions
 
-- **License**: MIT — all contributions must be compatible
+- **License**: AGPL-3.0-only, with the names policy in [`TRADEMARKS.md`](TRADEMARKS.md), following kafkade-core's [licensing decision](https://github.com/kafkade/kafkade-core/blob/main/docs/licensing.md). Dependencies must allow AGPL-3.0 (`deny.toml`'s licence allow-list); outside code isn't accepted yet
 - **PR title format**: `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`
 - **Commit trailer**: Include `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>` when Copilot contributes
 - **Error handling**: `thiserror` for library crates, `anyhow` for CLI binary. No `unwrap()` in user-facing paths.

@@ -10,7 +10,7 @@ packages:
   # Rehearsal only: this branch is never merged.
   KafkadeKit:
     url: https://github.com/kafkade/kafkade-core
-    exactVersion: 0.0.1
+    exactVersion: 0.0.2
   TokuKit:
     path: TokuKit
 

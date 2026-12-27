@@ -7,6 +7,14 @@ the dormant self-hosted relay, backups, and at-rest encryption.
 > **Local-first first.** None of the sync material applies to single-device, offline use.
 > Your library lives in a local SQLite database and works with no account, no server, and no
 > network. Sync, with iCloud or the relay, is *optional*.
+>
+> **Changing (ADR-020).** This page describes toku as it is today. When toku adopts
+> kafkade-core's [shared vault format](https://github.com/kafkade/kafkade-core/blob/main/docs/vault-format.md)
+> ([ADR-020](adr/020-shared-vault-format.md)), the recovery kit becomes one 30-character recovery
+> code, the sync key stays out of iCloud Keychain unless you turn that on, a new device joins
+> with the code or a QR code from a device already set up, encryption at rest is always on, and
+> every normal backup is encrypted with a passphrase. Restoring a backup always replaces the
+> library, in the app and the CLI; `toku import backup` no longer merges. None of that is built yet.
 
 ## iCloud sync: the recovery kit (iPhone and Mac)
 

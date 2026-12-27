@@ -12,8 +12,7 @@ use serde::Serialize;
 use kafkade_store::{Progress, StoreError};
 
 use crate::DbError;
-use crate::database::{LIBRARY_MIGRATIONS, LIBRARY_STEPS, LIBRARY_TABLES};
-use crate::legacy::{LegacyHistory, legacy_history};
+use crate::database::{LIBRARY_MIGRATIONS, LIBRARY_STEPS};
 
 /// Tables whose row counts must survive a move unchanged: entities and their relationships.
 pub const LIBRARY_COUNT_TABLES: &[&str] = &[
@@ -39,8 +38,7 @@ pub const MIN_MOVABLE_SCHEMA_VERSION: i64 = 10;
 /// What a library file contains, read without changing it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LibraryInspection {
-    /// The file is marked as a toku library (or carries an earlier build's history) and has a
-    /// `books` table.
+    /// The file is marked as a toku library and has a `books` table.
     pub is_toku_library: bool,
     /// Last migration step applied, if the file belongs to the library's migration set.
     pub schema_version: Option<i64>,
@@ -103,9 +101,8 @@ fn table_exists(conn: &Connection, name: &str) -> Result<bool, DbError> {
         .is_some())
 }
 
-/// Whether the file is a toku library, and the step it has reached: from the runner's marks,
-/// or, for a library an earlier build made, from its `refinery` history (temporary, kafkade-core
-/// D3). Read in one snapshot, so another opener carrying it over can't fall between the reads.
+/// Whether the file is a toku library, and the step it has reached, from the runner's marks.
+/// Read in one snapshot, so another opener migrating it can't fall between the reads.
 fn read_step(conn: &Connection) -> Result<(bool, Option<i64>), DbError> {
     let snapshot = conn.unchecked_transaction()?;
     let marked = |step: u32| -> Result<(bool, Option<i64>), DbError> {
@@ -114,17 +111,12 @@ fn read_step(conn: &Connection) -> Result<(bool, Option<i64>), DbError> {
     let result = match LIBRARY_MIGRATIONS.progress(&snapshot) {
         Ok(Progress::At { step, .. }) => marked(step)?,
         Err(StoreError::Ahead { found, .. }) => marked(found)?,
-        Err(StoreError::UnmarkedNotEmpty) => {
-            match legacy_history(&snapshot, LIBRARY_STEPS, LIBRARY_TABLES)? {
-                Some(LegacyHistory::InRange(step) | LegacyHistory::Ahead(step)) => {
-                    (true, Some(i64::from(step)))
-                }
-                None => (false, None),
-            }
-        }
-        Ok(Progress::Empty) | Err(StoreError::AnotherSet | StoreError::UnmarkedNumbered { .. }) => {
-            (false, None)
-        }
+        Ok(Progress::Empty)
+        | Err(
+            StoreError::AnotherSet
+            | StoreError::UnmarkedNotEmpty
+            | StoreError::UnmarkedNumbered { .. },
+        ) => (false, None),
         Err(e) => return Err(e.into()),
     };
     snapshot.finish()?;
@@ -396,13 +388,11 @@ mod tests {
         assert_eq!(after.counts["book_tags"], 1);
     }
 
-    fn fixture_copy(path_in_repo: &str) -> (tempfile::TempDir, std::path::PathBuf) {
-        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join(path_in_repo);
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("library.db");
-        fs::copy(src, &path).unwrap();
-        (dir, path)
-    }
+    /// `refinery`'s history table as refinery 0.10 wrote it, with a row for step 1.
+    const REFINERY_HISTORY_AT_ONE: &str = "CREATE TABLE refinery_schema_history(
+             version int4 PRIMARY KEY, name VARCHAR(255),
+             applied_on VARCHAR(255), checksum VARCHAR(255));
+         INSERT INTO refinery_schema_history VALUES (1, 'initial_schema', '', '0');";
 
     /// Inspects `path` and checks the main file's bytes didn't change.
     fn inspect_unchanged(path: &Path) -> LibraryInspection {
@@ -416,21 +406,23 @@ mod tests {
         report
     }
 
+    /// A library an earlier build made with `refinery` (its history, no marks) isn't this set's
+    /// file: the check reports it as not a toku library and leaves it as it was.
     #[test]
-    fn a_library_made_by_refinery_reads_its_history_until_carried_over() {
-        let (_dir, path) = fixture_copy("tests/fixtures/refinery-v10.db");
-        let before = inspect_unchanged(&path);
-        assert!(before.is_toku_library);
-        assert_eq!(before.schema_version, Some(10));
-        assert_eq!(before.current_schema_version, 27);
-
-        drop(Database::open_existing(&path).unwrap());
-        let after = inspect_unchanged(&path);
-        assert!(after.is_toku_library);
-        assert_eq!(after.schema_version, Some(27));
-        for (table, n) in &before.counts {
-            assert_eq!(after.counts[table], *n, "{table}");
+    fn a_library_made_by_refinery_is_not_a_toku_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        {
+            let mut conn = Connection::open(&path).unwrap();
+            LIBRARY_MIGRATIONS.migrate_to(&mut conn, 10).unwrap();
+            conn.execute_batch(&format!(
+                "PRAGMA user_version = 0; PRAGMA application_id = 0; {REFINERY_HISTORY_AT_ONE}"
+            ))
+            .unwrap();
         }
+        let report = inspect_unchanged(&path);
+        assert!(!report.is_toku_library);
+        assert_eq!(report.schema_version, None);
     }
 
     #[test]
@@ -450,13 +442,8 @@ mod tests {
 
     #[test]
     fn the_relays_files_are_not_toku_libraries() {
-        // A relay database made by an earlier build, at step 10.
-        let (_dir, path) = fixture_copy("../toku-sync/tests/fixtures/refinery-v10.db");
-        let report = inspect_unchanged(&path);
-        assert!(!report.is_toku_library);
-        assert_eq!(report.schema_version, None);
-
-        // At step 1, where both sets' step is called `initial_schema`.
+        // A relay database an earlier build made, at step 1, where both sets' step is called
+        // `initial_schema`.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("relay.db");
         {
@@ -465,13 +452,7 @@ mod tests {
                 "../../toku-sync/migrations/V1__initial_schema.sql"
             ))
             .unwrap();
-            conn.execute_batch(
-                "CREATE TABLE refinery_schema_history(
-                     version int4 PRIMARY KEY, name VARCHAR(255),
-                     applied_on VARCHAR(255), checksum VARCHAR(255));
-                 INSERT INTO refinery_schema_history VALUES (1, 'initial_schema', '', '0');",
-            )
-            .unwrap();
+            conn.execute_batch(REFINERY_HISTORY_AT_ONE).unwrap();
         }
         let report = inspect_unchanged(&path);
         assert!(!report.is_toku_library);

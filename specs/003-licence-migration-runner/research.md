@@ -4,6 +4,10 @@ Checked on 2026-12-26. The runner's own research is in
 [kafkade-core's research](https://github.com/kafkade/kafkade-core/blob/main/specs/003-store-migration-runner/research.md);
 this covers only what toku needs to know.
 
+> **Revised 2026-12-26**: the carry-over of `refinery`-made databases described here was removed on the maintainer's
+> order, because no kafkade app has real-world data. Such a file is now refused unchanged; see
+> [the plan's revision](plan.md#2026-12-26-the-carry-over-removed).
+
 ## R1. Which licences toku's dependencies use
 
 - **Decision**: allow `AGPL-3.0-only` plus the 15 licences the shipped graph uses: `Apache-2.0`,

@@ -39,7 +39,7 @@ Cargo workspace with 12 crates:
 
 | Data Type | Storage | Network? |
 |---|---|---|
-| User's book library, reading sessions, notes, ratings | Local SQLite — plaintext at rest (OS full-disk encryption only; app-level DB encryption is future #204) | Never sent unless sync opted in |
+| User's book library, reading sessions, notes, ratings | Local SQLite — plaintext at rest (OS full-disk encryption only; app-level DB encryption, always on, comes with the shared storage: ADR-020) | Never sent unless sync opted in |
 | Book metadata from APIs | Cached locally after fetch | Open Library / Google Books (optional) |
 | Cover images | Per-device cache (the app's caches directory), content-addressed (SHA-256); never synced or backed up | Fetched from Open Library on add and on view (paced, backed off); fetched again if the system clears the cache |
 | Import source data (Goodreads CSV, Calibre DB) | Parsed on-device, stored in local DB | Never leaves device |
@@ -47,7 +47,7 @@ Cargo workspace with 12 crates:
 
 **Where encryption actually applies** — keep these four guarantees distinct; do not conflate them:
 
-- **Local, at rest** — the working `toku.db` is **plaintext**. `Database::open` sets only `journal_mode=WAL` + `foreign_keys=ON`, and `rusqlite` uses bundled SQLite (not SQLCipher), so protection depends entirely on **OS full-disk encryption**. Optional app-level at-rest encryption is future work (#204).
+- **Local, at rest** — the working `toku.db` is **plaintext**. `Database::open` sets only `journal_mode=WAL` + `foreign_keys=ON`, and `rusqlite` uses bundled SQLite (not SQLCipher), so protection depends entirely on **OS full-disk encryption**. App-level encryption at rest comes when toku adopts kafkade-core's shared storage, and is then always on, with no way to turn it off and no plaintext fallback ([ADR-020](docs/adr/020-shared-vault-format.md)).
 - **In transit (self-host / sync)** — network confidentiality relies on **operator-provided TLS**; Toku does not ship its own transport layer.
 - **Relay (zero-knowledge E2E)** — the sync relay stores **only client-encrypted ciphertext** and never sees plaintext or keys.
 - **Web dashboard** — `toku serve` is a **trusted local server** that holds plaintext while running; treat it as inside your trust boundary.
@@ -67,7 +67,7 @@ Cargo workspace with 12 crates:
 - **Commit trailer**: Include `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>` when Copilot contributes
 - **Error handling**: `thiserror` for library crates, `anyhow` for CLI binary. No `unwrap()` in user-facing paths.
 - **CLI output**: Respect `NO_COLOR` env var. Support `--format table|json|csv` for all list commands.
-- **Database migrations**: Use kafkade-core's migration runner (`kafkade-store`): each set is an explicit list of steps (`LIBRARY_MIGRATIONS` in `crates/toku-db/src/database.rs`, `SYNC_SERVER_MIGRATIONS` in `crates/toku-sync/src/db.rs`) that include the SQL files. A released step never changes; add a new step and its fingerprint (the fingerprint tests fail otherwise). Progress lives in the file header (`user_version`, `application_id`), not a table. Migrations are idempotent.
+- **Database migrations**: Use kafkade-core's migration runner (`kafkade-store`): each set is an explicit list of steps (`LIBRARY_MIGRATIONS` in `crates/toku-db/src/database.rs`, `SYNC_SERVER_MIGRATIONS` in `crates/toku-sync/src/db.rs`) that include the SQL files. A released step never changes; add a new step and its fingerprint (the fingerprint tests fail otherwise). Progress lives in the file header (`user_version`, `application_id`), not a table. A file that isn't the set's, including one an earlier build made with `refinery`, is refused unchanged, never reset or replaced; there is no carry-over. Migrations are idempotent.
 - **Import idempotency**: Every importer stores source IDs (e.g., `goodreads_id`) for dedup on re-import. User edits are never overwritten.
 
 ## Spec-Driven Workflow

@@ -7,6 +7,3 @@ brand/social/*.svg linguist-generated=true
 # keep them LF on every platform, so a Windows checkout (core.autocrlf) doesn't change them.
 crates/toku-db/migrations/*.sql text eol=lf
 crates/toku-sync/migrations/*.sql text eol=lf
-# refinery-made test fixtures: SQLite files, never converted.
-crates/toku-db/tests/fixtures/*.db binary
-crates/toku-sync/tests/fixtures/*.db binary

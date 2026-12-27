@@ -1,12 +1,10 @@
 //! The sync server's migration set on kafkade-core's runner (specs/003-licence-migration-runner):
-//! released steps keep their fingerprints, a database made by an earlier build (`refinery`) is
-//! carried over once, and a library's files are refused without being written.
+//! released steps keep their fingerprints, and a database an earlier build made with `refinery`,
+//! like a library's files, is refused without being written.
 
 use std::path::{Path, PathBuf};
 
-use kafkade_store::Progress;
 use rusqlite::Connection;
-use tempfile::TempDir;
 use toku_sync::SYNC_SERVER_MIGRATIONS;
 use toku_sync::db::SyncDatabase;
 
@@ -26,21 +24,13 @@ const SYNC_SERVER_FINGERPRINTS: &[(u32, u64)] = &[
 ];
 
 const LIBRARY_V1: &str = include_str!("../../toku-db/migrations/V1__initial_schema.sql");
+const RELAY_V1: &str = include_str!("../migrations/V1__initial_schema.sql");
 
-fn copy_of(src: &Path) -> (TempDir, PathBuf) {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("sync.db");
-    std::fs::copy(src, &path).unwrap();
-    (dir, path)
-}
-
-fn relay_fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/refinery-v10.db")
-}
-
-fn library_fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../toku-db/tests/fixtures/refinery-v10.db")
-}
+/// `refinery_schema_history` as refinery 0.10 wrote it, with a row for step 1.
+const REFINERY_HISTORY_AT_ONE: &str = "CREATE TABLE refinery_schema_history(
+         version int4 PRIMARY KEY, name VARCHAR(255),
+         applied_on VARCHAR(255), checksum VARCHAR(255));
+     INSERT INTO refinery_schema_history VALUES (1, 'initial_schema', '', '0');";
 
 fn sidecars(path: &Path) -> Vec<PathBuf> {
     ["-wal", "-shm", "-journal"]
@@ -61,15 +51,6 @@ fn assert_refused_unchanged(path: &Path) -> String {
     err
 }
 
-fn has_history(conn: &Connection) -> bool {
-    conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'refinery_schema_history')",
-        [],
-        |r| r.get(0),
-    )
-    .unwrap()
-}
-
 #[test]
 fn released_steps_keep_their_fingerprints() {
     let found = SYNC_SERVER_MIGRATIONS.fingerprints();
@@ -84,69 +65,29 @@ fn released_steps_keep_their_fingerprints() {
     );
 }
 
+/// The carry-over was removed on 2026-12-26 (spec 003's revision): a database an earlier build
+/// made with `refinery` is unmarked and not empty, so the runner refuses it like any other.
 #[test]
-fn a_database_made_by_refinery_is_carried_over_once() {
-    let (_dir, path) = copy_of(&relay_fixture());
-    for _ in 0..2 {
-        let db = SyncDatabase::open(&path).unwrap();
-        assert_eq!(
-            SYNC_SERVER_MIGRATIONS.progress(&db.conn).unwrap(),
-            Progress::At { step: 10, last: 10 }
-        );
-        assert!(!has_history(&db.conn));
-        let libraries: i64 = db
-            .conn
-            .query_row("SELECT COUNT(*) FROM libraries", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(libraries, 1);
-    }
-}
-
-#[test]
-fn a_history_past_the_last_step_is_refused_unchanged() {
-    let (_dir, path) = copy_of(&relay_fixture());
+fn a_database_made_by_refinery_is_refused_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sync.db");
     {
         let conn = Connection::open(&path).unwrap();
-        conn.execute(
-            "INSERT INTO refinery_schema_history VALUES (11, 'from_a_newer_build', '', '0')",
-            [],
-        )
-        .unwrap();
-    }
-    let message = assert_refused_unchanged(&path);
-    assert!(message.contains("toku-sync-server"), "{message}");
-    assert!(message.contains("11"), "{message}");
-}
-
-#[test]
-fn an_empty_history_is_refused_unchanged() {
-    let (_dir, path) = copy_of(&relay_fixture());
-    {
-        let conn = Connection::open(&path).unwrap();
-        conn.execute("DELETE FROM refinery_schema_history", [])
-            .unwrap();
+        conn.execute_batch(RELAY_V1).unwrap();
+        conn.execute_batch(REFINERY_HISTORY_AT_ONE).unwrap();
     }
     assert_refused_unchanged(&path);
 }
 
 #[test]
 fn a_librarys_files_are_refused_unchanged() {
-    let (_dir, path) = copy_of(&library_fixture());
-    assert_refused_unchanged(&path);
-
-    // At step 1 both sets' step is called `initial_schema`; a library has no `libraries` or `ops`.
+    // A library an earlier build made, at step 1.
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("library.db");
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(LIBRARY_V1).unwrap();
-        conn.execute_batch(
-            "CREATE TABLE refinery_schema_history(
-                 version int4 PRIMARY KEY, name VARCHAR(255),
-                 applied_on VARCHAR(255), checksum VARCHAR(255));
-             INSERT INTO refinery_schema_history VALUES (1, 'initial_schema', '', '0');",
-        )
-        .unwrap();
+        conn.execute_batch(REFINERY_HISTORY_AT_ONE).unwrap();
     }
     assert_refused_unchanged(&path);
 }

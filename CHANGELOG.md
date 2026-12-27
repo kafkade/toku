@@ -274,10 +274,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   beta is not automatic yet (#262)
 
 - toku now migrates its library with kafkade-core's shared migration runner instead of
-  `refinery`. A library made by an earlier build is carried over the first time it opens, with
-  all its books, readings and notes. After that, earlier builds can't open that library file;
-  backups still restore in both directions. The `toku db encrypt` and `toku db decrypt`
-  developer commands keep the library's migration marks (specs/003-licence-migration-runner)
+  `refinery`. A library file made by an earlier build isn't carried over: no real library
+  exists yet, so the new build refuses that file and leaves it as it was; start a new library
+  or restore a backup. Earlier builds can't open a library file the new build made; backups
+  still restore in both directions. The `toku db encrypt` and `toku db decrypt` developer
+  commands keep the library's migration marks (specs/003-licence-migration-runner)
 
 ### Removed
 

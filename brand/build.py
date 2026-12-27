@@ -8,6 +8,7 @@ Run from the repository root (see brand/brand-guidelines.md, "Regenerating"):
 
 Writes SVGs to brand/assets/ and brand/social/, and brand/preview.html.
 """
+import itertools
 import math
 import pathlib
 
@@ -25,6 +26,7 @@ SOCIAL.mkdir(exist_ok=True)
 C = {
     "paper": "#FFFCF0", "paper2": "#F2F0E5", "hair": "#DAD8CE", "ink": "#1C1B1A",
     "ink2": "#282726", "muted": "#6F6E69", "havana": "#40200D", "saddleLight": "#E0B98A",
+    "tint": "#A08E7E",
     "ember": "#AF3029", "emberDark": "#D14D41", "night": "#100F0F", "night2": "#1C1B1A",
 }
 
@@ -51,26 +53,43 @@ X0 = (1024 - (RY + NECK + SW + GAP + SW)) / 2 + 10   # +10: optical nudge, the b
 CX, CY = X0 + RY, TOP + RY
 L = CX + NECK
 RT = L + SW + GAP
+TINT = 0.5                                     # the second leaf: the glyph colour at half opacity
 DCX = CX + 8                                   # dot sits a touch right, toward the stem's mass
 
 
-def paper_path():
-    """The ¶ as one evenodd path: bowl with the inset ring cut out, lower left stem, bar, right stem."""
+_ids = itertools.count(1)
+
+
+def paper_paths():
+    """The ¶ as two single outlines, so no piece meets another at a seam: in front, the bowl
+    (inset ring cut out, evenodd), the left stem, and the whole top bar, mitred where it folds;
+    behind, the right stem, folded down from the bar's corner like a page."""
     hr = DOT + INSET
-    bowl = (f"M{L + SW:.1f} {TOP} H{CX:.1f} A{RY} {RY} 0 0 0 {CX:.1f} {TOP + BOWL_H} H{L + SW:.1f} Z "
-            f"M{DCX - hr:.1f} {CY} a{hr} {hr} 0 1 0 {2 * hr} 0 a{hr} {hr} 0 1 0 {-2 * hr} 0 Z")
-    lstem = f"M{L:.1f} {TOP + BOWL_H - 1} H{L + SW:.1f} V{BOT} H{L:.1f} Z"
-    bar = f"M{L + SW - 1:.1f} {TOP} H{RT + SW:.1f} V{TOP + SW} H{L + SW - 1:.1f} Z"
-    rstem = f"M{RT:.1f} {TOP} H{RT + SW:.1f} V{BOT} H{RT:.1f} Z"
-    return bowl, lstem + " " + bar + " " + rstem
+    front = (f"M{RT + SW:.1f} {TOP} H{CX:.1f} A{RY} {RY} 0 0 0 {CX:.1f} {TOP + BOWL_H} H{L:.1f} V{BOT} H{L + SW:.1f} "
+             f"V{TOP + SW} H{RT:.1f} Z "
+             f"M{DCX - hr:.1f} {CY} a{hr} {hr} 0 1 0 {2 * hr} 0 a{hr} {hr} 0 1 0 {-2 * hr} 0 Z")
+    # The leaf runs on under the bar to the top edge; the bar's mitre covers that corner.
+    leaf = f"M{RT:.1f} {TOP} H{RT + SW:.1f} V{BOT} H{RT:.1f} Z"
+    return front, leaf
 
 
-BOWL, STEMS = paper_path()
+FRONT, LEAF = paper_paths()
+
+
+def pilcrow(paint):
+    """Both pieces in one ink, painted once with `paint` (a fill attribute or style) through one
+    mask: the leaf partly open, the front fully open over it, so the overlap never darkens.
+    Ids are unique because the page inlines the glyph many times."""
+    mid = f"toku-ink-{next(_ids)}"
+    return (f'<mask id="{mid}" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">'
+            f'<path d="{LEAF}" fill="#fff" fill-opacity="{TINT}"/><path d="{FRONT}" fill="#fff" fill-rule="evenodd"/>'
+            f'</mask><rect width="1024" height="1024" {paint} mask="url(#{mid})"/>')
 
 
 def glyph(ink, dot, ink_opacity=1.0, shadow=False):
     f = ' filter="url(#lift)"' if shadow else ""
-    return (f'<g{f}><g fill="{ink}" opacity="{ink_opacity}"><path d="{BOWL}" fill-rule="evenodd"/><path d="{STEMS}"/></g>'
+    paint = f'fill="{ink}"'
+    return (f'<g{f}><g opacity="{ink_opacity}">{pilcrow(paint)}</g>'
             f'<circle cx="{DCX:.1f}" cy="{CY}" r="{DOT}" fill="{dot}"/></g>')
 
 
@@ -204,7 +223,8 @@ for name, (bg, ink, dot, op) in FULL.items():
         svg(f'<rect width="1024" height="1024" fill="{bg}"/>' + glyph(ink, dot, op)))
 (APP / "layers" / "dot.svg").write_text(svg(f'<circle cx="{DCX:.1f}" cy="{CY}" r="{DOT}" fill="{C["ember"]}"/>'))
 (APP / "layers" / "pilcrow.svg").write_text(
-    svg(f'<g fill="{C["paper"]}"><path d="{BOWL}" fill-rule="evenodd"/><path d="{STEMS}"/></g>'))
+    svg(f'<path d="{FRONT}" fill="{C["paper"]}" fill-rule="evenodd"/>'))
+(APP / "layers" / "leaf.svg").write_text(svg(f'<path d="{LEAF}" fill="{C["tint"]}"/>'))
 
 # --- Social banner (GitHub social preview, 1280x640) ---------------------------
 sans = TTFont(ROOT / "fonts/ibm-plex-sans-latin.woff2")
@@ -275,7 +295,7 @@ tint_btns = "".join(
 
 tinted_inline = svg(
     f'<path d="{TILE}" style="fill:var(--tbg,#2B2A29)"/>'
-    f'<g style="fill:var(--tfg,#D6D4CC)" opacity=".82"><path d="{BOWL}" fill-rule="evenodd"/><path d="{STEMS}"/></g>'
+    '<g opacity=".82">' + pilcrow('style="fill:var(--tfg,#D6D4CC)"') + "</g>"
     f'<circle cx="{DCX:.1f}" cy="{CY}" r="{DOT}" style="fill:var(--tfg,#D6D4CC);filter:brightness(1.12)"/>',
     extra='role="img" aria-label="toku icon, tinted appearance" class="tinted-svg"')
 
@@ -343,7 +363,7 @@ h2 {{ font-size:30px; line-height:1.15; margin-bottom:12px }}
 .tints button:hover {{ color:#fff }}
 .tints button[aria-pressed=true] {{ color:#fff; border-color:#878580 }}
 .tints button:focus-visible {{ outline:2px solid var(--ember) }}
-.tinted-svg path, .tinted-svg circle {{ transition:fill .5s cubic-bezier(.16,1,.3,1), stroke .5s cubic-bezier(.16,1,.3,1) }}
+.tinted-svg path, .tinted-svg rect, .tinted-svg circle {{ transition:fill .5s cubic-bezier(.16,1,.3,1), stroke .5s cubic-bezier(.16,1,.3,1) }}
 
 /* finish */
 .finish {{ display:grid; grid-template-columns:1fr 1fr; gap:16px }}
@@ -409,10 +429,10 @@ footer {{ padding:40px 0 64px; border-top:1px solid var(--hair); font:13px var(-
 <header class="hero">
   <div>
     <h1><img src="assets/toku-wordmark.svg" alt="toku"></h1>
-    <p>A private library for the books you've read, the one you're reading, and the pile you mean to get to. The mark is the pilcrow, the sign for a new paragraph: the next passage of your reading life.</p>
+    <p>A private library for the books you've read, the one you're reading, and the pile you mean to get to. The mark is the pilcrow, the sign for a new paragraph, its top bar turned down at the corner like a page: the next passage of your reading life.</p>
     <p class="by">a kafkade app · the <b>ember dot</b> is the family signature</p>
   </div>
-  <img class="hero-icon" src="assets/toku-icon-light.svg" alt="toku app icon: a paper pilcrow with an ember dot set into its bowl, on a havana tile">
+  <img class="hero-icon" src="assets/toku-icon-light.svg" alt="toku app icon: a paper pilcrow with an ember dot set into its bowl, its top bar folding down into a tinted second stem, on a havana tile">
 </header>
 
 <section>
@@ -437,7 +457,7 @@ footer {{ padding:40px 0 64px; border-top:1px solid var(--hair); font:13px var(-
 
 <section>
   <h2>Sizes</h2>
-  <p class="lead">One stroke weight, and a dot held by a paper ring, so nothing collapses as the icon shrinks. Sizes in points, from App Store down to the menu bar.</p>
+  <p class="lead">One stroke weight, and a dot held by a paper ring, so nothing collapses as the icon shrinks. At 16 px the fold softens; the whole top bar, bowl, stem, and dot carry the mark. Sizes in points, from App Store down to the menu bar.</p>
   <ul class="sizes">{sizes}</ul>
 </section>
 
@@ -454,7 +474,7 @@ footer {{ padding:40px 0 64px; border-top:1px solid var(--hair); font:13px var(-
         {glyph(C["havana"], C["ember"])}
         <g font-family="IBM Plex Mono" font-size="26" fill="{C["muted"]}">
           <text x="{X0:.0f}" y="190">bowl 330 · dot r 100 · inset 20</text>
-          <text x="{RT + SW:.0f}" y="850" text-anchor="end">stems 96 · gap 56</text>
+          <text x="{RT + SW:.0f}" y="850" text-anchor="end">stems 96 · gap 56 · fold 45° · leaf {TINT:.0%}</text>
         </g>
       </svg>
     </figure>
@@ -462,6 +482,7 @@ footer {{ padding:40px 0 64px; border-top:1px solid var(--hair); font:13px var(-
       <h2>Construction</h2>
       <ul class="rules">
         <li><b>The pilcrow</b><span>A typeset ¶: one flat top shared by the bowl and both stems, a bowl round on the left and flat against the stem. Square terminals.</span></li>
+        <li><b>The second leaf</b><span>Solid is now; the tint is what comes next. The top bar stays whole, then folds down at the corner on a 45° crease, like a page being turned; the right stem is the leaf's back, in the glyph colour at 50 %. The front masks it, so the overlap never darkens.</span></li>
         <li><b>The dot</b><span>The kafkade signature, set into the bowl. A 20-unit inset ring separates it from the paper; it is cut out, so it shows whatever is behind.</span></li>
         <li><b>Weights</b><span>Stems and bar are 96 units, the same stroke as brega's arrow. The bowl spans the top 330 units, a little over half the height.</span></li>
         <li><b>Clear space</b><span>Keep at least one dot-diameter clear around any lockup.</span></li>
@@ -491,7 +512,7 @@ footer {{ padding:40px 0 64px; border-top:1px solid var(--hair); font:13px var(-
 
 <section>
   <h2>Palette</h2>
-  <p class="lead">Taken from kafkade's Flexoki colours. Havana belongs to toku, signal yellow to brega, and ember to kafkade; everything else stays neutral. Never put the ember dot directly on havana: ember holds only 2.3:1 on it, so the paper ring always sits between them.</p>
+  <p class="lead">Taken from kafkade's Flexoki colours. Havana belongs to toku, signal yellow to brega, and ember to kafkade; everything else stays neutral. Never put the ember dot directly on havana: ember holds only 2.3:1 on it, so the paper ring always sits between them. The second leaf's tint reads at 4.7:1 on havana and 3.3:1 on night.</p>
   <ul class="palette">{sw}</ul>
 </section>
 

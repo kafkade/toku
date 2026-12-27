@@ -1,9 +1,11 @@
 # ADR-016: Optional At-Rest Database Encryption + Portable Encrypted Backups
 
-**Status**: Proposed
+**Status**: Proposed; partly superseded by ADR-020
 **Date**: 2026-07-27
 **Extends**: ADR-010 (zero-knowledge sync), ADR-012 (canonical lossless backup); does not supersede either
 **Issue**: #204 (seq 10 of epic #207)
+**Partly superseded by**: [ADR-020](020-shared-vault-format.md) (2026-12-26): toku adopts the shared
+kafkade vault format
 
 > **Numbering note.** ADR-014 is reserved for the managed multi-tenant SaaS design (#203) and
 > ADR-015 for web/sync auth coherence (#205); both are tracked separately. This ADR takes **016**
@@ -16,6 +18,23 @@
 > new dependency. The heavyweight SQLCipher work (Decisions A/B) is **deferred to a follow-up
 > implementation issue** that references this ADR. The follow-up is flagged to the coordinator to
 > file; this ADR does not create it.
+
+## Amendment — 2026-12-26: Shared vault format (ADR-020)
+
+> Approved by the maintainer on 2026-12-26. Where this ADR differs, ADR-020 wins.
+>
+> - **Kept:** SQLCipher; the key applied before anything else is read; a wrong key fails
+>   cleanly, never a partial open.
+> - **Changed:** encryption at rest is always on, with no way to turn it off and no fallback to
+>   an unencrypted library
+>   ([kafkade-core design](https://github.com/kafkade/kafkade-core/blob/main/docs/design.md#encryption-is-always-on)).
+>   The database key is random and kept on this device only, not derived from a passphrase
+>   ([Keys](https://github.com/kafkade/kafkade-core/blob/main/docs/vault-format.md#keys)). This
+>   replaces D1's "off by default", D3, D4 and the decrypt direction of D6. The key check
+>   follows the shared [Local library](https://github.com/kafkade/kafkade-core/blob/main/docs/vault-format.md#local-library)
+>   rules. D7's passphrase backup is replaced by the shared
+>   [backup file](https://github.com/kafkade/kafkade-core/blob/main/docs/vault-format.md#backup-file).
+> - toku adopts this in kafkade-core's Phase 1 (storage and keys) and Phase 2 (backups).
 
 ## Context
 

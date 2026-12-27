@@ -18,6 +18,17 @@ its bowl. The pilcrow is reading itself: the next passage, where you left off.
   both stems, a bowl that is round on the left and flat against the stem, and
   square terminals. Stems and bar are 96 units on the 1024 grid, the same stroke
   as brega's arrow.
+- **The second leaf.** Solid is now; a tint is what came before, what comes next, or the
+  surface underneath. Here it is what comes next: the page being turned. The right stem is
+  the glyph colour at 50 % opacity, so every appearance stays one ink, and the front masks
+  it, so the overlap never darkens.
+- **The fold.** The top bar stays whole from the bowl to the right corner, then folds down
+  on a 45° crease, from the outer corner to the inside of the stem, to become the second
+  leaf. The unbroken bar is what keeps the mark a pilcrow: with the tint starting at the
+  bowl it leaned towards a 9.
+- **Two outlines, no seams.** The bowl, left stem, and top bar are one path, and the right
+  stem another that runs on under the bar. Don't split them into abutting pieces: the joins show
+  as hairlines.
 - **The dot** is the kafkade signature. It sits in the bowl inside a 20-unit
   inset ring that is cut out of the paper, so the ring always shows the colour
   behind the icon.
@@ -41,9 +52,10 @@ its bowl. The pilcrow is reading itself: the next passage, where you left off.
 | Night | `#1C1B1A` | Dark tile; wordmark on light backgrounds. |
 | Paper | `#FFFCF0` | Pilcrow on havana; light background; wordmark on dark. |
 
-Paper on havana is 14.3 : 1 and the light saddle pilcrow on night is 9.4 : 1. The app's
-own interface colours (saddle accent, antique gilt titles) are in `DESIGN.md`; antique
-gilt is not brega's signal yellow, which toku never uses.
+Paper on havana is 14.3 : 1 and the light saddle pilcrow on night is 9.4 : 1. The
+second leaf's tint is 4.7 : 1 on havana, 3.3 : 1 on night, and 2.9 : 1 in the tinted
+appearance. The app's own interface colours (saddle accent, antique gilt titles) are in
+`DESIGN.md`; antique gilt is not brega's signal yellow, which toku never uses.
 
 **Never put the ember dot directly on havana.** Ember holds only 2.3 : 1 on it,
 so the dot only reads because the paper ring sits between them. Keep the ring at
@@ -87,21 +99,28 @@ transparency; iOS, macOS, and watchOS apply the mask:
 
 - `toku-appicon-{light,dark,tinted}-1024.svg` and `.png`: one 1024×1024 image
   per iOS 26 appearance. Use the light PNG for Windows and web icons too.
-- `layers/pilcrow.svg` and `layers/dot.svg`: separate foreground layers for
-  Icon Composer (`.icon`), with havana `#40200D` as the background fill. The
-  inset ring is already cut out of the pilcrow layer. Let the system add the
-  Liquid Glass highlights; don't bake shadows or gradients into the layers.
+- `layers/leaf.svg`, `layers/pilcrow.svg` (the bowl, left stem, and top bar), and
+  `layers/dot.svg`, back to front: separate foreground layers for Icon Composer
+  (`.icon`), with havana `#40200D` as the background fill. The leaf is drawn as an
+  opaque tint (`#A08E7E`) so the layers stack cleanly; for the dark appearance,
+  recolour it `#7E6A52` and the pilcrow `#E0B98A`. The inset ring is already cut out
+  of the pilcrow layer. Let the system add the Liquid Glass highlights; don't bake
+  shadows or gradients into the layers.
 
 ## Clear space and minimum size
 
 - Keep at least one dot diameter clear around the icon and around any lockup.
-- The icon holds down to 16 px. Below 24 px in a lockup, drop "by kafkade".
+- The icon holds down to 16 px, where the fold softens and the whole top bar, bowl, stem,
+  and dot carry the mark. Below 24 px in a lockup, drop "by kafkade".
 
 ## Don't
 
 - Recolour the dot, fill the inset ring, or remove the paper ring.
 - Put the light icon on a havana background (use the dark icon, as in the
   havana lockup).
+- Start the tint before the corner, or break the top bar: the mark turns into a 9.
+- Draw the second leaf at full strength, bring it in front, or tint the bowl.
+- Soften, curl, or move the 45° crease.
 - Redraw the pilcrow from a font, round its terminals, or mirror it.
 - Use brega's signal yellow, or another kafkade app's colour, as toku's tile.
 - Set the wordmark in another typeface, in capitals, or with a capital T.

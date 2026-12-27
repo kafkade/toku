@@ -1,4 +1,4 @@
-
+{CORE_TEMPLATE}
 ## Traceability *(mandatory)*
 
 - **Release requirements**: [R-NN, N-NN from the release contract, or "None" with the reason]

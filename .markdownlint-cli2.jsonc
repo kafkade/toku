@@ -4,5 +4,8 @@
   },
   // `.claude/` holds Spec Kit's generated skills (see AGENTS.md, Spec-Driven Workflow):
   // they are refreshed from the preset, not edited here, and don't follow this style.
-  "ignores": ["target/", "node_modules/", "pkg/", ".claude/"]
+  // `.specify/extensions/` and `.specify/presets/` are installed copies of the Git extension
+  // and the kafkade preset, refreshed the same way (the preset's addenda start with a
+  // `{CORE_TEMPLATE}` placeholder).
+  "ignores": ["target/", "node_modules/", "pkg/", ".claude/", ".specify/extensions/", ".specify/presets/"]
 }

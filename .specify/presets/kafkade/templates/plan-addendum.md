@@ -1,4 +1,4 @@
-
+{CORE_TEMPLATE}
 ## Architecture decisions
 
 <!--

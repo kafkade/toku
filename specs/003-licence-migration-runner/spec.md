@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-26
 
-**Status**: Accepted
+**Status**: Implemented
 
 **Input**: User description: "Move toku to the common licence, then adopt kafkade-core's migration runner. This is
 toku's short spec required by kafkade-core spec 003, decision D4. Scope, in this order: 1. Licence (kafkade-core

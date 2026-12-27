@@ -5,7 +5,7 @@
 
 **Input**: Feature specification from `specs/003-licence-migration-runner/spec.md`
 
-**Status**: Accepted. Nothing here is built.
+**Status**: Implemented (licence: #350; runner: #351).
 
 ## Summary
 
@@ -239,13 +239,13 @@ No rule is broken, so nothing needs justifying.
 | FR-018 | Same tests as FR-014, on plain SQLite and with `--features sqlcipher-vendored-openssl` | Pass | Same tests, plain and with `--features sqlcipher-vendored-openssl` (298 passed) |
 | FR-019 | Fingerprint tests pass; a one-space edit to each set's V1 fails them naming step 1; edit undone | Pass | A one-space edit to each set's V1 fails with "released step 1 changed"; edits undone |
 | FR-020 | `grep -rn -i refinery AGENTS.md ROADMAP.md docs/validations CHANGELOG.md` finds only history and the changelog entry | Pass | `grep -rn -i refinery AGENTS.md ROADMAP.md docs/validations CHANGELOG.md`: only "until 2026-12"/"was refinery" history notes, the dated validation update, and the changelog entry |
-| FR-021 | The runner pull request's `Validate` gate passes, including the Apple jobs; the separate *SQLCipher feature (toku-db)* job, which isn't part of `Validate`, passes too, recorded on its own | Blocked: needs the runner pull request's `Validate` and *SQLCipher feature (toku-db)* runs (T042) | |
+| FR-021 | The runner pull request's `Validate` gate passes, including the Apple jobs; the separate *SQLCipher feature (toku-db)* job, which isn't part of `Validate`, passes too, recorded on its own | Pass | #351 merged as `151b664`; run 52028889350: `Validate` passed (Windows, macOS, Apple iOS and macOS, Security audit), and the separate *SQLCipher feature (toku-db)* job passed |
 | SC-001 | Same as FR-001 and FR-006 | Pass | As FR-001 and FR-006 |
 | SC-002 | Same as FR-004; `deny.toml`'s only exception is `sqlcipher-src` | Pass | As FR-004; the only exception is `sqlcipher-src` |
 | SC-003 | User Story 2 scenarios 1 to 8 via the FR-014, FR-015, FR-017, FR-019 and FR-020 rows, plain and encrypted | Pass | Scenarios 1–8 via the FR-014, FR-015, FR-017, FR-019, FR-020 rows, plain and encrypted |
 | SC-004 | Same as FR-011 | Pass | As FR-011 |
-| SC-005 | Same as FR-012; after merging, a manual run of `audit.yml` reports no RUSTSEC-2026-0502 (T042); #291 closed by the maintainer | Blocked: #291 closes and `audit.yml` runs after the merge (T042) | |
-| SC-006 | kafkade-core's version check shows toku on `v0.1.0` and nothing unknown | Blocked: kafkade-core's version check runs after toku's change is on `main` | |
+| SC-005 | Same as FR-012; after merging, a manual run of `audit.yml` reports no RUSTSEC-2026-0502 (T042); #291 closed by the maintainer | Pass | #291 closed; on merged `main`, `cargo audit` (cargo-audit 0.23.0, as `audit.yml` installs it) exits 0 with no RUSTSEC-2026-0502; its 5 warnings are unmaintained/yanked notices. The `audit.yml` workflow itself hasn't run since the merge |
+| SC-006 | kafkade-core's version check shows toku on `v0.1.0` and nothing unknown | Pass | `version-check start --app toku` (kafkade/github-infra#17, 2026-12-26 16:55 PST): "Clear: toku" at `151b664`, no "Couldn't tell" or "Possible matches" rows, so `kafkade-store` 0.1.0 matched the `v0.1.0` release commit; only unmaintained notices. The run's INCOMPLETE status comes from `--app toku` checking one app |
 
 Baseline before any change (T001, 2026-12-26, unchanged `main`): `cargo deny --manifest-path crates/toku-ffi/Cargo.toml
 --locked check advisories` → `advisories ok` (cargo-deny 0.19.9); `cargo test -p toku-db -p toku-meta` → 312 passed, 0
@@ -359,7 +359,7 @@ blocker for these pull requests ([research R12](research.md#r12-legal-notices-in
   but the owner, and raised with kafkade-core so every app shares the wording.
 - **B**: add it to the licence pull request. Adds app code and UI tests to a change that otherwise touches no code
   path.
-- **Status**: Decided by the maintainer on 2026-12-26: **A. Not in these pull requests; an issue like kafkade/fond#270, opened when the maintainer says so**
+- **Status**: Decided by the maintainer on 2026-12-26: **A. Not in these pull requests; an issue like kafkade/fond#270, opened when the maintainer says so** (opened as #352)
 
 ### 2026-12-26: during implementation (no design change)
 

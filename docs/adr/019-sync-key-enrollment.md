@@ -2,6 +2,32 @@
 
 **Status**: Accepted
 **Date**: 2026-12-21
+**Amended by**: [ADR-020](020-shared-vault-format.md) (2026-12-26): decisions 1, 2 and 5 follow
+the shared kafkade vault format
+
+## Amendment — 2026-12-26: Shared vault format (ADR-020)
+
+> Approved by the maintainer on 2026-12-26. Where this ADR differs, ADR-020 wins. toku adopts
+> this in kafkade-core's Phase 1 (keys and recovery) and Phase 3 (sync).
+>
+> - **Kept:** enrollment decisions are made in Rust and executed by Swift, which never decides
+>   whether to create a library (3); the key crosses the FFI only as an opaque handle (4); a
+>   missing key means "waiting for the key", never "new library".
+> - **Changed (1):** the recovery kit `TKS1` becomes the shared 30-character
+>   [recovery code](https://github.com/kafkade/kafkade-core/blob/main/docs/vault-format.md#the-code)
+>   with a typo check (D2 of the
+>   [vault format](https://github.com/kafkade/kafkade-core/blob/main/docs/vault-format.md#decisions)).
+>   A second device can also scan a
+>   [device QR code](https://github.com/kafkade/kafkade-core/blob/main/docs/vault-format.md#device-qr-code)
+>   from a device already set up (D10).
+> - **Changed (2):** the `kc1` check value is replaced. A key is used only after it opens the library's
+>   header, and the local key check follows the shared
+>   [Local library](https://github.com/kafkade/kafkade-core/blob/main/docs/vault-format.md#local-library)
+>   rules: a hint, never a reason to create, reset or replace a library.
+> - **Changed (5):** the Keychain item follows the shared
+>   [key item](https://github.com/kafkade/kafkade-core/blob/main/docs/vault-format.md#standard-the-key-item).
+>   It stays on the device by default; it goes into iCloud Keychain only if the person turns
+>   that on (D9).
 
 ## Context
 

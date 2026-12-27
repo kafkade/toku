@@ -21,9 +21,6 @@ Thumbs.db
 
 # Toku data directory (local development)
 *.db
-# refinery-made test fixtures (specs/003-licence-migration-runner T019)
-!crates/toku-db/tests/fixtures/*.db
-!crates/toku-sync/tests/fixtures/*.db
 *.db-journal
 *.db-wal
 covers/

@@ -1,5 +1,9 @@
 # Quickstart: validating the licence change and the runner adoption
 
+> **Revised 2026-12-26**: the carry-over of `refinery`-made databases described here was removed on the maintainer's
+> order, because no kafkade app has real-world data. Such a file is now refused unchanged; see
+> [the plan's revision](plan.md#2026-12-26-the-carry-over-removed).
+
 Run from the repository root. Each step lists what it proves; the plan's [verification table](plan.md#verification-mandatory)
 records the results.
 

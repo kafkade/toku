@@ -29,7 +29,7 @@ purposes. Requirement IDs below are stable; issues and tests reference them.
 
 | ID | Journey | Boundary |
 | --- | --- | --- |
-| J1 | A fresh install, and every normal relaunch, opens a local library with no prompts; on the Mac, an existing beta library is carried over through a guided one-time migration. Optionally encrypt the library and unlock with Face ID / Touch ID. | No account, Apple ID, email, server, or network required. |
+| J1 | A fresh install, and every normal relaunch, opens a local library with no prompts. The library is always encrypted (ADR-020); optionally lock it with Face ID / Touch ID. | No account, Apple ID, email, server, or network required. |
 | J2 | Import a Goodreads CSV with a preview, then commit. | Goodreads only; idempotent re-import. |
 | J3 | Add a book by scanning an ISBN (iPhone), typing an ISBN or searching a title (both), or entering it manually. | Open Library; manual entry works offline. |
 | J4 | Browse and search the library; filter by status, tag, or shelf; open a book with its cover. | Grid and list views. |
@@ -38,13 +38,13 @@ purposes. Requirement IDs below are stable; issues and tests reference them.
 | J7 | See reading statistics for this year and all time. | Existing stats engine. |
 | J8 | Back up to Files (encrypted), export open formats, and restore from a backup. | Offline; needs neither Apple ID nor network. |
 | J9 | Opt in to sync: edits on the iPhone appear on the Mac and back, including offline edits on both. | Same Apple ID, CloudKit private database, ciphertext only; one populated device seeds a fresh second device. |
-| J10 | Recover sync on a fresh device from iCloud Keychain or the recovery kit. | No server-side recovery. |
+| J10 | Recover sync on a fresh device with the recovery code or a QR code from a device already set up, or from iCloud Keychain if the user turned that on (ADR-020). | No server-side recovery. |
 
 ## Stages
 
 | Stage | Exit criteria |
 | --- | --- |
-| **M1 — local dogfood** | Signed build on both devices; Mac library migrated (R-14); import with preview (R-03); manual and ISBN add (R-04, R-05); browse with on-demand covers (R-06, R-07); log and finish reading (R-08); relaunch offline; offline backup and restore (R-12). |
+| **M1 — local dogfood** | Signed build on both devices; import with preview (R-03); manual and ISBN add (R-04, R-05); browse with on-demand covers (R-06, R-07); log and finish reading (R-08); relaunch offline; offline backup and restore (R-12). |
 | **M2 — sync** | One-way seed then bidirectional encrypted foreground sync proven on fixtures and on the owner's devices (R-11, R-13, N-01); recovery on a fresh device (R-15). |
 | **Gate** | The 14-day dogfood runs on the TestFlight distribution candidate (see "Release is ready when"). |
 
@@ -54,8 +54,8 @@ purposes. Requirement IDs below are stable; issues and tests reference them.
 
 | ID | Requirement | Acceptance criteria |
 | --- | --- | --- |
-| R-01 | Local library (J1) | Fresh install opens a working local library without iCloud, Keychain, or network; relaunch opens it without prompts when encryption is off. |
-| R-02 | Opt-in encryption at rest (J1) | Enabling encryption migrates the library to SQLCipher keyed by a random device-local key held in an access-controlled Keychain item; relaunch requires Face ID / Touch ID (passcode fallback); relock closes the database and clears keys; cancel or failure leaves data inaccessible; an interrupted migration leaves the original readable; disabling decrypts back. |
+| R-01 | Local library (J1) | Fresh install opens a working local library without iCloud, Keychain, or network; relaunch opens it without prompts unless the user turned on the Face ID / Touch ID lock. |
+| R-02 | Encryption at rest, always on (J1) | Amended 2026-12-26 by ADR-020. The library is always SQLCipher keyed by a random device-only key in a Keychain item, opened by kafkade-core's shared safe-opening rules; there is no setting to turn it off and no fallback to an unencrypted library; a missing key or a failed key check never creates, resets or replaces a library; an optional Face ID / Touch ID lock (passcode fallback) closes the database and clears keys on relock. |
 | R-03 | Goodreads import (J2) | Pick a CSV, preview counts and warnings, commit on both iPhone and Mac in signed sandboxed builds; re-importing the same file creates no duplicates and never overwrites user edits (including removed tags). |
 | R-04 | Add by ISBN (J3) | Scanning (iPhone) or typing an ISBN-10/13 shows an edition-specific preview (title, authors, page count, language, cover) before adding; exactly that edition is stored with identifiers and provenance; an already-owned ISBN opens the existing book. |
 | R-05 | Add by search and manually (J3) | Title/author search returns selectable editions; manual entry (title required; authors, pages, format, ISBN optional) works offline. |
@@ -65,10 +65,10 @@ purposes. Requirement IDs below are stable; issues and tests reference them.
 | R-09 | Edit metadata, tags, shelves (J6) | Edit title, subtitle, authors, page count, format, publication date, language, and description; add/remove tags and shelves; edits record user provenance and are never overwritten by import or lookup. |
 | R-10 | Statistics (J7) | Books and pages for the current year and all time, and books per month for the current year, match the `toku-core` statistics engine (the same numbers `toku stats` prints) for the same database. |
 | R-11 | CloudKit sync (J9) | Opt-in; changes appear on the other device during foreground sync once both are online; offline edits on both converge regardless of delivery order, duplication, or retry; every relationship the alpha writes (book fields, author links, ISBNs, tags, shelves and memberships, sessions, progress) syncs incrementally; concurrent same-field edits resolve by last writer wins with the losing value recorded for review; joining a second populated library is refused without data loss. |
-| R-12 | Offline backup, export, restore (J8) | Encrypted backup to Files with authenticated contents; restore is staged and verified before replacing the library; JSON and CSV export via the share sheet; restore defines what happens to sync enrollment. |
+| R-12 | Offline backup, export, restore (J8) | Encrypted backup to Files with authenticated contents; restore is staged and verified before replacing the library; the backup is the shared kafkade backup file (age with a passphrase, ADR-020); JSON and CSV export via the share sheet only as a separate choice, after a warning that anyone with the file can read it; restore defines what happens to sync enrollment. |
 | R-13 | Version safety | Ops carry a schema/envelope version; a device that receives ops it cannot apply pauses sync, keeps them pending, keeps local data intact, and tells the user to update. |
-| R-14 | Library continuity (J1) | **Mac:** the existing library in `~/Library/Application Support/dev.toku.app/` is carried into the sandboxed app's container through a guided one-time migration — either granting access to the old folder (open panel) or exporting from the last unsandboxed build and restoring (R-12). A direct copy requires the old app to be closed or a consistent SQLite snapshot (not a raw copy of a live DB/WAL). Cancelling migration is distinct from a fresh install and leaves the app able to retry; failure leaves the source untouched and never opens an empty library silently. **iPhone:** no signed beta exists, so a fresh install starts empty (verified, nothing to migrate). |
-| R-15 | Sync recovery (J10) | Enrollment distinguishes new remote library, existing remote with a verified key, existing remote awaiting the key or recovery kit, and unavailable or changed iCloud account; a fresh device recovers from iCloud Keychain or the recovery kit; a wrong kit is rejected; account sign-out pauses sync without deleting or re-uploading local data. |
+| R-14 | Library continuity (J1) | *Withdrawn 2026-12-26 (ADR-020): no real-world toku library exists, so nothing is carried over from earlier builds; a tester deletes the old build and starts fresh.* **Mac:** the existing library in `~/Library/Application Support/dev.toku.app/` is carried into the sandboxed app's container through a guided one-time migration — either granting access to the old folder (open panel) or exporting from the last unsandboxed build and restoring (R-12). A direct copy requires the old app to be closed or a consistent SQLite snapshot (not a raw copy of a live DB/WAL). Cancelling migration is distinct from a fresh install and leaves the app able to retry; failure leaves the source untouched and never opens an empty library silently. **iPhone:** no signed beta exists, so a fresh install starts empty (verified, nothing to migrate). |
+| R-15 | Sync recovery (J10) | Amended 2026-12-26 by ADR-020. Enrollment distinguishes new remote library, existing remote with a verified key, existing remote awaiting the key (recovery code or device QR code), and unavailable or changed iCloud account; the sync key stays out of iCloud Keychain unless the user turns that on; a fresh device recovers with the recovery code, a device QR code, or iCloud Keychain if turned on; a wrong code is rejected; account sign-out pauses sync without deleting or re-uploading local data. |
 
 ### Non-functional
 
@@ -82,7 +82,7 @@ purposes. Requirement IDs below are stable; issues and tests reference them.
 | N-06 | Responsiveness | Library lists render and actions complete in < 100 ms on a library of 5,000 books and 50,000 progress entries on the owner's devices. |
 | N-07 | Accessibility baseline | VoiceOver labels on all controls, Dynamic Type, no meaning by color alone. |
 | N-08 | FFI safety | No panics escape the FFI; one owner thread/actor opens, uses, and closes each database handle; network work never borrows the database handle; cancellation and in-flight work on lock or restore are defined and tested. |
-| N-09 | Distribution readiness | Privacy manifest and required-reason API declarations, export-compliance answers, and the CloudKit production schema are in place before the distribution candidate. |
+| N-09 | Distribution readiness | Privacy manifest and required-reason API declarations, export-compliance answers, the app icon from the toku brand (the new mark, [#355](https://github.com/kafkade/toku/issues/355)), and the CloudKit production schema are in place before the distribution candidate. |
 | N-10 | Data ownership promise | The app shows, in About (iPhone) and Settings (Mac), that the library stays on the user's devices with no toku account or servers, that sync is opt-in and end-to-end encrypted through the user's own iCloud, that data is never sold or shared, and that lookups send only an ISBN or search text to Open Library; every statement stays true of the shipped build (no analytics, no toku-operated servers). |
 
 Platform floor: iOS 26 / macOS 26. Distribution: development and TestFlight internal builds for
@@ -136,7 +136,7 @@ building as an unreleased **developer tool** (OD-1) but stays out of the alpha p
   - SQLCipher cross-compiling for iOS (vendored OpenSSL) may need a different crypto backend.
   - CloudKit is eventually consistent with quotas (ops are idempotent by id).
   - Open Library rate limits and gaps for non-English editions (#242).
-  - iCloud Keychain puts Apple ID security in the sync trust chain.
+  - iCloud Keychain puts Apple ID security in the sync trust chain, only if the user turns on keeping the sync key there (ADR-020).
   - Required status checks live in `kafkade/github-infra` (`repos/toku/main.tf`); keep them equal
     to the `Validate` aggregate (stale `Rust (...)` contexts removed in #263).
 

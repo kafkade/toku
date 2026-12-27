@@ -1,13 +1,36 @@
 # ADR-012: Canonical Lossless Backup & Restore Format
 
-**Status**: Proposed
+**Status**: Proposed; partly superseded by ADR-020
 **Date**: 2026-07-27
 **Issue**: #195 (this ADR) · gates #200 (seq-5 implementation) · epic #207
 **Supersedes**: the ad-hoc `toku export backup` format (`LibraryExport`)
+**Partly superseded by**: [ADR-020](020-shared-vault-format.md) (2026-12-26): the backup file
+follows the shared kafkade vault format
 
 > **Numbering note.** ADR-012 is the reserved slot for the canonical lossless backup & restore
 > format (#195, seq 4 of epic #207). ADR-013 (local identity & key bootstrap, #198) was written
 > and merged first under its own tracking issue; the two are independent.
+
+## Amendment — 2026-12-26: Shared backup file (ADR-020)
+
+> Approved by the maintainer on 2026-12-26. Where this ADR differs, ADR-020 wins.
+>
+> - **Kept:** one canonical, lossless domain schema for the whole library (D1), shared with the
+>   sync snapshot (D2); covers left out of backups.
+> - **Changed:** a normal backup is always encrypted. It is an age file with a passphrase
+>   (scrypt, 256 MiB) around a restricted tar archive
+>   ([backup file](https://github.com/kafkade/kafkade-core/blob/main/docs/vault-format.md#backup-file),
+>   D4 and D6 of the [vault format](https://github.com/kafkade/kafkade-core/blob/main/docs/vault-format.md#decisions)).
+>   This replaces D4 ("unencrypted unless a key is set"), the ZIP container and its manifest in
+>   D1, and D5's `format_version` for the outer file. The files inside come from the schema
+>   above. Restoring follows the shared
+>   [restoring](https://github.com/kafkade/kafkade-core/blob/main/docs/vault-format.md#restoring)
+>   rules, in the app and the CLI alike. D3's merge-style `toku import backup` is dropped: a restore
+>   always replaces the library through the shared staged restore.
+> - An unencrypted copy (JSON, CSV, Markdown, BibTeX) stays possible only as a separate, explicit
+>   choice, after a warning. It is never automatic or the default, and never holds keys or codes
+>   ([Encryption is always on](https://github.com/kafkade/kafkade-core/blob/main/docs/design.md#encryption-is-always-on)).
+> - toku adopts this in kafkade-core's Phase 2 (backups).
 
 ## Context
 
@@ -143,6 +166,12 @@ they cannot silently drift the way `LibraryExport` and `SnapshotLibrary` have.
 
 ### D3 — Restore / `import backup` semantics: idempotent, merge-by-default, precedence-respecting
 
+> **Replaced (ADR-020, 2026-12-26).** There is no separate merge-style restore. The app and the CLI
+> both restore the shared backup file by the shared
+> [restoring](https://github.com/kafkade/kafkade-core/blob/main/docs/vault-format.md#restoring) rules: into a
+> new library beside the current one, checked, then switched in one step, with no link to sync. The merge
+> rules below, and `--replace` as an option, no longer apply to backups.
+
 `toku import backup <file>` restores into the local database with these rules:
 
 - **Idempotent dedup.** Match an incoming entity to an existing row by **stable `id` (UUID)
@@ -172,6 +201,9 @@ they cannot silently drift the way `LibraryExport` and `SnapshotLibrary` have.
   fresh-DB restore path so that export → import → structural-equality holds exactly.
 
 ### D4 — Optional encryption is a wrapper, not a separate schema
+
+> **Amended (ADR-020):** a normal backup is always encrypted, as an age file with a passphrase.
+> See the 2026-12-26 amendment above.
 
 An encrypted backup is the **same artifact, sealed** — never a second format:
 

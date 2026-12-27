@@ -15,6 +15,10 @@ needs the maintainer's separate authorization (`AGENTS.md`, Spec-Driven Workflow
 plan's Verification table names a test for each requirement. The workspace first compiles on the runner without the
 carry-over (T022 to T027); then each new test is written and seen to fail for the expected reason before its fix. User Story 1 changes no code path, so its checks are commands, not new tests.
 
+> **Revised 2026-12-26**: the carry-over of `refinery`-made databases described here was removed on the maintainer's
+> order, because no kafkade app has real-world data. Such a file is now refused unchanged; see
+> [the plan's revision](plan.md#2026-12-26-the-carry-over-removed).
+
 **Organization**: Two user stories, each its own pull request. User Story 1 merges first; User Story 2 starts only when
 kafkade-core v0.1.0 exists.
 

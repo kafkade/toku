@@ -375,6 +375,30 @@ blocker for these pull requests ([research R12](research.md#r12-legal-notices-in
 3. **Carry-over refusals are `DbError::LegacyHistory`**, not `DbError::Migration`, which holds the
    runner's own `StoreError` (data model, Errors).
 
+### 2026-12-26: the carry-over removed
+
+Ordered by the maintainer on 2026-12-26 ("remove the refinery carry-over in fond and toku"): no kafkade app has any
+real-world data, so nothing made by an earlier build needs carrying over. This reverses kafkade-core D3 for toku, and
+FR-014, FR-015's history reading and FR-018's carry-over tests no longer apply.
+
+1. **Code removed**: `crates/toku-db/src/legacy.rs`, the library's carry-over in `database.rs`, the relay's in
+   `crates/toku-sync/src/db.rs`, and `DbError::LegacyHistory`. Opening reads the runner's `progress` (refusing before
+   anything is locked or written), then runs `migrate`, then turns on WAL. An unmarked, non-empty file, such as one an
+   earlier build made with `refinery`, is refused by the runner as `StoreError::UnmarkedNotEmpty`, unchanged.
+2. **The library check** reads only the runner's marks: a `refinery`-made library is reported as not a toku library,
+   with no step ([contract](contracts/library-inspection.md)).
+3. **Encrypting and decrypting** compare only the two header fields; `MigrationMarks` loses `legacy_step`.
+4. **Tests and fixtures**: the carry-over, race, rollback, gapped-history, past-the-last-step, two-opener, encrypted
+   carry-over, legacy encrypt and decrypt, and FFI history-reading tests are gone, with the `refinery`-made fixtures
+   in `crates/toku-db/tests/fixtures/` and `crates/toku-sync/tests/fixtures/` and their `.gitignore` and
+   `.gitattributes` exceptions. New tests build a `refinery`-style file in place and show it is refused unchanged
+   (`a_library_made_by_refinery_is_refused_unchanged`, `a_database_made_by_refinery_is_refused_unchanged`) and not
+   a toku library (`a_library_made_by_refinery_is_not_a_toku_library`). The fingerprint tests (D2), the other
+   refusal tests and the older-step tests stay.
+
+research.md (R6, R7, R10), data-model.md, quickstart.md and tasks.md describe the carry-over as built at the time and
+are left as history, with a pointer here.
+
 ## Approval
 
 | Date | Gate | Decision |

@@ -2,11 +2,10 @@ use std::path::{Path, PathBuf};
 
 use std::time::Duration;
 
-use kafkade_store::{Migration, MigrationSet, StoreError};
+use kafkade_store::{Migration, MigrationSet};
 use rusqlite::Connection;
 
 use crate::DbError;
-use crate::legacy::{HISTORY_TABLE, LegacyHistory, legacy_history};
 
 #[cfg(feature = "sqlcipher")]
 use toku_core::SyncKey;
@@ -164,12 +163,8 @@ fn migrate(conn: &mut Connection, wal: bool) -> Result<(), DbError> {
 }
 
 fn migrate_and_set_wal(conn: &mut Connection, wal: bool) -> Result<(), DbError> {
-    match LIBRARY_MIGRATIONS.progress(conn) {
-        Err(StoreError::UnmarkedNotEmpty) => carry_over(conn)?,
-        other => {
-            other?;
-        }
-    }
+    // Read first, so a file the runner refuses is refused before anything is locked or written.
+    LIBRARY_MIGRATIONS.progress(conn)?;
     LIBRARY_MIGRATIONS.migrate(conn)?;
     if wal {
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -177,93 +172,9 @@ fn migrate_and_set_wal(conn: &mut Connection, wal: bool) -> Result<(), DbError> 
     Ok(())
 }
 
-/// The tables a library has from its first step (see `legacy_history`).
-pub(crate) const LIBRARY_TABLES: &[&str] = &["books"];
-
-/// How long an open waits for another opener's lock while it checks, carries over and migrates
-/// the library (the runner's own default).
+/// How long an open waits for another opener's lock while it checks and migrates the library
+/// (the runner's own default).
 const OPEN_LOCK_WAIT: Duration = Duration::from_secs(5);
-
-/// Temporary (kafkade-core D3): remove once no library from before the runner can exist.
-///
-/// Carries over a library an earlier build made with `refinery`: records the step its history
-/// reached and drops the history, in one transaction, so the runner takes over from there. Any
-/// other unmarked file is refused before anything is written or locked.
-fn carry_over(conn: &mut Connection) -> Result<(), DbError> {
-    // One read snapshot, so another opener's carry-over can't land between the check's reads.
-    let snapshot = conn.unchecked_transaction()?;
-    let found = legacy_history(&snapshot, LIBRARY_STEPS, LIBRARY_TABLES)?;
-    snapshot.finish()?;
-    match found {
-        Some(LegacyHistory::InRange(_)) => {}
-        Some(LegacyHistory::Ahead(step)) => {
-            return Err(DbError::LegacyHistory {
-                set: LIBRARY_SET,
-                found: Some(step),
-            });
-        }
-        None => {
-            // Another opener may have carried it over since `progress` was read.
-            if LIBRARY_MIGRATIONS.progress(conn).is_ok() {
-                return Ok(());
-            }
-            return Err(DbError::LegacyHistory {
-                set: LIBRARY_SET,
-                found: None,
-            });
-        }
-    }
-    carry_over_in_transaction(conn)
-}
-
-/// The carry-over's transaction: takes the write lock, reads the state again, adopts and drops
-/// the history, and commits; rolls back on any error.
-fn carry_over_in_transaction(conn: &mut Connection) -> Result<(), DbError> {
-    conn.execute_batch("BEGIN IMMEDIATE")?;
-    let result = adopt_legacy_library(conn);
-    match result {
-        Ok(()) => conn.execute_batch("COMMIT")?,
-        Err(_) => {
-            // The transaction may already be gone if SQLite rolled it back itself.
-            if !conn.is_autocommit() {
-                conn.execute_batch("ROLLBACK")?;
-            }
-        }
-    }
-    result
-}
-
-fn adopt_legacy_library(conn: &mut Connection) -> Result<(), DbError> {
-    // Read again under the write lock: another opener may have carried it over first.
-    match LIBRARY_MIGRATIONS.progress(conn) {
-        Err(StoreError::UnmarkedNotEmpty) => {}
-        other => {
-            other?;
-            return Ok(());
-        }
-    }
-    let step = match legacy_history(conn, LIBRARY_STEPS, LIBRARY_TABLES)? {
-        Some(LegacyHistory::InRange(step)) => step,
-        found => {
-            return Err(DbError::LegacyHistory {
-                set: LIBRARY_SET,
-                found: match found {
-                    Some(LegacyHistory::Ahead(step)) => Some(step),
-                    _ => None,
-                },
-            });
-        }
-    };
-    LIBRARY_MIGRATIONS.adopt(conn, step)?;
-    conn.execute_batch(&format!("DROP TABLE {HISTORY_TABLE}"))?;
-    #[cfg(test)]
-    if tests::FAIL_AFTER_DROP.with(std::cell::Cell::get) {
-        return Err(DbError::InvalidOperation(
-            "test fault after the drop".to_string(),
-        ));
-    }
-    Ok(())
-}
 
 /// Wraps a SQLite connection with schema migrations and configuration.
 pub struct Database {
@@ -599,66 +510,5 @@ mod tests {
                 Ok(_) => panic!("expected plaintext-with-key to fail"),
             }
         }
-    }
-
-    thread_local! {
-        /// Makes the carry-over fail after dropping the history, before committing.
-        pub(super) static FAIL_AFTER_DROP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    }
-
-    fn legacy_copy() -> (tempfile::TempDir, PathBuf) {
-        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/refinery-v10.db");
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("library.db");
-        std::fs::copy(src, &path).unwrap();
-        (dir, path)
-    }
-
-    fn history_rows(conn: &Connection) -> i64 {
-        conn.query_row("SELECT COUNT(*) FROM refinery_schema_history", [], |r| {
-            r.get(0)
-        })
-        .unwrap()
-    }
-
-    /// An opener that read the library as unmarked, then lost the race to another opener,
-    /// finds it marked once it holds the lock, and goes on without carrying it over again.
-    #[test]
-    fn a_carry_over_that_loses_the_race_succeeds() {
-        let (_dir, path) = legacy_copy();
-        let mut late = Connection::open(&path).unwrap();
-        assert!(matches!(
-            LIBRARY_MIGRATIONS.progress(&late),
-            Err(StoreError::UnmarkedNotEmpty)
-        ));
-
-        drop(Database::open_existing(&path).unwrap());
-
-        carry_over_in_transaction(&mut late).unwrap();
-        carry_over(&mut late).unwrap();
-        assert!(matches!(
-            LIBRARY_MIGRATIONS.progress(&late),
-            Ok(kafkade_store::Progress::At { step: 27, .. })
-        ));
-    }
-
-    /// A failure after the history is dropped rolls back the drop and the marks together.
-    #[test]
-    fn a_failed_carry_over_leaves_the_library_as_it_was() {
-        let (_dir, path) = legacy_copy();
-        FAIL_AFTER_DROP.with(|f| f.set(true));
-        let result = Database::open_existing(&path);
-        FAIL_AFTER_DROP.with(|f| f.set(false));
-        assert!(result.is_err());
-
-        let conn = Connection::open(&path).unwrap();
-        let header: (i32, i32) = (
-            conn.query_row("PRAGMA user_version", [], |r| r.get(0))
-                .unwrap(),
-            conn.query_row("PRAGMA application_id", [], |r| r.get(0))
-                .unwrap(),
-        );
-        assert_eq!(header, (0, 0));
-        assert_eq!(history_rows(&conn), 10);
     }
 }

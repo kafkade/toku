@@ -6,6 +6,14 @@
 
 **Status**: Implemented
 
+**Revised 2026-12-26**: the carry-over of `refinery`-made databases (kafkade-core D3, FR-014, FR-015's reading of
+`refinery`'s history, FR-018's carry-over tests, User Story 2's scenarios 2 and 3, and the carry-over edge cases) was
+removed on the maintainer's order, because no kafkade app has any real-world data and nothing needs carrying over. A
+library or sync-server database an earlier build made with `refinery` is now unmarked and not empty, so the runner
+refuses it, unchanged, like any other file that isn't the set's; the library check reports it as not a toku library.
+The text below is left as accepted; [the plan's revision](plan.md#2026-12-26-the-carry-over-removed) records the
+change.
+
 **Input**: User description: "Move toku to the common licence, then adopt kafkade-core's migration runner. This is
 toku's short spec required by kafkade-core spec 003, decision D4. Scope, in this order: 1. Licence (kafkade-core
 FR-022): MIT to AGPL-3.0-only plus the names policy, following 'Changing an app', merged as its own pull request before
@@ -290,3 +298,4 @@ The licence check still refuses them until they're allowed.
 | Date | Gate | Decision |
 | --- | --- | --- |
 | 2026-12-26 | Spec | Accepted by the maintainer, with D1 and D2 as recommended. Planning and implementation aren't authorized by this |
+| 2026-12-26 | Spec revision | The carry-over of `refinery`-made databases removed, ordered by the maintainer ("remove the refinery carry-over in fond and toku"): no kafkade app has real-world data |

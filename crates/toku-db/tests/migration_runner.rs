@@ -1,12 +1,11 @@
 //! The library's migration set on kafkade-core's runner (specs/003-licence-migration-runner):
-//! released steps keep their fingerprints, a library made by an earlier build (`refinery`) is
-//! carried over once, and anything that isn't this set's file is refused without being written.
+//! released steps keep their fingerprints, and anything that isn't this set's file, such as a
+//! library an earlier build made with `refinery`, is refused without being written.
 
 use std::path::{Path, PathBuf};
 
-use kafkade_store::{Migration, MigrationSet, Progress};
+use kafkade_store::{Migration, MigrationSet};
 use rusqlite::Connection;
-use tempfile::TempDir;
 use toku_db::{Database, LIBRARY_MIGRATIONS};
 
 /// The fingerprint of every released step. A released step never changes: add a new step
@@ -42,24 +41,6 @@ const LIBRARY_FINGERPRINTS: &[(u32, u64)] = &[
 ];
 
 const RELAY_V1: &str = include_str!("../../toku-sync/migrations/V1__initial_schema.sql");
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
-
-fn relay_fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../toku-sync/tests/fixtures/refinery-v10.db")
-}
-
-/// A private copy of a fixture.
-fn copy_of(src: &Path) -> (TempDir, PathBuf) {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("library.db");
-    std::fs::copy(src, &path).unwrap();
-    (dir, path)
-}
 
 /// Writes `refinery_schema_history` as refinery 0.10 did.
 fn write_history(conn: &Connection, rows: &[(u32, &str)]) {
@@ -110,26 +91,36 @@ fn assert_refused_unchanged(path: &Path) -> String {
     err
 }
 
-fn count(conn: &Connection, table: &str) -> i64 {
-    conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
-        .unwrap()
-}
-
-fn has_history(conn: &Connection) -> bool {
-    conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'refinery_schema_history')",
-        [],
-        |r| r.get(0),
+/// A library as an earlier build left it: steps 1 to 10 and `refinery`'s history, unmarked.
+fn refinery_library(dir: &Path) -> PathBuf {
+    let path = dir.join("library.db");
+    let mut conn = Connection::open(&path).unwrap();
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    LIBRARY_MIGRATIONS.migrate_to(&mut conn, 10).unwrap();
+    conn.execute_batch(
+        "PRAGMA user_version = 0;
+         PRAGMA application_id = 0;
+         INSERT INTO books (id, title, status, created_at, updated_at)
+             VALUES ('b1', 'A Made-Up Novel', 'read', '2025-01-01', '2025-01-01');",
     )
-    .unwrap()
+    .unwrap();
+    let rows: Vec<(u32, &str)> = (1..).zip(STEP_NAMES).collect();
+    write_history(&conn, &rows);
+    path
 }
 
-fn assert_current(conn: &Connection) {
-    assert_eq!(
-        LIBRARY_MIGRATIONS.progress(conn).unwrap(),
-        Progress::At { step: 27, last: 27 }
-    );
-}
+const STEP_NAMES: [&str; 10] = [
+    "initial_schema",
+    "import_support",
+    "reading_sessions",
+    "shelves_tags",
+    "fts5_authors",
+    "reading_progress",
+    "calibre_import",
+    "migrate_shelves_to_tags",
+    "tag_types",
+    "works",
+];
 
 #[test]
 fn released_steps_keep_their_fingerprints() {
@@ -145,63 +136,19 @@ fn released_steps_keep_their_fingerprints() {
     );
 }
 
+/// The carry-over was removed on 2026-12-26 (spec 003's revision): a library an earlier build
+/// made with `refinery` is unmarked and not empty, so the runner refuses it like any other.
 #[test]
-fn a_library_made_by_refinery_is_carried_over_once() {
-    for name in ["refinery-v27.db", "refinery-v10.db"] {
-        let (_dir, path) = copy_of(&fixture(name));
-        {
-            let db = Database::open_existing(&path).unwrap();
-            assert_current(&db.conn);
-            assert!(!has_history(&db.conn), "{name}: history kept");
-            assert_eq!(count(&db.conn, "books"), 2, "{name}");
-            assert_eq!(count(&db.conn, "book_authors"), 1, "{name}");
-        }
-        // A second open finds it current and changes nothing it holds.
-        let db = Database::open_existing(&path).unwrap();
-        assert_current(&db.conn);
-        assert!(!has_history(&db.conn));
-        assert_eq!(count(&db.conn, "books"), 2, "{name}");
-    }
-}
-
-#[test]
-fn a_history_past_the_last_step_is_refused_unchanged() {
-    let (_dir, path) = copy_of(&fixture("refinery-v27.db"));
-    {
-        let conn = Connection::open(&path).unwrap();
-        conn.execute(
-            "INSERT INTO refinery_schema_history VALUES (28, 'from_a_newer_build', '', '0')",
-            [],
-        )
-        .unwrap();
-    }
+fn a_library_made_by_refinery_is_refused_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = refinery_library(dir.path());
     let message = assert_refused_unchanged(&path);
-    assert!(message.contains("toku-library"), "{message}");
-    assert!(message.contains("28"), "{message}");
     assert!(!message.contains("Made-Up"), "{message}");
 }
 
 #[test]
-fn an_empty_or_gapped_history_is_refused_unchanged() {
-    for delete in [
-        "DELETE FROM refinery_schema_history",
-        "DELETE FROM refinery_schema_history WHERE version = 5",
-    ] {
-        let (_dir, path) = copy_of(&fixture("refinery-v10.db"));
-        {
-            let conn = Connection::open(&path).unwrap();
-            conn.execute(delete, []).unwrap();
-        }
-        assert_refused_unchanged(&path);
-    }
-}
-
-#[test]
 fn the_relays_files_are_refused_unchanged() {
-    let (_dir, path) = copy_of(&relay_fixture());
-    assert_refused_unchanged(&path);
-
-    // At step 1 both sets' step is called `initial_schema`; the relay's file has no `books`.
+    // A relay database an earlier build made, at step 1.
     let dir = tempfile::tempdir().unwrap();
     let path = relay_at_step_one(dir.path());
     assert_refused_unchanged(&path);
@@ -234,118 +181,4 @@ fn an_unmarked_file_without_a_history_is_refused_unchanged() {
             .unwrap();
     }
     assert_refused_unchanged(&path);
-}
-
-#[test]
-fn an_empty_history_left_on_a_current_library_is_ignored() {
-    // An earlier build opening a carried-over library leaves an empty history behind.
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("library.db");
-    drop(Database::open(&path).unwrap());
-    {
-        let conn = Connection::open(&path).unwrap();
-        write_history(&conn, &[]);
-    }
-    let db = Database::open_existing(&path).unwrap();
-    assert_current(&db.conn);
-}
-
-/// Several openers carrying over the same library at once all succeed, and it ends carried
-/// over once.
-#[test]
-fn concurrent_openers_all_succeed() {
-    for round in 0..40 {
-        let (_dir, path) = copy_of(&fixture("refinery-v10.db"));
-        let start = std::sync::Arc::new(std::sync::Barrier::new(4));
-        let openers: Vec<_> = (0..4)
-            .map(|_| {
-                let path = path.clone();
-                let start = start.clone();
-                std::thread::spawn(move || {
-                    start.wait();
-                    Database::open_existing(&path).map(drop)
-                })
-            })
-            .collect();
-        for opener in openers {
-            if let Err(e) = opener.join().unwrap() {
-                panic!("round {round}: an opener failed: {e}");
-            }
-        }
-        let db = Database::open_existing(&path).unwrap();
-        assert_current(&db.conn);
-        assert!(!has_history(&db.conn));
-        assert_eq!(count(&db.conn, "books"), 2);
-    }
-}
-
-#[cfg(feature = "sqlcipher")]
-mod encrypted {
-    use super::*;
-    use toku_core::SyncKey;
-
-    fn test_key() -> SyncKey {
-        SyncKey::derive("legacy-pass", &[7; 16]).unwrap()
-    }
-
-    fn key_literal(key: &SyncKey) -> String {
-        let hex: String = key
-            .as_exported_bytes()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        format!("PRAGMA key = \"x'{hex}'\";")
-    }
-
-    /// An encrypted library as an earlier build left it: steps 1 to 10 and `refinery`'s
-    /// history, unmarked.
-    fn encrypted_legacy(dir: &Path, key: &SyncKey) -> PathBuf {
-        let path = dir.join("library.db");
-        let mut conn = Connection::open(&path).unwrap();
-        conn.execute_batch(&key_literal(key)).unwrap();
-        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
-        LIBRARY_MIGRATIONS.migrate_to(&mut conn, 10).unwrap();
-        conn.execute_batch(
-            "PRAGMA user_version = 0;
-             PRAGMA application_id = 0;
-             INSERT INTO books (id, title, status, created_at, updated_at)
-                 VALUES ('b1', 'A Made-Up Novel', 'read', '2025-01-01', '2025-01-01');",
-        )
-        .unwrap();
-        let rows: Vec<(u32, &str)> = (1..).zip(STEP_NAMES).collect();
-        write_history(&conn, &rows);
-        path
-    }
-
-    const STEP_NAMES: [&str; 10] = [
-        "initial_schema",
-        "import_support",
-        "reading_sessions",
-        "shelves_tags",
-        "fts5_authors",
-        "reading_progress",
-        "calibre_import",
-        "migrate_shelves_to_tags",
-        "tag_types",
-        "works",
-    ];
-
-    #[test]
-    fn an_encrypted_library_made_by_refinery_is_carried_over() {
-        let dir = tempfile::tempdir().unwrap();
-        let key = test_key();
-        let path = encrypted_legacy(dir.path(), &key);
-
-        let before = std::fs::read(&path).unwrap();
-        assert!(
-            Database::open_existing(&path).is_err(),
-            "opened without the key"
-        );
-        assert_eq!(std::fs::read(&path).unwrap(), before);
-
-        let db = Database::open_encrypted(&path, &key).unwrap();
-        assert_current(&db.conn);
-        assert!(!has_history(&db.conn));
-        assert_eq!(count(&db.conn, "books"), 1);
-    }
 }

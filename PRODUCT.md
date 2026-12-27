@@ -68,7 +68,8 @@ See `README.md`, `ROADMAP.md`, and `docs/release-alpha.md` (current scope). iPho
    servers), sync is opt-in and end-to-end encrypted so only your devices can read it, and it
    is never sold or shared. The only things that leave a device without sync are an ISBN or
    search text sent to Open Library for a lookup or cover. Claims about security must match
-   what ships (see `docs/release-alpha.md` N-10; at-rest encryption is opt-in, #276).
+   what ships (see `docs/release-alpha.md` N-10). Encryption at rest becomes always on when toku
+   adopts kafkade-core's shared storage (ADR-020, #276).
 2. No social features; reading is private.
 3. Import everything; years of history should move in seconds.
 4. Track without judgment, including the unread pile.

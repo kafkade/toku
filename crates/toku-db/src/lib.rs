@@ -8,7 +8,6 @@ mod edit_book;
 mod enrollment;
 mod error;
 pub mod fixtures;
-mod legacy;
 mod library_check;
 mod library_io;
 mod library_query;

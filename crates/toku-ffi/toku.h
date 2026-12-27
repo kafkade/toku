@@ -76,7 +76,25 @@ typedef enum TokuStatus {
    * being edited); nothing was written. The message is user-facing.
    */
   TOKU_STATUS_ERROR_CONFLICT = 14,
+  /**
+   * The binding proof for kafkade-core spec 002 only, never merged: a typed failure, which
+   * `toku_proof_last_failure` reports.
+   */
+  TOKU_STATUS_ERROR_PROOF_FAILURE = 15,
 } TokuStatus;
+
+/**
+ * The kind of a typed failure. `None` means "no failure" where one is optional.
+ */
+typedef enum TokuProofKind {
+  TOKU_PROOF_KIND_NONE = 0,
+  TOKU_PROOF_KIND_NOT_FOUND = 1,
+  TOKU_PROOF_KIND_CONFLICT = 2,
+  TOKU_PROOF_KIND_REFUSED_TOO_LARGE = 3,
+  TOKU_PROOF_KIND_REFUSED_WRONG_KIND = 4,
+  TOKU_PROOF_KIND_REFUSED_NOT_ALLOWED = 5,
+  TOKU_PROOF_KIND_UNAVAILABLE = 6,
+} TokuProofKind;
 
 /**
  * A backup key derived from a passphrase. Create with `toku_backup_key_new` or
@@ -108,6 +126,37 @@ typedef struct TokuOperation TokuOperation;
  * `toku_sync_key_free`. Any thread may use it.
  */
 typedef struct TokuSyncKey TokuSyncKey;
+
+/**
+ * A record going in: caller-owned bytes, copied by Rust. A null pointer with length 0 is
+ * empty.
+ */
+typedef struct TokuProofRecordIn {
+  const uint8_t *id;
+  uintptr_t id_len;
+  const uint8_t *payload;
+  uintptr_t payload_len;
+  const uint8_t *token;
+  uintptr_t token_len;
+  bool has_token;
+} TokuProofRecordIn;
+
+/**
+ * A record coming out, into caller buffers. The `_len` fields are always set to the sizes
+ * needed; the bytes are written only if every buffer is large enough.
+ */
+typedef struct TokuProofRecordOut {
+  uint8_t *id;
+  uintptr_t id_capacity;
+  uintptr_t id_len;
+  uint8_t *payload;
+  uintptr_t payload_capacity;
+  uintptr_t payload_len;
+  uint8_t *token;
+  uintptr_t token_capacity;
+  uintptr_t token_len;
+  bool has_token;
+} TokuProofRecordOut;
 
 /**
  * Retrieve the last error message for the current thread. Returns null if no error
@@ -1039,6 +1088,70 @@ enum TokuStatus toku_recovery_kit_render(const struct TokuSyncKey *key,
 enum TokuStatus toku_recovery_kit_decode(const char *code,
                                          struct TokuSyncKey **out_key,
                                          char **out_json);
+
+/**
+ * Returns the record unchanged, into `output`.
+ *
+ * # Safety
+ * `input` and `output` must be valid records whose pointers point to the stated lengths and
+ * capacities.
+ */
+enum TokuStatus toku_proof_echo_record(const struct TokuProofRecordIn *input,
+                                       struct TokuProofRecordOut *output);
+
+/**
+ * Takes a failure and returns it as a typed failure, so failures cross both ways.
+ *
+ * # Safety
+ * `detail` must point to `detail_len` readable bytes, or be null with length 0.
+ */
+enum TokuStatus toku_proof_echo_failure(enum TokuProofKind kind,
+                                        const uint8_t *detail,
+                                        uintptr_t detail_len);
+
+/**
+ * Returns a new change token in `out`, or the failure the caller asks for. `fail_kind`
+ * `None` means succeed. `out_len` is always set to the size needed.
+ *
+ * # Safety
+ * `input` must be a valid record; `fail_detail` must follow the input rules; `out` must
+ * point to `out_capacity` writable bytes; `out_len` must be valid.
+ */
+enum TokuStatus toku_proof_save(const struct TokuProofRecordIn *input,
+                                enum TokuProofKind fail_kind,
+                                const uint8_t *fail_detail,
+                                uintptr_t fail_detail_len,
+                                uint8_t *out,
+                                uintptr_t out_capacity,
+                                uintptr_t *out_len);
+
+/**
+ * Writes the payload's length to `out`, to time a crossing in one direction.
+ *
+ * # Safety
+ * `payload` must point to `len` readable bytes, or be null with length 0; `out` must be
+ * valid.
+ */
+enum TokuStatus toku_proof_size(const uint8_t *payload, uintptr_t len, uint64_t *out);
+
+/**
+ * Panics on purpose, to show a panic arrives as `TOKU_STATUS_ERROR_PANIC`.
+ */
+enum TokuStatus toku_proof_panic(void);
+
+/**
+ * Reports the last typed failure on this thread: its kind in `out_kind`, and its detail in
+ * `out_detail`. `out_detail_len` is always set to the size needed; the detail is written only
+ * if it fits. With no failure, the kind is `None`.
+ *
+ * # Safety
+ * `out_kind` and `out_detail_len` must be valid; `out_detail` must point to
+ * `out_detail_capacity` writable bytes, or be null with capacity 0.
+ */
+enum TokuStatus toku_proof_last_failure(enum TokuProofKind *out_kind,
+                                        uint8_t *out_detail,
+                                        uintptr_t out_detail_capacity,
+                                        uintptr_t *out_detail_len);
 
 /**
  * Look up an ISBN (10 or 13, hyphens allowed) in Open Library and write the edition preview as

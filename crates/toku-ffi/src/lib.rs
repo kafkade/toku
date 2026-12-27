@@ -108,6 +108,9 @@ pub enum TokuStatus {
     /// The data changed since the caller last read it (for example a sync pull while a book was
     /// being edited); nothing was written. The message is user-facing.
     ErrorConflict = 14,
+    /// The binding proof for kafkade-core spec 002 only, never merged: a typed failure, which
+    /// `toku_proof_last_failure` reports.
+    ErrorProofFailure = 15,
 }
 
 // ── Opaque handle ───────────────────────────────────────────────────────
@@ -188,6 +191,8 @@ pub mod backup;
 pub mod covers;
 pub mod edit;
 pub mod enrollment;
+// The binding proof for kafkade-core spec 002. Never merged.
+pub mod kafkade_proof;
 pub mod metadata;
 #[cfg(test)]
 mod no_secret_leaks;

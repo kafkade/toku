@@ -3,18 +3,21 @@ schema_version: "1.0"
 preset:
   id: "kafkade"
   name: "Kafkade"
-  version: "1.1.0"
+  version: "1.4.0"
   description: >-
     Kafkade conventions for Spec Kit: AGENTS.md stays the single source of
     principles, specs trace to release requirement IDs, every spec and plan
-    covers data, security, and recovery, and the maintainer approves each
-    phase.
+    covers data, security, and recovery, the maintainer approves each
+    phase, and each feature gets its own branch. Agents stage, stash, pull,
+    and push, and propose every commit for the maintainer to make.
   author: "kafkade"
   repository: "https://github.com/kafkade/agentkit"
   license: "MIT"
 
 requires:
   speckit_version: ">=1.5.0"
+  extensions:
+    - id: "git"
 
 provides:
   templates:
@@ -27,19 +30,40 @@ provides:
       name: "spec-template"
       file: "templates/spec-addendum.md"
       description: "Traceability, current behavior, data/security/recovery, decisions, approval"
-      strategy: "append"
+      strategy: "wrap"
     - type: "template"
       name: "plan-template"
       file: "templates/plan-addendum.md"
       description: "ADRs, data and recovery design, verification matrix, approval"
-      strategy: "append"
+      strategy: "wrap"
     - type: "template"
       name: "tasks-template"
       file: "templates/tasks-addendum.md"
       description: "Evidence rule for ticking tasks and the closing verification tasks"
-      strategy: "append"
+      strategy: "wrap"
+    - type: "command"
+      name: "speckit.specify"
+      file: "commands/specify-branch.md"
+      description: "Base the feature branch on the default branch and name the spec directory after it"
+      strategy: "prepend"
+    - type: "command"
+      name: "speckit.git.commit"
+      file: "commands/git-commit.md"
+      description: "Stage the work and propose a commit message and command; never commit"
+      strategy: "replace"
+    - type: "command"
+      name: "speckit.git.initialize"
+      file: "commands/git-initialize.md"
+      description: "Check for a Git repository without running git init or committing"
+      strategy: "replace"
+    - type: "command"
+      name: "speckit.kafkade.switch"
+      file: "commands/switch.md"
+      description: "Switch to another feature's branch and make it the active feature"
+      strategy: "replace"
 
 tags:
   - "kafkade"
   - "governance"
   - "traceability"
+  - "git"

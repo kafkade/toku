@@ -34,9 +34,12 @@ credentials, or maintainer access as blocked rather than passed.
 
 ### V. Git and tracker boundaries
 
-Follow the Git policy in `AGENTS.md`. Unless it says otherwise, agents leave
-every change uncommitted for maintainer review and don't create or change
-branches, commits, pull requests, issues, or milestones without explicit
+Follow the Git policy in `AGENTS.md`. Unless it says otherwise, agents never
+create a commit: they stage their work and propose a commit message and
+`git commit` command, and the maintainer decides whether to run it. Agents
+may create and switch branches, stash, pull with `--ff-only`, and push
+feature branches, but never rewrite history, force, discard uncommitted work,
+or create pull requests, issues, or milestones without explicit
 authorization.
 
 ### VI. Specs are not releases

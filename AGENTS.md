@@ -83,7 +83,7 @@ Choose the lightest layer that is safe:
 
 Run one Spec Kit command per maintainer request, then stop. The maintainer accepts the spec before planning and the plan before tasks, and separately authorizes implementation. Record an approval in an artifact's Approval table only when the maintainer states it. Optional `/speckit-clarify`, `/speckit-analyze`, and `/speckit-checklist` runs do not replace approval.
 
-Spec Kit's Git extension is not installed; do not install it (see Git Policy). `.specify/feature.json` is per-checkout state and stays ignored. Do not edit generated files under `.specify/` or `.claude/skills/` by hand; change the preset in agentkit and refresh it with `specify preset update kafkade --dev ~/dev/kafkade/agentkit/presets/kafkade`. Spec Kit's scripts need a Python with PyYAML: if `/speckit-specify` reports that PyYAML is required, set `SPECKIT_PYTHON_EXECUTABLE` as the preset README describes rather than installing packages into the system Python. CI's *Markdown lint* job covers every `.md` file, including `specs/` and `.specify/`; the generated skills under `.claude/` are excluded in `.markdownlint-cli2.jsonc`.
+Each Spec Kit feature lives on its own branch. `/speckit-specify` creates it through Spec Kit's Git extension, from the default branch, with the same `NNN-short-name` as its spec directory. Use `/speckit-kafkade-switch` to move between features: it stashes unfinished work under the branch's name, switches, fast-forwards, restores that branch's stash, and points `.specify/feature.json`, which Git ignores, at the branch's spec. The preset replaces the extension's auto-commit with `/speckit-git-commit`, which stages the work and proposes a commit without making it. Do not edit generated files under `.specify/` or `.claude/skills/` by hand; change the preset in agentkit and refresh it with `specify preset update kafkade --dev ~/dev/kafkade/agentkit/presets/kafkade`. Spec Kit's scripts need a Python with PyYAML: if a command reports that PyYAML is required, set `SPECKIT_PYTHON_EXECUTABLE` as the preset README describes rather than installing packages into the system Python. CI's *Markdown lint* job covers every `.md` file, including `specs/` and `.specify/`; the generated skills under `.claude/` and the installed extension and preset copies under `.specify/extensions/` and `.specify/presets/` are excluded in `.markdownlint-cli2.jsonc`.
 
 ## Specs and releases
 
@@ -96,7 +96,18 @@ Release notes name the specs they include and call out persisted format changes 
 
 ## Git Policy
 
-**Never execute Git commands that modify history or submit code.** This includes `git commit`, `git push`, `git rebase`, `git merge`, `git reset`, `git cherry-pick`, `git revert`, and `git tag`. Read-only commands like `git status`, `git diff`, `git log`, and `git branch` are fine. The maintainer must always review and commit changes themselves.
+**Agents never create a commit; the maintainer makes every one.** Within that rule, agents may:
+
+- read Git state, and `git fetch`;
+- stage with `git add`;
+- create and switch branches with `git switch`, `/speckit-specify`, and `/speckit-kafkade-switch`;
+- `git stash push` with a message, and `git stash pop` or `git stash apply`;
+- update with `git pull --ff-only`;
+- push a feature branch the maintainer has committed to, with `git push -u origin <branch>` the first time.
+
+Agents never commit or amend, merge, rebase, cherry-pick, revert, reset, restore or check out files over changes, clean, tag, drop or clear stashes, delete branches, force-push, or push the default branch. They don't create or change pull requests, issues, or milestones unless the maintainer asks.
+
+After each change, stage it and propose a commit as `/speckit-git-commit` describes: show the staged files and a ready `git commit -m '…'` command with a message in this repository's commit style, then stop. The maintainer reviews, edits, and runs it.
 
 ## CI / Infrastructure Dependency
 
@@ -108,7 +119,7 @@ The jobs that need a Mac run on pull requests, nightly, and by hand, not on push
 
 ## Releasing
 
-Releases follow a **two-phase, PR-based flow** driven by a machine-global, repo-agnostic helper (`rust-release.sh`, aliased to `release` — not tracked in-repo). Agents must respect the Git Policy above: perform the **prepare** file edits, but never commit, tag, or push.
+Releases follow a **two-phase, PR-based flow** driven by a machine-global, repo-agnostic helper (`rust-release.sh`, aliased to `release` — not tracked in-repo). Agents must respect the Git Policy above: perform the **prepare** file edits, but never commit or tag.
 
 - **Phase 1 — prepare (in a feature branch / release PR).** `release prepare <major|minor|patch>` bumps `[workspace.package] version` and every internal `toku-*` path-dep version in `[workspace.dependencies]`, refreshes `Cargo.lock`, and stamps `CHANGELOG.md` (`[Unreleased] → [x.y.z] - <date>`, plus compare links). It does **not** commit, tag, or push — the resulting diff *is* the release PR. An agent may reproduce these edits by hand (equivalent to the script) and leave them uncommitted for review. The phase is idempotent: re-running when already prepared is a no-op.
 - **Phase 2 — tag (on the default branch, after the PR merges).** `release tag [--push]` verifies the version is already stamped, then creates the annotated `vX.Y.Z` tag at the merge commit and (with `--push`) pushes it. Since the alpha cutoff (#263), a tag no longer publishes CLI binaries, crates, or relay images (it still starts `testflight.yml`, a no-op until its signing secrets exist). This is a human/maintainer step — agents never tag or push.

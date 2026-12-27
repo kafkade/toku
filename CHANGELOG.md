@@ -273,6 +273,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   status and progress actions from the iPhone app. Moving a library from the earlier Mac
   beta is not automatic yet (#262)
 
+- toku now migrates its library with kafkade-core's shared migration runner instead of
+  `refinery`. A library made by an earlier build is carried over the first time it opens, with
+  all its books, readings and notes. After that, earlier builds can't open that library file;
+  backups still restore in both directions. The `toku db encrypt` and `toku db decrypt`
+  developer commands keep the library's migration marks (specs/003-licence-migration-runner)
+
 ### Removed
 
 - The Apple Watch app is no longer built; its sources are kept for a later release (#262)
@@ -346,8 +352,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   silently writing an unencrypted database (#285)
 - Updated dependencies to fix 37 RustSec advisories, including path traversal and unchecked
   AES authentication in ZIP extraction (used when restoring backups), a bundled SQLite CVE, and
-  TLS issues in `rustls`. One advisory in the SQLCipher source used only by opt-in encrypted
-  builds remains until an upstream migration library adds support (#291)
+  TLS issues in `rustls`. The remaining advisory in the SQLCipher source, used only by
+  encrypted builds, is fixed by the SQLCipher update below (#291)
+- The encrypted (SQLCipher) build moves to SQLCipher 4.21.0 on SQLite 3.54.1, fixing
+  RUSTSEC-2026-0502, which let a crafted `-wal` file expose stale memory (#291)
 
 ## [0.4.0] - 2026-07-04
 

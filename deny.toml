@@ -7,9 +7,10 @@
 # by the weekly whole-lockfile `cargo audit` (.github/workflows/audit.yml, .cargo/audit.toml)
 # and #240.
 #
-# Advisories and licences are checked (bans and sources are not configured here). The licence
+# Advisories, licences and sources are checked (bans are not configured here). The licence
 # allow-list holds AGPL-3.0-only (toku's own licence) and exactly the licences the shipped graph uses;
-# a dependency with any other licence fails the gate. specs/003-licence-migration-runner (D1, D2).
+# a dependency with any other licence fails the gate. Sources allow crates.io and, from GitHub, only
+# kafkade-core at a release tag. specs/003-licence-migration-runner (D1, D2).
 
 [graph]
 targets = ["aarch64-apple-ios", "aarch64-apple-ios-sim", "aarch64-apple-darwin"]
@@ -48,10 +49,9 @@ exceptions = [
 # to the weekly cargo audit (#240), and yanked versions are reported without failing.
 unmaintained = "none"
 yanked = "warn"
-ignore = [
-    # C SQLite CVE bundled in `sqlcipher-src` 419.0.6 (the app's SQLCipher build). Fixed in
-    # sqlcipher-src >= 420, which needs rusqlite >= 0.42, but refinery (<= 0.10.1) caps
-    # rusqlite at 0.41. Exploitation needs a database + `-wal` written by a less-trusted
-    # party. Remove once refinery supports rusqlite >= 0.42 (#291). Mirrors .cargo/audit.toml.
-    { id = "RUSTSEC-2026-0502", reason = "sqlcipher-src fix blocked on refinery/rusqlite 0.42 (#291)" },
-]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+required-git-spec = "tag"
+allow-git = ["https://github.com/kafkade/kafkade-core"]

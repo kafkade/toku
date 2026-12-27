@@ -223,29 +223,29 @@ No rule is broken, so nothing needs justifying.
 | FR-002 | Review: `TRADEMARKS.md` names toku, its mark, wordmark and app icon, and matches kafkade-core's policy | Pass | `TRADEMARKS.md` reviewed against kafkade-core's policy and fond's names-policy contract; names toku, mark, wordmark, lockups, icon, `com.kafkade.toku` |
 | FR-003 | Review against [research R3](research.md#r3-material-from-elsewhere); `cargo test -p toku-meta` passes with `bio` removed (P2) | Pass | Research R3 items handled: fonts already carry OFL files (now also in README Acknowledgments), Open Library fixtures trimmed with a README, Goodreads sample unchanged; `cargo test -p toku-meta` 38 passed |
 | FR-004 | `cargo deny --manifest-path crates/toku-ffi/Cargo.toml --locked check advisories licenses` passes | Pass | `cargo deny … check advisories licenses` → `advisories ok, licenses ok` with cargo-deny 0.22.2 and 0.19.9 |
-| FR-005 | The pull request's Security audit runs `check advisories licenses`; removing the `sqlcipher-src` exception locally makes it fail naming the crate, then restore | Pass (locally); pull request pending | `validate.yml` Security audit runs `check advisories licenses` (actionlint clean); without the exception: `licenses FAILED`, `sqlcipher-src` rejected for `blessing`/`WTFPL`; restored → ok. The pull request's run is recorded at T016 |
+| FR-005 | The pull request's Security audit runs `check advisories licenses`; removing the `sqlcipher-src` exception locally makes it fail naming the crate, then restore | Pass | `validate.yml` Security audit runs `check advisories licenses` (actionlint clean); without the exception: `licenses FAILED`, `sqlcipher-src` rejected for `blessing`/`WTFPL`; restored → ok. On #350, the Security audit ran `check advisories licenses` and passed (run 52017064680) |
 | FR-006 | `grep -rn -w MIT README.md CONTRIBUTING.md AGENTS.md PRODUCT.md brand/brand-guidelines.md ROADMAP.md` finds only the roadmap's replaced decision | Pass | grep finds only the roadmap's replaced decision (history), README's note that earlier releases stay MIT |
 | FR-007 | Review: `CONTRIBUTING.md` and `README.md` say outside code isn't accepted yet, linking kafkade-core's licensing decision | Pass | README `Open source` line and CONTRIBUTING opening and `## License` say outside code isn't accepted yet, linking kafkade-core's licensing decision |
 | FR-008 | Review: `CHANGELOG.md` `Unreleased` notes the change, its date, and that earlier releases and crates stay MIT | Pass | CHANGELOG `Unreleased` `### Changed` entry; date to confirm at merge |
 | FR-009 | `git diff --stat -- docs/adr docs/validations` is empty in the licence pull request; released changelog sections unchanged | Pass | `git diff --stat -- docs/adr docs/validations` empty; released changelog sections untouched |
-| FR-010 | `Cargo.toml` names kafkade-core's `v0.1.0` tag; `cargo deny … check sources` passes and lists only kafkade-core from GitHub | Pending | |
-| FR-011 | `cargo tree -i rusqlite --workspace --all-features` shows 0.44 only; `cargo tree -i refinery --workspace --all-features` finds nothing; `cargo test -p toku-db --features sqlcipher-vendored-openssl` passes locally (the pull request's SQLCipher job is recorded under FR-021) | Pending | |
-| FR-012 | `cargo deny --manifest-path crates/toku-ffi/Cargo.toml --locked check advisories` passes with no ignore for RUSTSEC-2026-0502; `grep -rn 0502 deny.toml .cargo/audit.toml` finds nothing | Pending | |
-| FR-013 | Review: both sets list every SQL file in order with `refinery`'s numbers; `git diff --stat -- crates/toku-db/migrations crates/toku-sync/migrations` is empty | Pending | |
-| FR-014 | `cargo test -p toku-db --test migration_runner` and `cargo test -p toku-sync --test migrations` (carry-over at 27, at a lower step, refused past the last step, refused with an empty history, second open changes nothing) | Pending | |
-| FR-015 | `cargo test -p toku-db library_check` (runner progress, `refinery` fallback, read-only); `LegacyLibraryMigrationTests` pass | Pending | |
-| FR-016 | Review and a test: a refused carry-over's message names the set and step and contains no row values | Pending | |
-| FR-017 | `grep -rn refinery crates` finds only the carry-over code and its tests; the four older-step tests pass on `migrate_to` | Pending | |
-| FR-018 | Same tests as FR-014, on plain SQLite and with `--features sqlcipher-vendored-openssl` | Pending | |
-| FR-019 | Fingerprint tests pass; a one-space edit to each set's V1 fails them naming step 1; edit undone | Pending | |
-| FR-020 | `grep -rn -i refinery AGENTS.md ROADMAP.md docs/validations CHANGELOG.md` finds only history and the changelog entry | Pending | |
-| FR-021 | The runner pull request's `Validate` gate passes, including the Apple jobs; the separate *SQLCipher feature (toku-db)* job, which isn't part of `Validate`, passes too, recorded on its own | Pending | |
+| FR-010 | `Cargo.toml` names kafkade-core's `v0.1.0` tag; `cargo deny … check sources` passes and lists only kafkade-core from GitHub | Pass | `Cargo.toml` `kafkade-store` `tag = "v0.1.0"`, locked at `0ae85185`; cargo-deny 0.22.2 `sources ok` with `required-git-spec = "tag"` and only kafkade-core allowed from GitHub |
+| FR-011 | `cargo tree -i rusqlite --workspace --all-features` shows 0.44 only; `cargo tree -i refinery --workspace --all-features` finds nothing; `cargo test -p toku-db --features sqlcipher-vendored-openssl` passes locally (the pull request's SQLCipher job is recorded under FR-021) | Pass | `cargo tree -i refinery` → no such package; `cargo tree -i rusqlite --workspace --all-features` → 0.44.0 only; `cargo test -p toku-db --features sqlcipher-vendored-openssl` 298 passed |
+| FR-012 | `cargo deny --manifest-path crates/toku-ffi/Cargo.toml --locked check advisories` passes with no ignore for RUSTSEC-2026-0502; `grep -rn 0502 deny.toml .cargo/audit.toml` finds nothing | Pass | `check advisories` ok with no RUSTSEC-2026-0502 ignore; `grep 0502 deny.toml .cargo/audit.toml` empty; `sqlcipher-src` 421.0.0 in the app graph |
+| FR-013 | Review: both sets list every SQL file in order with `refinery`'s numbers; `git diff --stat -- crates/toku-db/migrations crates/toku-sync/migrations` is empty | Pass | 27 and 10 steps generated from the file names; `git diff --stat -- crates/toku-db/migrations crates/toku-sync/migrations` empty |
+| FR-014 | `cargo test -p toku-db --test migration_runner` and `cargo test -p toku-sync --test migrations` (carry-over at 27, at a lower step, refused past the last step, refused with an empty history, second open changes nothing) | Pass | `migration_runner` (9 tests, including four concurrent openers, + encrypted) and `toku-sync` `migrations` (5 tests) pass; `database.rs` unit tests for the race and the rollback pass |
+| FR-015 | `cargo test -p toku-db library_check` (runner progress, `refinery` fallback, read-only); `LegacyLibraryMigrationTests` pass | Pass | library-check tests (13) and `inspect_reads_a_library_made_by_refinery` pass; `LegacyLibraryMigrationTests` 28 passed |
+| FR-016 | Review and a test: a refused carry-over's message names the set and step and contains no row values | Pass | `a_history_past_the_last_step_is_refused_unchanged`: message names `toku-library` and 28, no row values (relay: `toku-sync-server`, 11) |
+| FR-017 | `grep -rn refinery crates` finds only the carry-over code and its tests; the four older-step tests pass on `migrate_to` | Pass | No code uses `refinery` (two doc comments mention it as history); the four older-step tests pass on `migrate_to` |
+| FR-018 | Same tests as FR-014, on plain SQLite and with `--features sqlcipher-vendored-openssl` | Pass | Same tests, plain and with `--features sqlcipher-vendored-openssl` (298 passed) |
+| FR-019 | Fingerprint tests pass; a one-space edit to each set's V1 fails them naming step 1; edit undone | Pass | A one-space edit to each set's V1 fails with "released step 1 changed"; edits undone |
+| FR-020 | `grep -rn -i refinery AGENTS.md ROADMAP.md docs/validations CHANGELOG.md` finds only history and the changelog entry | Pass | `grep -rn -i refinery AGENTS.md ROADMAP.md docs/validations CHANGELOG.md`: only "until 2026-12"/"was refinery" history notes, the dated validation update, and the changelog entry |
+| FR-021 | The runner pull request's `Validate` gate passes, including the Apple jobs; the separate *SQLCipher feature (toku-db)* job, which isn't part of `Validate`, passes too, recorded on its own | Blocked: needs the runner pull request's `Validate` and *SQLCipher feature (toku-db)* runs (T042) | |
 | SC-001 | Same as FR-001 and FR-006 | Pass | As FR-001 and FR-006 |
 | SC-002 | Same as FR-004; `deny.toml`'s only exception is `sqlcipher-src` | Pass | As FR-004; the only exception is `sqlcipher-src` |
-| SC-003 | User Story 2 scenarios 1 to 8 via the FR-014, FR-015, FR-017, FR-019 and FR-020 rows, plain and encrypted | Pending | |
-| SC-004 | Same as FR-011 | Pending | |
-| SC-005 | Same as FR-012; after merging, a manual run of `audit.yml` reports no RUSTSEC-2026-0502 (T042); #291 closed by the maintainer | Pending | |
-| SC-006 | kafkade-core's version check shows toku on `v0.1.0` and nothing unknown | Pending | |
+| SC-003 | User Story 2 scenarios 1 to 8 via the FR-014, FR-015, FR-017, FR-019 and FR-020 rows, plain and encrypted | Pass | Scenarios 1–8 via the FR-014, FR-015, FR-017, FR-019, FR-020 rows, plain and encrypted |
+| SC-004 | Same as FR-011 | Pass | As FR-011 |
+| SC-005 | Same as FR-012; after merging, a manual run of `audit.yml` reports no RUSTSEC-2026-0502 (T042); #291 closed by the maintainer | Blocked: #291 closes and `audit.yml` runs after the merge (T042) | |
+| SC-006 | kafkade-core's version check shows toku on `v0.1.0` and nothing unknown | Blocked: kafkade-core's version check runs after toku's change is on `main` | |
 
 Baseline before any change (T001, 2026-12-26, unchanged `main`): `cargo deny --manifest-path crates/toku-ffi/Cargo.toml
 --locked check advisories` → `advisories ok` (cargo-deny 0.19.9); `cargo test -p toku-db -p toku-meta` → 312 passed, 0
@@ -360,6 +360,20 @@ blocker for these pull requests ([research R12](research.md#r12-legal-notices-in
 - **B**: add it to the licence pull request. Adds app code and UI tests to a change that otherwise touches no code
   path.
 - **Status**: Decided by the maintainer on 2026-12-26: **A. Not in these pull requests; an issue like kafkade/fond#270, opened when the maintainer says so**
+
+### 2026-12-26: during implementation (no design change)
+
+1. **Lock wait for the whole open.** A new test that opens one legacy library from four threads
+   at once failed about one run in three on the SQLCipher build with "database is locked":
+   library connections have no lock wait, and the reads before the runner's calls and the switch
+   to WAL failed at once. `migrate` in `database.rs` now waits up to 5 seconds throughout (the
+   runner's own default) and restores the connection's setting afterwards; six runs then passed.
+2. **The carry-over's first check reads in one snapshot** (found by a code review): another
+   opener's commit could otherwise land between its reads and fail the open with "no such
+   table". Same fix in `toku-sync`. The four-thread test doesn't hit this window reliably, so it
+   isn't proof of the fix; the fix mirrors `read_step`.
+3. **Carry-over refusals are `DbError::LegacyHistory`**, not `DbError::Migration`, which holds the
+   runner's own `StoreError` (data model, Errors).
 
 ## Approval
 

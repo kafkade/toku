@@ -8,6 +8,7 @@ mod edit_book;
 mod enrollment;
 mod error;
 pub mod fixtures;
+mod legacy;
 mod library_check;
 mod library_io;
 mod library_query;
@@ -23,7 +24,7 @@ pub use add_book::{
     live_isbn_owners,
 };
 pub use backfill::{BackfillCounts, backfill_sync_ops};
-pub use database::Database;
+pub use database::{Database, LIBRARY_MIGRATIONS};
 #[cfg(feature = "sqlcipher")]
 pub use database::{process_db_key, set_process_db_key};
 pub use edit_book::{

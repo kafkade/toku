@@ -3261,6 +3261,33 @@ mod tests {
         assert!(!path.exists());
     }
 
+    /// The Mac app inspects the beta's library, which an earlier build made with `refinery`,
+    /// before moving it in (R-14): the check reads its step without changing it.
+    #[test]
+    fn inspect_reads_a_library_made_by_refinery() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../toku-db/tests/fixtures/refinery-v10.db");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        std::fs::copy(src, &path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let c_path = CString::new(path.to_str().unwrap()).unwrap();
+
+        let mut json: *mut c_char = std::ptr::null_mut();
+        assert!(matches!(
+            unsafe { toku_inspect_library(c_path.as_ptr(), &mut json) },
+            TokuStatus::Ok
+        ));
+        let report: serde_json::Value =
+            serde_json::from_str(unsafe { CStr::from_ptr(json) }.to_str().unwrap()).unwrap();
+        unsafe { toku_free_string(json) };
+        assert_eq!(report["is_toku_library"], true);
+        assert_eq!(report["schema_version"], 10);
+        assert_eq!(report["current_schema_version"], 27);
+        assert_eq!(report["counts"]["books"], 2);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
     #[test]
     fn inspect_compact_and_reopen_a_library() {
         let dir = tempfile::tempdir().unwrap();

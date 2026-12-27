@@ -146,7 +146,7 @@
 
 **Data layer** — SQLite via `rusqlite`. Compiles to native (WASM via `sql.js` in future).
 
-- Schema management with `refinery` for migrations
+- Schema management with kafkade-core's migration runner (`kafkade-store`; `refinery` until 2026-12)
 - FTS5 full-text search index
 - Import implementations (Goodreads CSV, Calibre DB)
 - Cover image filesystem management
@@ -207,7 +207,7 @@ kafkade/toku/
   - macOS: `~/Library/Application Support/toku/`
   - Windows: `%APPDATA%\toku\`
   - Overridable via `TOKU_DATA_DIR` env var or `--data-dir` flag
-- **Migration strategy**: `refinery` crate for versioned SQL migrations embedded in the binary. Each migration is idempotent. Migration runs automatically on app start.
+- **Migration strategy**: versioned SQL migrations embedded in the binary, run by kafkade-core's migration runner (`kafkade-store`; `refinery` until 2026-12). Each migration is idempotent. Migration runs automatically on app start.
 - **Backup**: The entire `toku/` directory (SQLite file + covers/) is the backup. `toku export backup` creates a self-contained archive (see Section 3.1.2).
 
 ### 2.4 — Platform Compilation Targets
@@ -1008,7 +1008,7 @@ CREATE VIRTUAL TABLE books_fts USING fts5(
 
 **Custom fields**: Implemented as a key-value join table — no schema changes per field. Queryable via `SELECT * FROM custom_fields WHERE field_name = 'course'`.
 
-**Migration strategy**: `refinery` crate manages versioned migrations (`V001__initial_schema.sql`, `V002__add_work_id.sql`, etc.). Migrations run automatically on startup. Schema version stored in SQLite `PRAGMA user_version`.
+**Migration strategy**: kafkade-core's migration runner (`kafkade-store`; `refinery` until 2026-12) applies the versioned migrations (`V1__initial_schema.sql`, `V2__import_support.sql`, etc.), listed explicitly in code. Migrations run automatically on startup. Progress is stored in SQLite's `PRAGMA user_version`, and the migration set in `PRAGMA application_id`.
 
 ---
 
@@ -1220,7 +1220,7 @@ Rejected alternatives:
 | **Core language** | **Rust** | User-confirmed. Excellent CLI ecosystem, cross-compilation, WASM, C FFI. `clap` is best-in-class. |
 | **CLI framework** | **clap v4** (derive) | Industry standard in Rust. Auto-completions, man pages, typed arguments. |
 | **Database** | **SQLite via rusqlite** | Battle-tested, single-file, FTS5, cross-platform. `rusqlite` is mature with bundled SQLite. |
-| **Migrations** | **refinery** | Embedded SQL migrations, version tracking, type-safe. |
+| **Migrations** | **kafkade-store** (kafkade-core; was refinery) | Embedded SQL migrations listed in code, progress in the file header, shared by every kafkade app. |
 | **HTTP client** | **reqwest** | Async, well-maintained, TLS support. Used for metadata API calls. |
 | **JSON** | **serde + serde_json** | De facto standard in Rust. |
 | **CSV** | **csv crate** | Fast, streaming, handles Goodreads CSV edge cases (quoted fields, newlines in reviews). |

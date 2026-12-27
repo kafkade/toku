@@ -9,8 +9,11 @@ use std::path::Path;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
 
+use kafkade_store::{Progress, StoreError};
+
 use crate::DbError;
-use crate::database::migration_runner;
+use crate::database::{LIBRARY_MIGRATIONS, LIBRARY_STEPS, LIBRARY_TABLES};
+use crate::legacy::{LegacyHistory, legacy_history};
 
 /// Tables whose row counts must survive a move unchanged: entities and their relationships.
 pub const LIBRARY_COUNT_TABLES: &[&str] = &[
@@ -36,9 +39,10 @@ pub const MIN_MOVABLE_SCHEMA_VERSION: i64 = 10;
 /// What a library file contains, read without changing it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LibraryInspection {
-    /// The file has toku's migration history and a `books` table.
+    /// The file is marked as a toku library (or carries an earlier build's history) and has a
+    /// `books` table.
     pub is_toku_library: bool,
-    /// Highest applied migration, if the history table exists.
+    /// Last migration step applied, if the file belongs to the library's migration set.
     pub schema_version: Option<i64>,
     /// Highest migration this build knows.
     pub current_schema_version: i64,
@@ -57,14 +61,9 @@ impl LibraryInspection {
     }
 }
 
-/// Highest migration version embedded in this build.
+/// Highest migration step this build knows.
 pub fn current_schema_version() -> i64 {
-    migration_runner()
-        .get_migrations()
-        .iter()
-        .map(|m| i64::from(m.version()))
-        .max()
-        .unwrap_or(0)
+    LIBRARY_STEPS.last().map_or(0, |m| i64::from(m.step))
 }
 
 fn open_flags(read_only: bool) -> OpenFlags {
@@ -104,18 +103,36 @@ fn table_exists(conn: &Connection, name: &str) -> Result<bool, DbError> {
         .is_some())
 }
 
-fn inspect_connection(conn: &Connection) -> Result<LibraryInspection, DbError> {
-    let has_history = table_exists(conn, "refinery_schema_history")?;
-    let has_books = table_exists(conn, "books")?;
-    let schema_version = if has_history {
-        conn.query_row(
-            "SELECT MAX(version) FROM refinery_schema_history",
-            [],
-            |r| r.get::<_, Option<i64>>(0),
-        )?
-    } else {
-        None
+/// Whether the file is a toku library, and the step it has reached: from the runner's marks,
+/// or, for a library an earlier build made, from its `refinery` history (temporary, kafkade-core
+/// D3). Read in one snapshot, so another opener carrying it over can't fall between the reads.
+fn read_step(conn: &Connection) -> Result<(bool, Option<i64>), DbError> {
+    let snapshot = conn.unchecked_transaction()?;
+    let marked = |step: u32| -> Result<(bool, Option<i64>), DbError> {
+        Ok((table_exists(&snapshot, "books")?, Some(i64::from(step))))
     };
+    let result = match LIBRARY_MIGRATIONS.progress(&snapshot) {
+        Ok(Progress::At { step, .. }) => marked(step)?,
+        Err(StoreError::Ahead { found, .. }) => marked(found)?,
+        Err(StoreError::UnmarkedNotEmpty) => {
+            match legacy_history(&snapshot, LIBRARY_STEPS, LIBRARY_TABLES)? {
+                Some(LegacyHistory::InRange(step) | LegacyHistory::Ahead(step)) => {
+                    (true, Some(i64::from(step)))
+                }
+                None => (false, None),
+            }
+        }
+        Ok(Progress::Empty) | Err(StoreError::AnotherSet | StoreError::UnmarkedNumbered { .. }) => {
+            (false, None)
+        }
+        Err(e) => return Err(e.into()),
+    };
+    snapshot.finish()?;
+    Ok(result)
+}
+
+fn inspect_connection(conn: &Connection) -> Result<LibraryInspection, DbError> {
+    let (is_toku_library, schema_version) = read_step(conn)?;
 
     let mut integrity_problems = Vec::new();
     {
@@ -150,7 +167,7 @@ fn inspect_connection(conn: &Connection) -> Result<LibraryInspection, DbError> {
     }
 
     Ok(LibraryInspection {
-        is_toku_library: has_history && has_books,
+        is_toku_library,
         schema_version,
         current_schema_version: current_schema_version(),
         integrity_problems,
@@ -356,9 +373,8 @@ mod tests {
         {
             let mut conn = Connection::open(&path).unwrap();
             conn.pragma_update(None, "foreign_keys", "ON").unwrap();
-            migration_runner()
-                .set_target(refinery::Target::Version(MIN_MOVABLE_SCHEMA_VERSION as i32))
-                .run(&mut conn)
+            LIBRARY_MIGRATIONS
+                .migrate_to(&mut conn, MIN_MOVABLE_SCHEMA_VERSION as u32)
                 .unwrap();
             conn.execute_batch(
                 "INSERT INTO books (id, title, status, created_at, updated_at)
@@ -378,5 +394,118 @@ mod tests {
             assert_eq!(after.counts[table], *n, "{table}");
         }
         assert_eq!(after.counts["book_tags"], 1);
+    }
+
+    fn fixture_copy(path_in_repo: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join(path_in_repo);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        fs::copy(src, &path).unwrap();
+        (dir, path)
+    }
+
+    /// Inspects `path` and checks the main file's bytes didn't change.
+    fn inspect_unchanged(path: &Path) -> LibraryInspection {
+        let before = fs::read(path).unwrap();
+        let report = inspect_library(path).unwrap();
+        assert_eq!(
+            fs::read(path).unwrap(),
+            before,
+            "inspection changed the file"
+        );
+        report
+    }
+
+    #[test]
+    fn a_library_made_by_refinery_reads_its_history_until_carried_over() {
+        let (_dir, path) = fixture_copy("tests/fixtures/refinery-v10.db");
+        let before = inspect_unchanged(&path);
+        assert!(before.is_toku_library);
+        assert_eq!(before.schema_version, Some(10));
+        assert_eq!(before.current_schema_version, 27);
+
+        drop(Database::open_existing(&path).unwrap());
+        let after = inspect_unchanged(&path);
+        assert!(after.is_toku_library);
+        assert_eq!(after.schema_version, Some(27));
+        for (table, n) in &before.counts {
+            assert_eq!(after.counts[table], *n, "{table}");
+        }
+    }
+
+    #[test]
+    fn a_library_from_a_newer_build_reports_its_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        drop(Database::open(&path).unwrap());
+        normalize_to_single_file(&path).unwrap();
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "user_version", 28).unwrap();
+        }
+        let report = inspect_unchanged(&path);
+        assert!(report.is_toku_library);
+        assert_eq!(report.schema_version, Some(28));
+    }
+
+    #[test]
+    fn the_relays_files_are_not_toku_libraries() {
+        // A relay database made by an earlier build, at step 10.
+        let (_dir, path) = fixture_copy("../toku-sync/tests/fixtures/refinery-v10.db");
+        let report = inspect_unchanged(&path);
+        assert!(!report.is_toku_library);
+        assert_eq!(report.schema_version, None);
+
+        // At step 1, where both sets' step is called `initial_schema`.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("relay.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(include_str!(
+                "../../toku-sync/migrations/V1__initial_schema.sql"
+            ))
+            .unwrap();
+            conn.execute_batch(
+                "CREATE TABLE refinery_schema_history(
+                     version int4 PRIMARY KEY, name VARCHAR(255),
+                     applied_on VARCHAR(255), checksum VARCHAR(255));
+                 INSERT INTO refinery_schema_history VALUES (1, 'initial_schema', '', '0');",
+            )
+            .unwrap();
+        }
+        let report = inspect_unchanged(&path);
+        assert!(!report.is_toku_library);
+        assert_eq!(report.schema_version, None);
+
+        // Marked for the relay's set.
+        static RELAY_STEPS: &[kafkade_store::Migration] = &[kafkade_store::Migration {
+            step: 1,
+            name: "initial_schema",
+            sql: include_str!("../../toku-sync/migrations/V1__initial_schema.sql"),
+        }];
+        static RELAY: kafkade_store::MigrationSet =
+            kafkade_store::MigrationSet::new("toku-sync-server", RELAY_STEPS);
+        let path = dir.path().join("marked-relay.db");
+        {
+            let mut conn = Connection::open(&path).unwrap();
+            RELAY.migrate(&mut conn).unwrap();
+        }
+        let report = inspect_unchanged(&path);
+        assert!(!report.is_toku_library);
+        assert_eq!(report.schema_version, None);
+    }
+
+    #[test]
+    fn an_unmarked_file_with_tables_and_no_history_is_not_a_toku_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("other.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch("CREATE TABLE books (id TEXT PRIMARY KEY)")
+                .unwrap();
+        }
+        let report = inspect_unchanged(&path);
+        assert!(!report.is_toku_library);
+        assert_eq!(report.schema_version, None);
     }
 }

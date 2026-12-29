@@ -16,7 +16,7 @@ Every code contribution, architecture decision, and feature design must uphold t
 
 ## Current Scope
 
-The alpha scope, requirement IDs (R-xx / N-xx), and release gate live in [`docs/release-alpha.md`](docs/release-alpha.md), tracked by the GitHub milestone *Alpha — toku iPhone + Mac (personal)*. Where `ROADMAP.md` or older ADRs disagree on scope or platform priority, `docs/release-alpha.md` wins. Reference requirement IDs in issues, PRs, and tests.
+The alpha scope, requirement IDs (R-xx / N-xx), and release gate live in [`docs/release-alpha.md`](docs/release-alpha.md), tracked by the GitHub milestone *Alpha — toku iPhone + Mac (personal)*. Where `ROADMAP.md` or older ADRs disagree on scope or platform priority, `docs/release-alpha.md` wins. Reference requirement IDs in issues, PRs, and tests. The order of work lives in the open `Roadmap:` issue (now #361): an ordered list with matching sub-issues, a session's handoff issue first; it owns only the order, not scope. When a stage ships, close its roadmap and open the next one.
 
 ## Architecture
 

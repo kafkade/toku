@@ -1,5 +1,4 @@
-# Generated brand outputs (see brand/brand-guidelines.md); keep them out of language stats.
-brand/preview.html linguist-generated=true
+# Brand files, generated upstream and copied in (see brand/brand-guidelines.md); keep them out of language stats.
 brand/assets/**/*.svg linguist-generated=true
 brand/social/*.svg linguist-generated=true
 

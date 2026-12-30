@@ -134,7 +134,7 @@ gating CI (see each crate's `DORMANT.md`):
 - [Web dashboard hosted mode & authentication](docs/web-auth.md)
 - [Account recovery: Secret Key & Emergency Kit](docs/recovery.md)
 - [Self-hosting threat model](docs/security/self-host-threat-model.md) — security & privacy analysis
-- [Brand guidelines](brand/brand-guidelines.md) — logo, app icons, colours, and lockups
+- [Brand files](brand/brand-guidelines.md) — logo, app icons, and lockups, and how they may be used
 
 ## Tech Stack
 
@@ -159,8 +159,6 @@ released before the change stay available under MIT.
 - Book metadata and cover images from [Open Library](https://openlibrary.org) by the
   [Internet Archive](https://archive.org). The Open Library responses recorded in the tests
   are its catalogue data.
-- The brand fonts in `brand/fonts/`, IBM Plex and Space Grotesk, are under the SIL Open Font
-  License 1.1.
 
 ---
 

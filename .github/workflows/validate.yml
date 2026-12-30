@@ -85,6 +85,10 @@ jobs:
           echo "::notice::The macOS jobs run on the self-hosted runner $labels."
           echo "labels=$labels" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
+      # The files in brand/ are drawn upstream and copied in; they must match the list they
+      # came with. Runs here because this job runs on every event and Validate needs it.
+      - name: Check the brand files
+        run: shasum -a 256 -c brand/SHA256SUMS
       - uses: dorny/paths-filter@v4
         id: filter
         # Other events don't look at what changed.

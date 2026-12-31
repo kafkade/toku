@@ -9,8 +9,8 @@ ask the maintainer for a change to the mark. CI checks every file against
 
 | Folder | Files |
 | --- | --- |
-| `assets/` | `toku-icon-{light,dark,tinted}.svg`: the icon on its rounded tile, for documents, websites, and presentations; `toku-icon-dimensional.svg`: with a dimensional finish, for marketing only; `toku-glyph.svg`: the single-colour mark; `toku-wordmark.svg`: the name alone; `toku-lockup-horizontal-{paper,night,havana}.svg` and `toku-lockup-stacked-{paper,night}.svg`: mark and name together, for light, dark, and havana backgrounds |
-| `assets/app-icon/` | `toku-appicon-{light,dark,tinted}-1024.svg` and `.png`: the 1024 px full-bleed app icon masters, one per appearance; `layers/`: the leaf, pilcrow, and dot as separate layers, back to front, for Icon Composer |
+| `assets/` | `toku-icon-{light,dark,tinted}.svg`: the icon on its rounded tile, for documents, websites, and presentations; `toku-glyph.svg`: the single-colour mark; `toku-wordmark.svg`: the name alone; `toku-lockup-horizontal-{paper,night,havana}.svg` and `toku-lockup-stacked-{paper,night}.svg`: mark and name together, for light, dark, and havana backgrounds |
+| `assets/app-icon/` | `toku.icon`: the Icon Composer document the iPhone and Mac app use, with flat layers (the system adds the light and shadows) and its colours for light, dark, and tinted; `toku-appicon-{light,dark,tinted}-1024.svg` and `.png`: the 1024 px full-bleed icons with the shadows drawn in, for the web and older asset catalogs; `layers/`: the same layers as separate files, back to front: `leaf` (the page being turned), `pilcrow`, `well` (shown in dark and tinted only), and `dot` |
 | `social/` | `banner-github-1280x640.svg` and `.png`: the repository's social preview |
 | `SHA256SUMS` | The checksum of every file above |
 

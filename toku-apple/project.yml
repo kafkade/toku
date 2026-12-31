@@ -40,6 +40,11 @@ targets:
       - path: App/macOS
         destinationFilters: [macOS]
       - path: App/Assets.xcassets
+      # The app icon: the Icon Composer document shipped in brand/ (checked against
+      # brand/SHA256SUMS), used in place rather than copied.
+      - path: ../brand/assets/app-icon/toku.icon
+        type: file
+        buildPhase: resources
     dependencies:
       - package: TokuKit
         product: TokuKit
@@ -55,7 +60,8 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: toku
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         TARGETED_DEVICE_FAMILY: "1,2"
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # brand/assets/app-icon/toku.icon (sources above).
+        ASSETCATALOG_COMPILER_APPICON_NAME: toku
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         # iOS
         "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": App/Toku-iOS.entitlements

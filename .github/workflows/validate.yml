@@ -109,11 +109,13 @@ jobs:
               - '.markdownlint*'
             # Each Apple platform's tests run when its own code or what both share changed: the
             # Rust core, and the app's shared sources (`App/Shared`, TokuKit, the tests,
-            # project.yml). A change under `App/iOS` can't break the Mac app, and the other way
-            # round. The watchOS targets aren't in the project (dormant); Markdown is linted.
+            # project.yml, the app icon in brand/). A change under `App/iOS` can't break the Mac
+            # app, and the other way round. The watchOS targets aren't in the project (dormant);
+            # Markdown is linted.
             apple-core: &apple-core
               - 'crates/**'
               - 'Cargo.*'
+              - 'brand/assets/app-icon/toku.icon/**'
               - '.github/workflows/validate.yml'
               - '.github/scripts/**'
             apple-macos:

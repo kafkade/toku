@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The iPhone and Mac apps have their icon: toku's pilcrow, whose top bar folds down into the
+  next page, drawn as cut paper on the havana tile, in light, dark, tinted, and clear
+  appearances. The README and the repository's social preview use the redrawn mark too
+  (#355, #367)
 - Goodreads import keeps your whole history: each book's read date becomes a finished reading
   (so this year's and past years' statistics count it), its date added becomes the book's
   date added, and its publisher, read count, review, and private notes come along. Importing

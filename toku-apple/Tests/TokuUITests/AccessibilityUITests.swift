@@ -419,15 +419,16 @@ final class AccessibilityUITests: TokuUITestCase {
         #endif
         let window = app.windows.firstMatch.exists ? app.windows.firstMatch.frame : CGRect.null
         #if os(macOS)
-        // What covers content on the Mac: the detail column (a table wider than its column runs
+        // What covers content on the Mac: the detail column (content wider than its column runs
         // under it) and the Now Reading strip (rows scroll under it).
         // The book's title sits 16 points inside the detail column.
         let detailTitle = element("detail.title")
         let detailEdge = detailTitle.exists ? detailTitle.frame.minX - 16 : nil
         let strip = element("library.nowReading")
         let stripFrame = strip.exists ? strip.frame : CGRect.null
-        // Scroll bars, always visible on hosted runners: a row scrolled under one (the table is
-        // wider than its column at 1024×768) is measured against the scroller, not its own row.
+        // Scroll bars, always visible on hosted runners: text scrolled under one is measured
+        // against the scroller, not its own row. (The library table no longer scrolls sideways
+        // at 1024×768, #324; testLibraryTableFitsItsColumn checks that.)
         let scrollBars = app.windows.firstMatch.scrollBars.allElementsBoundByIndex
             .filter(\.exists).map(\.frame)
         // With a sheet up, the window behind it (audited on its own before) isn't the subject:

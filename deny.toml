@@ -4,8 +4,8 @@
 # iPhone + Mac app's XCFramework) with the XCFramework's `sqlcipher` feature, for the Apple
 # targets, without dev-dependencies. Dormant crates (toku-web, toku-desktop, toku-sync,
 # toku-files) and the CLI developer tool are outside that graph; their advisories are tracked
-# by the weekly whole-lockfile `cargo audit` (.github/workflows/audit.yml, .cargo/audit.toml)
-# and #240.
+# by the weekly whole-lockfile `cargo audit` (.github/workflows/audit.yml), which opens a
+# `security` issue when it finds one.
 #
 # Advisories, licences and sources are checked (bans are not configured here). The licence
 # allow-list holds AGPL-3.0-only (toku's own licence) and exactly the licences the shipped graph uses;

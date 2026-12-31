@@ -291,7 +291,7 @@ jobs:
   # `sqlcipher` feature, Apple targets, no dev-dependencies (see deny.toml): advisories,
   # licences against deny.toml's allow-list (AGPL-3.0-only compatible), and sources (crates.io,
   # and kafkade-core's release tags from GitHub). Dormant crates and the CLI are covered by the
-  # weekly whole-lockfile audit (audit.yml) and #240.
+  # weekly whole-lockfile audit (audit.yml).
   audit:
     name: Security audit
     needs: changes

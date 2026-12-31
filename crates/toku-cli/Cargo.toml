@@ -42,7 +42,7 @@ ratatui = "0.30"
 crossterm = "0.29"
 csv = "1"
 uuid.workspace = true
-rpassword = "7"
+rpassword = "8"
 base64 = "0.23"
 hostname = "0.4"
 pdf-writer = "0.16"
@@ -53,7 +53,7 @@ pdf-writer = "0.16"
 # require a newer rustc than our MSRV. Depending on the specific native stores
 # keeps the dependency tree small and MSRV-compatible.
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
+zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }

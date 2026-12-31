@@ -141,6 +141,43 @@ final class LibraryUITests: TokuUITestCase {
         try waitFor(dune)
         XCTAssertEqual(pane.frame, besideBooks, "the inspector is back as it was")
     }
+
+    /// #324: the library table never scrolls sideways. Its columns once added up to more than
+    /// the library's width on a 1024-point screen, and the horizontal scroll bar covered the
+    /// last row; now the table drops columns that don't fit. Checked at the window's first
+    /// size and at its narrowest, with scroll bars always shown (as on hosted runners).
+    @MainActor
+    func testLibraryTableFitsItsColumn() throws {
+        app.launchArguments += ["-AppleShowScrollBars", "Always"]
+        app.launch()
+        try openLibrary()
+        try waitFor(element("book.Dune"))
+        let window = app.windows.firstMatch
+        let table = window.outlines.matching(NSPredicate(format: "label == %@", "Library")).firstMatch
+        try waitFor(table)
+
+        func assertFits(_ size: String) {
+            let frame = table.frame
+            let columns = table.tableColumns.allElementsBoundByIndex.map(\.frame)
+            XCTAssertGreaterThanOrEqual(columns.count, 3, "Title, Author, and Status at \(size)")
+            for column in columns {
+                XCTAssertLessThanOrEqual(column.maxX, frame.maxX + 1, "a column ends inside the table at \(size)")
+            }
+            let sideways = window.scrollBars.allElementsBoundByIndex.map(\.frame)
+                .filter { $0.width > $0.height && $0.intersects(frame) }
+            XCTAssertEqual(sideways, [], "no horizontal scroll bar under the library at \(size)")
+        }
+
+        assertFits("\(Int(window.frame.width)) points")
+        // Drag the window's corner past its minimum width (984).
+        let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+            .withOffset(CGVector(dx: -2, dy: -2))
+        corner.press(forDuration: 0.2, thenDragTo: corner.withOffset(CGVector(dx: -600, dy: 0)))
+        _ = poll(timeout: 5) { window.frame.width <= 1000 }
+        XCTAssertLessThanOrEqual(window.frame.width, 1000, "the window narrowed to about its minimum")
+        try waitFor(element("book.Dune"))
+        assertFits("\(Int(window.frame.width)) points")
+    }
     #endif
 
     #if os(iOS)

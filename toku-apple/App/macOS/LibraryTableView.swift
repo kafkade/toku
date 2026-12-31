@@ -20,6 +20,7 @@ struct LibraryTableView: View {
     var onImport: () -> Void
     var onAdd: () -> Void
     @State private var sortOrder: [KeyPathComparator<Book>]
+    @State private var tableWidth: CGFloat?
 
     init(
         viewModel: LibraryViewModel, selectedBookID: Binding<String?>,
@@ -33,63 +34,15 @@ struct LibraryTableView: View {
     }
 
     var body: some View {
-        Table(
-            viewModel.books, selection: $selectedBookID, sortOrder: $sortOrder
-        ) {
-            // Not sortable: the number is the order added, which Date Added sorts by.
-            TableColumn("№") { book in
-                Text(book.catalogNumber.map { String(format: "%04d", $0) } ?? "")
-                    .monospacedDigit()
-                    .inkOnSelection(Theme.inkSecondary)
-                    .accessibilityLabel(book.catalogLabel ?? "")
+        Group {
+            // Built once its width is known, so the first table already has the columns that fit.
+            if let tableWidth {
+                table(LibraryColumns.fitting(tableWidth))
+            } else {
+                Color.clear
             }
-            .width(min: 40, ideal: 44, max: 64)
-
-            TableColumn("Title", value: \.title) { book in
-                TitleCell(book: book)
-                    .onAppear { viewModel.loadMoreIfNeeded(current: book) }
-            }
-            .width(min: 120, ideal: 180)
-
-            TableColumn("Author", value: \.authorDisplay)
-                .width(min: 90, ideal: 130)
-
-            TableColumn("Status", value: \.statusSortKey) { book in
-                StatusLabel(status: book.status)
-            }
-            .width(min: 90, ideal: 104)
-
-            TableColumn("Rating", value: \.ratingSortKey) { book in
-                if let stars = book.starRating {
-                    StarRatingView(rating: stars)
-                } else {
-                    // Empty: no rating.
-                    EmptyView()
-                }
-            }
-            .width(min: 70, ideal: 80)
-
-            TableColumn("Pages", value: \.pagesSortKey) { book in
-                if let pages = book.pageCount {
-                    Text("\(pages)").monospacedDigit()
-                } else {
-                    // Empty, like an unrated book's rating: a lone dash is too faint to read.
-                    EmptyView()
-                }
-            }
-            .width(min: 40, ideal: 44)
-
-            TableColumn("Added", value: \.addedSortKey) { book in
-                Text(book.createdAt.map { String($0.prefix(10)) } ?? "—")
-                    .monospacedDigit()
-                    .inkOnSelection(Color.readableSecondary)
-            }
-            .width(min: 76, ideal: 80)
         }
-        .accessibilityLabel("Library")
-        .scrollContentBackground(.hidden)
-        .background(Theme.paper)
-        .alternatingRowBackgrounds(.disabled)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tableWidth = $0 }
         .onChange(of: sortOrder) { _, order in
             guard let first = order.first else { return }
             viewModel.setSort(Self.sort(for: first.keyPath), descending: first.order == .reverse)
@@ -98,13 +51,6 @@ struct LibraryTableView: View {
         .onChange(of: viewModel.sort) { _, _ in syncHeader() }
         .onChange(of: viewModel.descending) { _, _ in syncHeader() }
         .libraryActionAlert(viewModel)
-        .contextMenu(forSelectionType: String.self) { ids in
-            if let id = ids.first, let book = viewModel.books.first(where: { $0.id == id }) {
-                Button("Delete Book\u{2026}", role: .destructive) {
-                    bookToDelete = PendingBookDeletion(id: book.id, title: book.title)
-                }
-            }
-        }
         .confirmBookDeletion($bookToDelete, viewModel: viewModel) { deleted in
             if selectedBookID == deleted { selectedBookID = nil }
         }
@@ -137,6 +83,84 @@ struct LibraryTableView: View {
         }
         .onAppear {
             if !viewModel.hasLoaded { viewModel.loadBooks() }
+        }
+    }
+
+    private func table(_ columns: LibraryColumns) -> some View {
+        Table(
+            viewModel.books, selection: $selectedBookID, sortOrder: $sortOrder
+        ) {
+            if columns.number {
+                // Not sortable: the number is the order added, which Date Added sorts by.
+                TableColumn("№") { book in
+                    Text(book.catalogNumber.map { String(format: "%04d", $0) } ?? "")
+                        .monospacedDigit()
+                        .inkOnSelection(Theme.inkSecondary)
+                        .accessibilityLabel(book.catalogLabel ?? "")
+                }
+                .width(min: LibraryColumns.number, ideal: LibraryColumns.number, max: 64)
+            }
+
+            TableColumn("Title", value: \.title) { book in
+                TitleCell(book: book)
+                    .onAppear { viewModel.loadMoreIfNeeded(current: book) }
+            }
+            .width(min: LibraryColumns.title, ideal: LibraryColumns.title)
+
+            TableColumn("Author", value: \.authorDisplay)
+                .width(min: LibraryColumns.author, ideal: LibraryColumns.author)
+
+            TableColumn("Status", value: \.statusSortKey) { book in
+                StatusLabel(status: book.status)
+            }
+            .width(min: LibraryColumns.status, ideal: LibraryColumns.status)
+
+            if columns.rating {
+                TableColumn("Rating", value: \.ratingSortKey) { book in
+                    if let stars = book.starRating {
+                        StarRatingView(rating: stars)
+                    } else {
+                        // Empty: no rating.
+                        EmptyView()
+                    }
+                }
+                .width(min: LibraryColumns.rating, ideal: LibraryColumns.rating)
+            }
+
+            if columns.pages {
+                TableColumn("Pages", value: \.pagesSortKey) { book in
+                    if let pages = book.pageCount {
+                        Text("\(pages)").monospacedDigit()
+                    } else {
+                        // Empty, like an unrated book's rating: a lone dash is too faint to read.
+                        EmptyView()
+                    }
+                }
+                .width(min: LibraryColumns.pages, ideal: LibraryColumns.pages)
+            }
+
+            if columns.added {
+                TableColumn("Added", value: \.addedSortKey) { book in
+                    Text(book.createdAt.map { String($0.prefix(10)) } ?? "—")
+                        .monospacedDigit()
+                        .inkOnSelection(Color.readableSecondary)
+                }
+                .width(min: LibraryColumns.added, ideal: LibraryColumns.added)
+            }
+        }
+        // A new table for each set of columns: hiding columns in an existing table
+        // (TableColumnCustomization) crashed AppKit while rows loaded.
+        .id(columns)
+        .accessibilityLabel("Library")
+        .scrollContentBackground(.hidden)
+        .background(Theme.paper)
+        .alternatingRowBackgrounds(.disabled)
+        .contextMenu(forSelectionType: String.self) { ids in
+            if let id = ids.first, let book = viewModel.books.first(where: { $0.id == id }) {
+                Button("Delete Book\u{2026}", role: .destructive) {
+                    bookToDelete = PendingBookDeletion(id: book.id, title: book.title)
+                }
+            }
         }
     }
 
@@ -184,6 +208,49 @@ struct LibraryTableView: View {
         case \Book.addedSortKey: return .dateAdded
         default: return .title
         }
+    }
+}
+
+/// The library table's columns for a width. The table never scrolls sideways (its scroll bar
+/// covered the last row, #324): as it narrows it drops Added, then Pages, then Rating, then №,
+/// and keeps Title, Author, and Status. Ideal widths are the minimums, so a new table fits
+/// when it first appears (AppKit never shrinks one that starts out too wide), and AppKit
+/// spreads any extra width over the columns.
+struct LibraryColumns: Hashable {
+    static let number: CGFloat = 40
+    static let title: CGFloat = 120
+    static let author: CGFloat = 90
+    static let status: CGFloat = 90
+    static let rating: CGFloat = 70
+    static let pages: CGFloat = 40
+    static let added: CGFloat = 76
+    /// What AppKit adds to each column (cell padding and spacing, measured at 14–17).
+    static let spacing: CGFloat = 17
+    /// The vertical scroll bar when scroll bars are always shown.
+    static let scroller: CGFloat = 16
+
+    var number = true
+    var rating = true
+    var pages = true
+    var added = true
+
+    static func fitting(_ width: CGFloat) -> LibraryColumns {
+        var columns = LibraryColumns()
+        let dropOrder: [WritableKeyPath<LibraryColumns, Bool>] = [\.added, \.pages, \.rating, \.number]
+        for column in dropOrder where columns.width > width {
+            columns[keyPath: column] = false
+        }
+        return columns
+    }
+
+    /// The narrowest table that shows these columns without scrolling sideways.
+    var width: CGFloat {
+        var widths = [Self.title, Self.author, Self.status]
+        if number { widths.append(Self.number) }
+        if rating { widths.append(Self.rating) }
+        if pages { widths.append(Self.pages) }
+        if added { widths.append(Self.added) }
+        return widths.reduce(Self.scroller) { $0 + $1 + Self.spacing }
     }
 }
 

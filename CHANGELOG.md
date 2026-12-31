@@ -290,6 +290,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Mac library table fits its window and no longer scrolls sideways, where the
+  horizontal scroll bar covered the last row. As the window narrows, it leaves out Added,
+  then Pages, then Rating, then the catalogue number; Title, Author, and Status always show
+  (#324)
 - On the Mac, the book pane shows only beside the library and Now Reading. Statistics,
   Import, and Backup & Export use the whole window, and the book you had selected is back
   when you return to the library (#337)

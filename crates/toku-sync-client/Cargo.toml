@@ -34,7 +34,7 @@ hostname = "0.4"
 # Mirrors toku-cli: depend on the specific native stores rather than the umbrella
 # `keyring` crate to keep the dependency tree small and MSRV-compatible.
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
+zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
